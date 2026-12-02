@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Mental Omega 本地辅助</title>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <main>
+      <section class="status-card" aria-live="polite">
+        <span id="status-dot" class="status-dot"></span>
+        <div>
+          <h1 id="status-title">正在检测 Mental Omega</h1>
+          <p id="status-detail">游戏未启动时也可以预先选择本次会话的功能</p>
+        </div>
+      </section>
+
+      <section class="feature-card">
+        <header>
+          <h2>本地功能</h2>
+          <span>不写入设置文件</span>
+        </header>
+        <div id="feature-list"></div>
+        <div id="proxy-control-warning"
+             class="proxy-control-warning"
+             role="status"
+             hidden>
+          <strong>单位代理控制已验证</strong>
+          <span id="proxy-control-warning-text">
+            已验证移动和其他战场命令路径，不改变 CurrentPlayer。
+          </span>
+        </div>
+      </section>
+
+      <section class="aircraft-command-card">
+        <header>
+          <div>
+            <h2>敌军飞机返航</h2>
+            <span>一次性原生部署命令</span>
+          </div>
+        </header>
+        <div class="aircraft-command-body">
+          <button id="recall-enemy-aircraft" type="button" disabled>
+            让所有敌军飞机返航 / 部署
+          </button>
+          <p id="aircraft-recall-status">进入有效对局后可用</p>
+          <p class="aircraft-command-note">
+            战斗机等会尝试返航；运输机按原生行为可能就地空降。盟军、中立、
+            已销毁及不在地图中的飞机不会收到命令。
+          </p>
+        </div>
+      </section>
+
+      <section class="house-control-card">
+        <header>
+          <div>
+            <h2>实验性阵营控制</h2>
+            <span>仅切换本机 CurrentPlayer，不保证联机同步</span>
+          </div>
+          <span class="danger-badge">高风险</span>
+        </header>
+        <div class="house-control-body">
+          <label for="house-selector">要控制的阵营</label>
+          <div class="house-control-actions">
+            <select id="house-selector" disabled>
+              <option value="">等待进入游戏并枚举阵营</option>
+            </select>
+            <button id="restore-house" type="button" disabled>
+              恢复原阵营
+            </button>
+          </div>
+          <p id="house-control-status">当前没有可切换的游戏阵营</p>
+          <p class="house-control-warning">
+            可能导致命令被 AI 覆盖、联机不同步或掉线；切换不会停止目标阵营的 AI。
+          </p>
+        </div>
+      </section>
+
+      <section id="target-card" class="target-card" hidden>
+        <span>黑幕下本地拾取</span>
+        <code id="target-id">—</code>
+      </section>
+
+      <p class="footnote">
+        重新启动游戏后，随意建筑、剧情输入、本地隐藏迷雾和所有单位可选择默认开启。
+      </p>
+      <p class="version-line">
+        Mental Omega Local Assist <span id="app-version">v—</span>
+      </p>
+    </main>
+    <script type="module" src="main.js"></script>
+  </body>
+</html>

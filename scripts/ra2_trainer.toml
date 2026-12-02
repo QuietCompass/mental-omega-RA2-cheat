@@ -1,0 +1,10 @@
+[ra2_trainer]
+port = 35271
+
+# Get key names at:
+# https://w3c.github.io/uievents-code/#key-alphanumeric-section
+[hotkeys]
+BuildEveryWhere  = "KeyD"   # Alt+D
+ForceEnableInput = "KeyC"   # Alt+C
+LocalClearShroud = "KeyG"   # Alt+G
+LocalMapBoundary = "Digit0" # Alt+0

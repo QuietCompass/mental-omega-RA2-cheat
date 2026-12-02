@@ -1,0 +1,130 @@
+# Mental Omega local-assist runtime configuration.
+# Faction technology IDs combine official, curated runtime and stolen-tech rosters.
+
+[ra2_trainer]
+port = 35271
+
+# Generated from the official Mental Omega faction roster pages.
+# Source: https://mentalomega.com/index.php?page=factions
+[tech_factions]
+allied = [
+  "abrm",   "adog",   "aegis",   "aero",   "ahmv",   "amc",   "amcv",   "amedic",
+  "apar",   "bass",   "beag",   "bfrt",   "bldh",   "blzz",   "bolt",   "bwda",
+  "bwdw",   "carrier",   "cboo",   "chro",   "chrtnk",   "cleg",   "cmin",   "coma",
+  "cry1",   "cry2",   "cryo",   "dest",   "dlph",   "e1",   "enfo",   "engineer",
+  "etnk",   "forc",   "fortress",   "fv",   "gaairc",   "gaaircd",   "gaclab",   "gacnst",
+  "gacpil",   "gacryo",   "gacsph",   "gadepo",   "gagap",   "gagate",   "gagcan",   "gagun",
+  "gahpad",   "gahype",   "gamerc",   "gaorep",   "gapile",   "gapill",   "gapost",   "gapowr",
+  "gapris",   "garefn",   "gasam",   "gascea",   "gascpf",   "gastas",   "gatech",   "gawall",
+  "gaweap",   "gaweth",   "gayard",   "ggi",   "ghost",   "glac",   "hbird",   "hcruis",
+  "howi",   "hskr",   "ktnk",   "lcrf",   "lift",   "lrod",   "merc",   "mgtk",
+  "mtnk",   "norio",   "orca",   "paid",   "pain",   "riot",   "robo",   "rock",
+  "shad",   "sieg",   "siren",   "snak",   "snipe",   "snrp",   "spy",   "sref",
+  "ssat",   "storm",   "supr",   "tany",   "tengu",   "thor",   "vcarr",   "warp",
+  "wmin",   "zbec",
+]
+soviet = [
+  "akula",   "ambs",   "arma",   "arso",   "bggy",   "borek",   "bura",   "cam",
+  "cata",   "chitz",   "cntr",   "ctnk",   "dboat",   "deso",   "desor",   "dist",
+  "dog",   "dred",   "dron",   "dtruck",   "dust",   "e2",   "edrn",   "emp",
+  "empr",   "ersv",   "fdron",   "flakt",   "flamer",   "fox",   "ftow",   "gbnk",
+  "gear",   "gyro",   "harv",   "htk",   "htnk",   "ircr",   "irrb",   "irrd",
+  "ivan",   "jtnk",   "morales",   "motor",   "mwf",   "naair",   "nabnkr",   "nacnst",
+  "nadron",   "naemps",   "naflak",   "nagate",   "nahamm",   "nahand",   "naindp",   "nairdm",
+  "nairon",   "nalasr",   "namisl",   "namort",   "nanrct",   "nanrctup",   "napowr",   "napris",
+  "naradr",   "narefn",   "nascom",   "natechc",   "natechr",   "natek",   "natrap",   "natsla",
+  "navm",   "nawall",   "naweap",   "nayard",   "nuke",   "ovch",   "path",   "radp",
+  "rads",   "rava",   "rcor",   "sapc",   "sbtr",   "scar",   "schp",   "scud",
+  "sdrn",   "sdrns",   "sengineer",   "sent",   "shk",   "shock",   "smcv",   "smok",
+  "sub",   "swlf",   "tdrp",   "trrd",   "ttnk",   "volkov",   "wbst",   "wolf",
+  "yunru",   "zep",
+]
+epsilon = [
+  "arch",   "basil",   "blight",   "brute",   "bsub",   "coyo",   "devo",   "disk",
+  "domn",   "drgw",   "dril",   "drug",   "dune",   "fren",   "gotter",   "hijacker",
+  "hjkx",   "infi",   "init",   "kaos",   "kbar",   "libra",   "licl",   "ltnk",
+  "malver",   "mara",   "mbem",   "mind",   "moth",   "mute",   "naut",   "pblz",
+  "plag",   "qbnk",   "qtnk",   "quad",   "rahn",   "repu",   "rinf",   "ring",
+  "ruin",   "ruiner",   "scav",   "scrg",   "shadow",   "sled",   "spook",   "sqd",
+  "stalker",   "sting",   "stnk",   "tele",   "toxc",   "trike",   "venom",   "virus",
+  "visn",   "yaairf",   "yabrck",   "yaclon",   "yacnst",   "yagate",   "yaggun",   "yagntc",
+  "yagrnd",   "yahade",   "yahcr",   "yampsi",   "yamref",   "yaplug",   "yapowr",   "yappet",
+  "yapsis",   "yapsyt",   "yarail",   "yarefn",   "yarift",   "yatbnk",   "yatech",   "yavnmm",
+  "yavult",   "yawall",   "yaweap",   "yayard",   "yengineer",   "yhvr",   "ymin",   "ypcv",
+  "ytnk",   "yuri",   "yuripr",
+]
+foehn = [
+  "aren",   "bane",   "bbtz",   "bison",   "blas",   "boid",   "buzz",   "clair",
+  "cond",   "coon",   "cycl",   "dcoy",   "dcys",   "diver",   "draco",   "dvrr",
+  "eureka",   "faaval",   "fabarr",   "fabarr_b",   "fabarr_d",   "fablst",   "fabtrc",   "facldp",
+  "facnst",   "facoat",   "facomp",   "faconf",   "facybr",   "faelev",   "faexpa",   "fafild",
+  "faguar",   "faharb",   "fainhi",   "fammin",   "fanano",   "farail",   "farefn",   "farepr",
+  "fasoni",   "fatrap",   "fawall",   "faweap",   "fayard",   "fengineer",   "finalize",   "fmcv",
+  "fsnc",   "ghtnk",   "gwnd",   "harb",   "huntr",   "hurr",   "irrit",   "jackal",
+  "jamm",   "kfal",   "knight",   "lanc",   "levi",   "mad",   "madm",   "manta",
+  "mega",   "nchr",   "nmin",   "orcin",   "prome",   "quetz",   "racc",   "recs",
+  "roadr",   "sbld",   "seat",   "shark",   "shray",   "sodar",   "sprb",   "swdr",
+  "sword",   "swpr",   "sync",   "tarchia",   "tera",   "tmpt",   "uragan",   "viper",
+  "wasp",   "wrap",   "zorb",
+]
+
+# Curated runtime technology IDs from Mental Omega 3.3.6 rulesmo.ini.
+#
+# This includes player-facing AI combat variants, real TechnoType IDs whose
+# official roster entries use only sidebar/icon aliases, and the three Foehn
+# high-tech expansions omitted by the combined official roster. AI-only
+# buildings (TechLevel=-1) and AILOCK are intentionally excluded because they
+# are scenario/AI infrastructure rather than player units.
+[tech_faction_additions]
+allied = [
+  "aicleg",
+  "aihowi",
+  "aithor",
+  "cryoai",
+  "sunb",
+  "ztarget",
+]
+soviet = [
+  "aimora",
+  "schpai",
+]
+epsilon = []
+foehn = [
+  "clairai",
+  "facldp_b",
+  "facybr_b",
+  "fanano_b",
+  "madai",
+]
+
+# Generated from Mental Omega 3.3.6 "INI/Game Options/Stolen Tech.ini".
+# The common CYCOM entry is deliberately assigned to every playable faction.
+[tech_stolen_additions]
+allied = [
+  "ahvybot2",
+  "chrp",
+  "cycom",
+  "lionh",
+  "quick",
+]
+soviet = [
+  "cycom",
+  "grumble",
+  "idrag",
+  "mamm",
+  "syckle",
+]
+epsilon = [
+  "cycom",
+  "sala",
+  "seizer",
+  "tractor",
+  "wormq",
+]
+foehn = [
+  "arch",
+  "cycom",
+  "phnt",
+  "ramw",
+  "seitaad",
+]

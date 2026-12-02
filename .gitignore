@@ -1,0 +1,12 @@
+.vscode/
+.vs/
+.tools/
+.venv/
+build/
+deps/
+!deps/dglad/
+!deps/glad/
+build-*.log
+ra2_trainer_backend.log
+ra2_trainer_frontend.log
+.*-build.pid

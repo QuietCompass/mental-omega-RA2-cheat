@@ -1,0 +1,201 @@
+#include "backend/hook/trainer.h"
+
+#include <thread>
+
+#include "base/macro.h"
+__YRTR_BEGIN_THIRD_PARTY_HEADERS
+#include "Unsorted.h"
+__YRTR_END_THIRD_PARTY_HEADERS
+#include "base/logging.h"
+
+namespace yrtr::backend::hook {
+namespace {
+
+bool g_beep_enabled = true;
+
+void PlayActivationSound(bool enabled) {
+  if (!g_beep_enabled) {
+    return;
+  }
+  std::thread([enabled]() {
+    Beep(enabled ? 600 : 1000, 100);
+    Beep(enabled ? 1000 : 600, 100);
+  }).detach();
+}
+
+}  // namespace
+
+Trainer::Trainer(Config* config)
+    : memory_(std::make_unique<MemoryAPI>()),
+      build_anywhere_(memory_.get()),
+      force_input_(memory_.get()),
+      garrisoned_building_repair_(memory_.get()),
+      local_shroud_(memory_.get()),
+      hidden_unit_display_(memory_.get()),
+      map_boundary_(memory_.get()),
+      select_all_units_(memory_.get()),
+      technology_unlock_(config, memory_.get()),
+      unit_proxy_control_(memory_.get()) {
+  CHECK_NOTNULL(config);
+
+  // Defaults are installed silently. A failed installation updates the public
+  // state to the feature's actual state before the first client connects.
+  g_beep_enabled = false;
+  for (const FeatureDefinition& feature : kFeatureDefinitions) {
+    if (feature.default_active) {
+      ApplyFeatureState(feature.label, true);
+    }
+  }
+  g_beep_enabled = true;
+}
+
+void Trainer::Update(double /*delta_seconds*/) {
+  DCHECK(IsWithinGameLoopThread());
+  const bool game_active = yrpp::Game::IsActive;
+  force_input_.Update(game_active);
+  technology_unlock_.Update(game_active);
+  local_shroud_.Update(game_active);
+  if (house_control_.Update(game_active)) {
+    SyncHouseControl();
+  }
+  SyncAircraftRecallAvailability(game_active);
+  if (local_shroud_.enabled() && game_active &&
+      local_shroud_.UpdateTarget()) {
+    SyncShroudTarget();
+  }
+  PropagateStateIfDirty();
+}
+
+void Trainer::OnCheckboxEvent(FnLabel label, bool enabled) {
+  DCHECK(IsWithinGameLoopThread());
+  LOG_F(INFO, "Checkbox event label={} activate={}",
+        StrFnLabel(label), enabled);
+  ApplyFeatureState(label, enabled);
+  PropagateStateIfDirty();
+}
+
+void Trainer::OnHouseControlEvent(uint32_t unique_id) {
+  DCHECK(IsWithinGameLoopThread());
+  LOG_F(INFO, "House control event id={}", unique_id);
+  house_control_.SetControlledHouse(unique_id, yrpp::Game::IsActive);
+  SyncHouseControl();
+  PropagateStateIfDirty();
+}
+
+void Trainer::OnRecallEnemyAircraftEvent() {
+  DCHECK(IsWithinGameLoopThread());
+  AircraftRecallState& recall = state_.aircraft_recall;
+  const features::AircraftRecallResult result =
+      aircraft_recall_.RecallEnemies(yrpp::Game::IsActive);
+  recall.available =
+      aircraft_recall_.IsAvailable(yrpp::Game::IsActive);
+  ++recall.request_serial;
+  recall.matched = result.matched;
+  recall.queued = result.queued;
+  state_dirty_ = true;
+  PropagateStateIfDirty();
+}
+
+void Trainer::ApplyFeatureState(FnLabel label, bool enabled) {
+  // Protocol IDs 37 and 39 were published by former standalone shroud
+  // switches. Preserve older client compatibility by routing both to the
+  // combined shroud feature while keeping them out of newly published state.
+  if (label == FnLabel::kSpecialShroudMovement ||
+      label == FnLabel::kShroudForceAttack) {
+    label = FnLabel::kLocalClearShroud;
+  }
+
+  const bool game_active = yrpp::Game::IsActive;
+  bool actual = false;
+  switch (label) {
+    case FnLabel::kBuildEveryWhere:
+      actual = build_anywhere_.SetEnabled(enabled);
+      break;
+    case FnLabel::kForceEnableInput:
+      actual = force_input_.SetEnabled(enabled, game_active);
+      break;
+    case FnLabel::kRepairGarrisonedBuildings:
+      actual = garrisoned_building_repair_.SetEnabled(enabled);
+      break;
+    case FnLabel::kProxyUnitControl:
+      actual = unit_proxy_control_.SetEnabled(enabled);
+      break;
+    case FnLabel::kLocalClearShroud:
+      actual = local_shroud_.SetEnabled(enabled, game_active);
+      SyncShroudTarget();
+      break;
+    case FnLabel::kHiddenUnitDisplay:
+      actual = hidden_unit_display_.SetEnabled(enabled);
+      break;
+    case FnLabel::kLocalMapBoundary:
+      actual = map_boundary_.SetEnabled(enabled);
+      break;
+    case FnLabel::kSelectAllUnits:
+      actual = select_all_units_.SetEnabled(enabled);
+      break;
+    case FnLabel::kUnlockPlayerFactionTech:
+      actual = technology_unlock_.SetFactionEnabled(
+          enabled, game_active);
+      break;
+    case FnLabel::kUnlockSelectedTech:
+      actual = technology_unlock_.SetSelectedEnabled(
+          enabled, game_active, local_shroud_.target_type());
+      break;
+    case FnLabel::kLockBuildTechnology:
+      actual = technology_unlock_.SetBuildTechnologyLockEnabled(
+          enabled, game_active);
+      break;
+    default:
+      LOG_F(WARNING, "Rejected unsupported checkbox label={}",
+            static_cast<int>(label));
+      return;
+  }
+  UpdateCheckboxState(label, actual);
+}
+
+void Trainer::UpdateCheckboxState(FnLabel label, bool enabled) {
+  CheckboxState& checkbox = state_.ckbox_states.at(label);
+  if (checkbox.activate == enabled) {
+    return;
+  }
+  PlayActivationSound(enabled);
+  checkbox.activate = enabled;
+  state_dirty_ = true;
+}
+
+void Trainer::SyncShroudTarget() {
+  if (state_.local_shroud_target == local_shroud_.target_id()) {
+    return;
+  }
+  state_.local_shroud_target = local_shroud_.target_id();
+  state_dirty_ = true;
+}
+
+void Trainer::SyncHouseControl() {
+  if (state_.house_control == house_control_.state()) {
+    return;
+  }
+  state_.house_control = house_control_.state();
+  state_dirty_ = true;
+}
+
+void Trainer::SyncAircraftRecallAvailability(bool game_active) {
+  const bool available = aircraft_recall_.IsAvailable(game_active);
+  if (state_.aircraft_recall.available == available) {
+    return;
+  }
+  state_.aircraft_recall.available = available;
+  state_dirty_ = true;
+}
+
+void Trainer::PropagateStateIfDirty() {
+  if (!state_dirty_) {
+    return;
+  }
+  state_dirty_ = false;
+  if (on_state_updated_) {
+    on_state_updated_(state_);
+  }
+}
+
+}  // namespace yrtr::backend::hook

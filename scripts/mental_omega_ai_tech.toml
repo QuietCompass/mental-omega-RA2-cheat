@@ -1,0 +1,28 @@
+# Curated runtime technology IDs from Mental Omega 3.3.6 rulesmo.ini.
+#
+# This includes player-facing AI combat variants, real TechnoType IDs whose
+# official roster entries use only sidebar/icon aliases, and the three Foehn
+# high-tech expansions omitted by the combined official roster. AI-only
+# buildings (TechLevel=-1) and AILOCK are intentionally excluded because they
+# are scenario/AI infrastructure rather than player units.
+[tech_faction_additions]
+allied = [
+  "aicleg",
+  "aihowi",
+  "aithor",
+  "cryoai",
+  "sunb",
+  "ztarget",
+]
+soviet = [
+  "aimora",
+  "schpai",
+]
+epsilon = []
+foehn = [
+  "clairai",
+  "facldp_b",
+  "facybr_b",
+  "fanano_b",
+  "madai",
+]
