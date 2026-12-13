@@ -4,7 +4,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-project(MentalOmegaLocalAssist VERSION 7.31.5 LANGUAGES CXX)
+project(MentalOmegaLocalAssist VERSION 7.32.2 LANGUAGES CXX)
 
 if(NOT MSVC)
   message(FATAL_ERROR "The injected backend requires the MSVC x86 toolchain.")
@@ -102,6 +102,8 @@ add_library(yrtr_backend STATIC
   ${YRTR_SOURCE_DIR}/backend/features/hidden_unit_display.cc
   ${YRTR_SOURCE_DIR}/backend/features/hidden_click.cc
   ${YRTR_SOURCE_DIR}/backend/features/house_control.cc
+  ${YRTR_SOURCE_DIR}/backend/features/coast_plan.cc
+  ${YRTR_SOURCE_DIR}/backend/features/coast_deployment.cc
   ${YRTR_SOURCE_DIR}/backend/features/game_overlay.cc
   ${YRTR_SOURCE_DIR}/backend/features/overlay_canvas.cc
   ${YRTR_SOURCE_DIR}/backend/features/overlay_menu.cc
@@ -170,6 +172,11 @@ if (YRTR_BUILD_TEST)
   target_compile_definitions(test_local_hooks PRIVATE YRTR_INERT_HOOK_TEST)
   target_compile_options(test_local_hooks PRIVATE /wd4740)
   target_link_libraries(test_local_hooks PRIVATE yrtr_base yrtr_backend)
+
+  add_executable(test_coast
+    ${YRTR_SOURCE_DIR}/backend/bin/test_coast.cc
+    ${YRTR_SOURCE_DIR}/backend/features/coast_plan.cc)
+  target_include_directories(test_coast PRIVATE ${YRTR_SOURCE_DIR})
 
   add_executable(test_json ${YRTR_SOURCE_DIR}/protocol/test_json.cc)
   target_link_libraries(test_json PRIVATE yrtr_base yrtr_backend)

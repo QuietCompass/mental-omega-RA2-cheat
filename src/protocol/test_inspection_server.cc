@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iostream>
 #include <thread>
+#include "backend/features/coast_plan.h"
 #include "backend/features/overlay_canvas.h"
 #include "backend/features/intent_lines.h"
 #include "backend/features/local_movement.h"
@@ -327,6 +328,10 @@ void TestIntentLines(bool save) {
     CHECK_EQ(at(0, 35), at(83, 35));
     CHECK_NE(at(15, 20), at(12, 22));
     CHECK_EQ(at(12, 30), empty);
+    const Point markers[] = {{30, 33}, {3, 10}, {2000, 1000}};
+    Paint(pixels, stride, view, {5, 2}, rgb565, {}, markers);
+    CHECK_NE(at(25, 19), empty);
+    CHECK_NE(at(49, 31), empty);
     for (int y = 0; y < height; ++y)
       for (int x = 0; x < stride; ++x)
         if (x < view.x || x >= view.x + view.width || y < view.y ||
@@ -363,7 +368,111 @@ void TestIntentLines(bool save) {
   std::cout << "[OK] Intent filters, targets, overlap, clipping, camera and RGB565/555.\n";
 }
 
+void TestCoastBend(bool save) {
+  namespace coast = backend::features::coast;
+  namespace paint = backend::features::intent;
+  struct Bend final : coast::Board {
+    int Edge(int y) const {
+      constexpr int edge[]{10, 11, 12, 12, 12, 11, 10, 11, 12, 13, 14, 15, 15, 16};
+      return edge[std::clamp(y - 5, 0, 13)];
+    }
+    coast::Tile Read(coast::Cell p) const override {
+      using enum coast::Surface;
+      const int inland = p.x - Edge(p.y);
+      return {inland < -1 ? Water : inland == -1 ? Beach : Land, 0, false, true};
+    }
+    coast::Rank FrontRank(int i) const override {
+      return i % 3 == 0 ? coast::Rank::Vehicle : coast::Rank::Infantry;
+    }
+    bool CanPark(int, coast::Cell p) const override { return p.x >= Edge(p.y); }
+  } map;
+  const std::vector<coast::Cell> units(32, {20, 12});
+  const auto plan = coast::Arrange(map, units, {10, 5}, coast::Cell{16, 18});
+  const auto front = std::ranges::count(plan.orders, 1, &coast::Order::row);
+  const auto firstRow = std::span(plan.orders).first(static_cast<size_t>(front));
+  CHECK(std::ranges::contains(firstRow, coast::Cell{10, 11}, &coast::Order::to));
+  CHECK(std::ranges::contains(firstRow, coast::Cell{11, 11}, &coast::Order::to));
+  for (int y = 5; y <= 18; ++y) {
+    CHECK(std::ranges::contains(firstRow, coast::Cell{map.Edge(y), y}, &coast::Order::to));
+  }
+  for (int i = 1; i < front; ++i) {
+    // A projecting cell can be a leaf off the connected front. The
+    // previous cell in the deduplicated list need not be its neighbor.
+    CHECK(std::ranges::any_of(firstRow.first(i), [&](const auto& order) {
+      const auto d = firstRow[i].to - order.to;
+      return std::abs(d.x) + std::abs(d.y) == 1;
+    }));
+  }
+  std::cout << "[OK] Bend: seaward tip (10,11) and inside gap (11,11), "
+            << front << " front positions.\n";
+  if (!save) return;
+  constexpr int w = 740, h = 524;
+  std::vector<uint16_t> pixels(w * h);
+  for (int y = 0; y < h; ++y) {
+    for (int x = 0; x < w; ++x) {
+      const int u = 60 * 13 + x - 370 + 2 * (y - 260) + 30;
+      const int v = 60 * 11 - x + 370 + 2 * (y - 260) + 30;
+      const int depth = u / 60 - map.Edge(v / 60);
+      const uint16_t color = depth < -2 ? 0x118B : depth == -2 ? 0x1A6D :
+                             depth == -1 ? 0xABED : 0x834B;
+      pixels[y * w + x] = u % 60 < 2 || v % 60 < 2 ? color + 0x0841 : color;
+    }
+  }
+  std::vector<paint::Point> markers;
+  for (const auto& order : plan.orders) {
+    if (order.row != 1) continue;
+    const auto p = order.to - coast::Cell{13, 11};
+    markers.push_back({370 + 30 * (p.x - p.y), 260 + 15 * (p.x + p.y)});
+  }
+  paint::Paint(pixels, w, {0, 0, w, h}, {}, true, {}, markers);
+  std::ofstream out("coast-bend.rgb565", std::ios::binary);
+  out.write(reinterpret_cast<const char*>(pixels.data()), pixels.size() * 2);
+  CHECK(out.good());
+}
+
+void TestCoastPreview(bool save) {
+  TestCoastBend(save);
+  namespace coast = backend::features::coast;
+  namespace paint = backend::features::intent;
+  struct DemoBeach final : coast::Board {
+    coast::Tile Read(coast::Cell p) const override {
+      using enum coast::Surface;
+      if (p.x < 5 || p.x > 16) return {};
+      return {p.y < 8 ? Water : p.y == 8 ? Beach : Land, 0, false, true};
+    }
+    bool CanPark(int, coast::Cell p) const override {
+      return p.x != 11 || p.y != 9;  // Occupied before issuing the order.
+    }
+  } terrain;
+  const std::vector<coast::Cell> units(16, {10, 14});
+  const auto plan = coast::Arrange(terrain, units, {5, 8}, coast::Cell{16, 8});
+  CHECK_EQ(std::ranges::count(plan.orders, 1, &coast::Order::row), 11);
+  CHECK_EQ(std::ranges::count(plan.orders, 2, &coast::Order::row), 5);
+  if (!save) return;
+  constexpr int w = 740, h = 524;
+  std::vector<uint16_t> pixels(w * h);
+  for (int y = 0; y < h; ++y) {
+    for (int x = 0; x < w; ++x) {
+      const int inland = 2 * (y - 250) - (x - 370);
+      const bool line = (inland + 2430) % 60 < 2 ||
+                        (inland + 2 * (x - 370) + 2430) % 60 < 2;
+      const uint16_t base = inland < -90 ? 0x126D : inland < -30 ? 0xA46D : 0x3308;
+      pixels[y * w + x] = line ? base + 0x0841 : base;
+    }
+  }
+  std::vector<paint::Point> markers;
+  for (const auto& order : plan.orders) {
+    const auto p = order.to - coast::Cell{10, 9};
+    markers.push_back({370 + 30 * (p.x - p.y), 250 + 15 * (p.x + p.y)});
+  }
+  paint::Paint(pixels, w, {0, 0, w, h}, {}, true, {}, markers);
+  std::ofstream out("coast.rgb565", std::ios::binary);
+  out.write(reinterpret_cast<const char*>(pixels.data()), pixels.size() * 2);
+  CHECK(out.good());
+}
+
 void TestMenu(DemoTrainer& demo, bool save) {
+  TestCoastPreview(save);
   TestIntentLines(save);
   using namespace backend::features;
   constexpr GUID ground{1}, tunnel{2}, teleport{3};
@@ -446,8 +555,8 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK_EQ(f.tab, 3);
   update({MenuInput::Cycle, 1});
   CHECK_EQ(f.tab, 0);
-  CHECK_EQ(f.rows.size(), 16u);
-  CHECK_EQ(layout.Lines(0), 8);
+  CHECK_EQ(f.rows.size(), 17u);
+  CHECK_EQ(layout.Lines(0), 9);
   for (const auto key : {'L', 'T'}) {
     CHECK(!MenuInput::AltKey(key, true));
     CHECK(!MenuInput::AltKey(key, false));
@@ -482,15 +591,22 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK(demo.state().ckbox_states.at(FnLabel::kHiddenUnitDisplay).activate);
   CHECK(f.rows[1].active);
   update({MenuInput::Navigate, 1});
-  CHECK_EQ(f.cursor, 9);
-  CHECK(f.rows[10].shortcut == L"Alt+U");
-  CHECK(f.rows[12].shortcut == L"Alt+J");
-  CHECK(click(layout.Row(0, 10, false)));
-  CHECK(click(layout.Row(0, 10, false)));
+  CHECK_EQ(f.cursor, 10);
+  CHECK(f.rows[10].shortcut == L"Alt+E");
+  CHECK(f.rows[10].label == L"沿岸布阵");
+  CHECK(f.rows[11].shortcut == L"Alt+U");
+  CHECK(f.rows[13].shortcut == L"Alt+J");
+  click(layout.Row(0, 10, false));
+  CHECK(menu.TakeCoastRequest());
+  CHECK(!menu.TakeCoastRequest());
+  update({MenuInput::Confirm});
+  CHECK(menu.TakeCoastRequest());
+  CHECK(click(layout.Row(0, 11, false)));
+  CHECK(click(layout.Row(0, 11, false)));
   CHECK(demo.state().ckbox_states.at(FnLabel::kUnlockSelectedTech).activate);
-  click(layout.Row(0, 12, false));
+  click(layout.Row(0, 13, false));
   CHECK(!demo.state().ckbox_states.at(FnLabel::kUnlockSelectedTech).activate);
-  std::cout << "[OK] 16 home actions, retired keys unbound, append and clear by mouse.\n";
+  std::cout << "[OK] 17 home actions, coast button and confirm, retired keys unbound, append and clear by mouse.\n";
   menu.Layout({464, 420});
   update({MenuInput::Tab, 0});
   CHECK(f.Scrolls());
@@ -511,6 +627,9 @@ void TestMenu(DemoTrainer& demo, bool save) {
     CHECK(event.has_value());
     return menu.Update(demo, demo.state(), event, now, false);
   };
+  shortcut('E');
+  CHECK(menu.TakeCoastRequest());
+  CHECK(!menu.TakeCoastRequest());
   shortcut('H');
   CHECK(!demo.state().ckbox_states.at(FnLabel::kHiddenUnitDisplay).activate);
   shortcut('H');
@@ -542,7 +661,7 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK_EQ(demo.state().house_control.current_house_id, 1u);
   shortcut('A');
   CHECK_EQ(demo.state().aircraft_recall.request_serial, 1u);
-  click(layout.Row(0, 11, false));
+  click(layout.Row(0, 12, false));
   CHECK(
       demo.state().ckbox_states.at(FnLabel::kUnlockPlayerFactionTech).activate);
   click(layout.Tab(1));

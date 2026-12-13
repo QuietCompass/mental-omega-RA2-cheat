@@ -25,6 +25,7 @@ rustup toolchain install stable
 cmake --build --preset release --parallel
 .\build\Release\test_json.exe
 .\build\Release\test_inspection_server.exe --test-menu
+.\build\Release\test_coast.exe
 .\build\Release\test_config.exe .\build\Release
 ```
 

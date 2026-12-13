@@ -142,7 +142,7 @@ wheels = [
 
 [[package]]
 name = "mental-omega-local-assist-build"
-version = "7.31.5"
+version = "7.32.2"
 source = { virtual = "." }
 dependencies = [
     { name = "cmake" },
