@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
   [Alias('GameDirectory')]
-  [string[]] $GameDirectories = @()
+  [string[]] $GameDirectories = @(),
+  [switch] $ArchiveAfterExit
 )
 
 $ErrorActionPreference = 'Stop'
@@ -10,6 +11,7 @@ Set-StrictMode -Version Latest
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $releaseDirectory = Join-Path $repoRoot 'build\Release'
 if ($GameDirectories.Count -eq 0) {
+  if ($ArchiveAfterExit) { throw 'A specific game directory is required.' }
   $documentsDirectory = [Environment]::GetFolderPath('MyDocuments')
   $GameDirectories = @(
     'Mental Omega',
@@ -31,24 +33,80 @@ $targets = @(
     ForEach-Object { [IO.Path]::GetFullPath($_) } |
     Select-Object -Unique
 )
-$artifacts = @(
-  @{
-    Source = Join-Path $releaseDirectory 'ra2_trainer_backend.dll'
-    Name = 'ra2_trainer_backend.dll'
-    Required = $true
-  },
-  @{
-    Source = Join-Path $releaseDirectory 'ra2_trainer_backend.toml'
-    Name = 'ra2_trainer_backend.toml'
-    Required = $true
-  },
-  @{
-    Source = Join-Path $repoRoot `
-      'src\frontend\desktop\src-tauri\target\release\ra2_trainer.exe'
-    Name = 'Mental Omega Local Assist.exe'
-    Required = $false
+$artifacts = @('ra2_trainer_backend.dll', 'ra2_trainer_backend.toml')
+
+function Move-LegacyClient([string] $Target) {
+  # Only retire the exact client shipped with 7.27.0. Never replace a backup.
+  $expected = '70998DCDE81EBB45630FA282B2B3F9A9BECB8214B86C9680B3D285499C9656FF'
+  $client = Join-Path $Target 'Mental Omega Local Assist.exe'
+  if (-not (Test-Path -LiteralPath $client -PathType Leaf)) { return }
+  $running = Get-Process -Name 'Mental Omega Local Assist' -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -eq $client }
+  if ($ArchiveAfterExit -and $running) { $running | Wait-Process -ErrorAction SilentlyContinue }
+  if (-not (Test-Path -LiteralPath $client -PathType Leaf)) { return }
+  if (((Get-Item -LiteralPath $client).Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+      (Get-FileHash -LiteralPath $client -Algorithm SHA256).Hash -ne $expected) {
+    Write-Warning "Unrecognized desktop client left untouched: $client"
+    return
   }
-)
+  $folder = [IO.Directory]::CreateDirectory((Join-Path $Target 'Local Assist Backup'))
+  if ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    throw "Refusing to archive through a link: $folder"
+  }
+  $backup = Join-Path $folder.FullName 'Mental Omega Local Assist 7.27.0.exe.bak'
+  if (Test-Path -LiteralPath $backup) { $backup = "$backup.$([guid]::NewGuid())" }
+  try {
+    [IO.File]::Move($client, $backup)
+  } catch {
+    if ($ArchiveAfterExit -or -not $running) { throw }
+    # Retry only the archive after the running client exits, not the deployment.
+    Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList `
+      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", `
+      '-GameDirectory', "`"$Target`"", '-ArchiveAfterExit'
+    Write-Warning "Close the desktop client to finish archiving: $client"
+    return
+  }
+  Write-Output "Archived legacy desktop client: $backup"
+}
+
+function Install-VerifiedFile([string] $Source, [string] $Destination) {
+  # Rename a mapped image on the same volume. The current game retains its
+  # original mapping. Never truncate the old file or terminate the game.
+  $directory = Split-Path -Parent $Destination
+  $archive = [IO.Directory]::CreateDirectory((Join-Path $directory 'Local Assist Backup'))
+  if ($archive.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    throw "Invalid backup folder: $archive"
+  }
+  $token = [guid]::NewGuid().ToString('N')
+  $leaf = Split-Path -Leaf $Destination
+  $staged = Join-Path $archive.FullName "$leaf.$token.stage"
+  $prior = Join-Path $archive.FullName "$leaf.$token.bak"
+  $hash = (Get-FileHash -LiteralPath $Source -Algorithm SHA256).Hash
+  if (Test-Path -LiteralPath "$Destination.pending") {
+    throw "Resolve the earlier pending deployment first: $Destination"
+  }
+  if ((Test-Path -LiteralPath $Destination -PathType Leaf) -and
+      (Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash -eq $hash) { return }
+  Copy-Item -LiteralPath $Source -Destination $staged -ErrorAction Stop
+  if ((Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash -ne $hash) {
+    throw "Staged file hash mismatch: $staged"
+  }
+  try {
+    if (Test-Path -LiteralPath $Destination -PathType Leaf) {
+      [IO.File]::Move($Destination, $prior)
+    }
+    [IO.File]::Move($staged, $Destination)
+    if ((Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash -ne $hash) {
+      [IO.File]::Move($Destination, $staged)
+      throw "Destination hash mismatch: $Destination"
+    }
+  } catch {
+    if ((Test-Path -LiteralPath $prior) -and !(Test-Path -LiteralPath $Destination)) {
+      [IO.File]::Move($prior, $Destination)
+    }
+    throw
+  }
+}
 
 function Start-PendingReplacement {
   param(
@@ -100,18 +158,18 @@ foreach ($target in $targets) {
   if (-not (Test-Path -LiteralPath (Join-Path $target 'gamemd.exe') -PathType Leaf)) {
     throw "Invalid Mental Omega deployment target: $target"
   }
+  if ($ArchiveAfterExit) {
+    Move-LegacyClient $target
+    continue
+  }
   foreach ($artifact in $artifacts) {
-    $source = $artifact.Source
-    $destination = Join-Path $target $artifact.Name
+    $source = Join-Path $releaseDirectory $artifact
+    $destination = Join-Path $target $artifact
     if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
-      if ($artifact.Required) {
-        throw "Missing Release artifact: $source"
-      }
-      Write-Warning "Optional desktop client was not built: $source"
-      continue
+      throw "Missing Release artifact: $source"
     }
     try {
-      Copy-Item -LiteralPath $source -Destination $destination -Force -ErrorAction Stop
+      Install-VerifiedFile $source $destination
     } catch [System.IO.IOException] {
       Start-PendingReplacement -Source $source -Destination $destination
       continue
@@ -126,4 +184,5 @@ foreach ($target in $targets) {
     }
     Write-Output "$destination $targetHash"
   }
+  Move-LegacyClient $target
 }

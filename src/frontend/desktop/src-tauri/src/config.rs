@@ -16,7 +16,10 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            ra2_trainer: BackendConfig { port: 35271 },
+            ra2_trainer: BackendConfig {
+                port: 35271,
+                window_shortcuts: true,
+            },
             hotkeys: HashMap::new(),
         }
     }
@@ -25,6 +28,12 @@ impl Default for AppConfig {
 #[derive(Debug, Deserialize)]
 pub struct BackendConfig {
     pub port: u16,
+    #[serde(default = "shortcuts_enabled")]
+    pub window_shortcuts: bool,
+}
+
+fn shortcuts_enabled() -> bool {
+    true
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
@@ -57,18 +66,16 @@ pub fn load_app_config(executable_dir: &Path) -> Result<AppConfig, String> {
     toml::from_str(&content).map_err(|error| format!("failed to parse {path:?}: {error}"))
 }
 
-pub fn load_window_config(executable_dir: &Path) -> Result<WindowConfig, String> {
+pub fn load_window_config(executable_dir: &Path) -> Result<Option<WindowConfig>, String> {
     let path = executable_dir.join(WINDOW_CONFIG_FILENAME);
     if !path.exists() {
-        let config = WindowConfig::default();
-        save_window_config(executable_dir, config)?;
-        return Ok(config);
+        return Ok(None);
     }
     let content =
         fs::read_to_string(&path).map_err(|error| format!("failed to read {path:?}: {error}"))?;
     let runtime: RuntimeConfig =
         toml::from_str(&content).map_err(|error| format!("failed to parse {path:?}: {error}"))?;
-    Ok(runtime.window)
+    Ok(Some(runtime.window))
 }
 
 pub fn save_window_config(executable_dir: &Path, window: WindowConfig) -> Result<(), String> {

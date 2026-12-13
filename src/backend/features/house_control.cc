@@ -13,6 +13,12 @@ __YRTR_END_THIRD_PARTY_HEADERS
 namespace yrtr::backend::features {
 namespace {
 
+bool HousesReady() {
+  const auto* houses = yrpp::HouseClass::Array.get();
+  return houses && houses->IsInitialized && houses->Items &&
+         houses->Count > 0 && houses->Count <= houses->Capacity;
+}
+
 std::string WideToUtf8(const wchar_t* value) {
   if (value == nullptr || *value == L'\0') {
     return {};
@@ -60,7 +66,7 @@ HouseControl::~HouseControl() {
 }
 
 yrpp::HouseClass* HouseControl::FindHouse(uint32_t unique_id) {
-  if (unique_id == 0 || yrpp::HouseClass::Array == nullptr) {
+  if (unique_id == 0 || !HousesReady()) {
     return nullptr;
   }
   for (int index = 0; index < yrpp::HouseClass::Array->Count; ++index) {
@@ -75,7 +81,7 @@ yrpp::HouseClass* HouseControl::FindHouse(uint32_t unique_id) {
 
 bool HouseControl::IsHouseInCurrentArray(
     const yrpp::HouseClass* house) {
-  if (house == nullptr || yrpp::HouseClass::Array == nullptr) {
+  if (house == nullptr || !HousesReady()) {
     return false;
   }
   for (int index = 0; index < yrpp::HouseClass::Array->Count; ++index) {
@@ -109,7 +115,8 @@ void HouseControl::ResetSession() {
   scenario_identity_ = 0;
   scenario_file_.clear();
   original_house_id_ = 0;
-  original_house_identity_ = nullptr;
+  original_house_identity_ = 0;
+  last_frame_ = 0;
   override_house_id_ = 0;
 }
 
@@ -118,7 +125,7 @@ void HouseControl::CaptureSession(
   scenario_identity_ = reinterpret_cast<uintptr_t>(scenario);
   scenario_file_ = scenario != nullptr ? scenario->FileName : "";
   original_house_id_ = original->UniqueID;
-  original_house_identity_ = original;
+  original_house_identity_ = reinterpret_cast<uintptr_t>(original);
   override_house_id_ = 0;
   LOG_F(INFO, "Captured original local house id={} index={} name={}",
         original_house_id_, original->ArrayIndex, DisplayName(original));
@@ -135,7 +142,7 @@ void HouseControl::SwitchTo(
 
 bool HouseControl::Restore(bool refresh_ui) {
   yrpp::HouseClass* original = FindHouse(original_house_id_);
-  if (original == nullptr || original != original_house_identity_) {
+  if (original == nullptr || reinterpret_cast<uintptr_t>(original) != original_house_identity_) {
     return false;
   }
   SwitchTo(original, refresh_ui);
@@ -154,7 +161,7 @@ HouseControlState HouseControl::MakeState(bool game_active) const {
 
   yrpp::HouseClass* original = FindHouse(original_house_id_);
   yrpp::HouseClass* current = yrpp::HouseClass::CurrentPlayer;
-  if (original == nullptr || original != original_house_identity_ ||
+  if (original == nullptr || reinterpret_cast<uintptr_t>(original) != original_house_identity_ ||
       !IsHouseInCurrentArray(current)) {
     return next;
   }
@@ -191,6 +198,7 @@ bool HouseControl::Update(bool game_active) {
       IsHouseInCurrentArray(current);
 
   if (!ready) {
+    ResetSession();
     const HouseControlState unavailable;
     const bool changed = state_ != unavailable;
     state_ = unavailable;
@@ -199,10 +207,11 @@ bool HouseControl::Update(bool game_active) {
 
   const std::string file = scenario->FileName;
   yrpp::HouseClass* saved_original = FindHouse(original_house_id_);
-  const bool session_changed =
+  const int frame = yrpp::Unsorted::CurrentFrame;
+  const bool session_changed = frame < last_frame_ ||
       scenario_identity_ != reinterpret_cast<uintptr_t>(scenario) ||
       scenario_file_ != file || saved_original == nullptr ||
-      saved_original != original_house_identity_;
+      reinterpret_cast<uintptr_t>(saved_original) != original_house_identity_;
   if (original_house_id_ == 0 || session_changed) {
     ResetSession();
     CaptureSession(scenario, current);
@@ -220,6 +229,7 @@ bool HouseControl::Update(bool game_active) {
     }
   }
 
+  last_frame_ = frame;
   HouseControlState next = MakeState(game_active);
   const bool changed = state_ != next;
   state_ = std::move(next);
@@ -241,7 +251,7 @@ bool HouseControl::SetControlledHouse(
 
   yrpp::HouseClass* original = FindHouse(original_house_id_);
   yrpp::HouseClass* target = FindHouse(unique_id);
-  if (original == nullptr || original != original_house_identity_ ||
+  if (original == nullptr || reinterpret_cast<uintptr_t>(original) != original_house_identity_ ||
       target == nullptr) {
     LOG_F(WARNING, "Rejected invalid house control id={}", unique_id);
     Update(game_active);

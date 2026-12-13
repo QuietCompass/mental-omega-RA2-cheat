@@ -7,9 +7,11 @@
 #include "backend/features/aircraft_recall.h"
 #include "backend/features/build_anywhere.h"
 #include "backend/features/force_input.h"
+#include "backend/features/game_overlay.h"
 #include "backend/features/garrisoned_building_repair.h"
 #include "backend/features/hidden_unit_display.h"
 #include "backend/features/house_control.h"
+#include "backend/features/inspection.h"
 #include "backend/features/local_shroud.h"
 #include "backend/features/map_boundary.h"
 #include "backend/features/select_all_units.h"
@@ -33,6 +35,8 @@ class ITrainer {
   virtual void OnCheckboxEvent(FnLabel label, bool enabled) = 0;
   virtual void OnHouseControlEvent(uint32_t unique_id) = 0;
   virtual void OnRecallEnemyAircraftEvent() = 0;
+  virtual InspectionReply Inspect(const InspectionRequest& request) = 0;
+  virtual TechActionResult OnTechAction(const TechAction& request) = 0;
 };
 
 // Coordinates public feature state. Game-specific implementation details live
@@ -53,15 +57,19 @@ class Trainer final : public ITrainer {
   }
 
   void Update(double delta_seconds) final;
+  void UpdateInterface();
   void OnCheckboxEvent(FnLabel label, bool enabled) final;
   void OnHouseControlEvent(uint32_t unique_id) final;
   void OnRecallEnemyAircraftEvent() final;
+  InspectionReply Inspect(const InspectionRequest& request) final;
+  TechActionResult OnTechAction(const TechAction& request) final;
 
  private:
   void ApplyFeatureState(FnLabel label, bool enabled);
   void UpdateCheckboxState(FnLabel label, bool enabled);
   void SyncShroudTarget();
   void SyncHouseControl();
+  void SyncTechnologySession();
   void SyncAircraftRecallAvailability(bool game_active);
   void PropagateStateIfDirty();
 
@@ -79,10 +87,12 @@ class Trainer final : public ITrainer {
   features::LocalShroud local_shroud_;
   features::HiddenUnitDisplay hidden_unit_display_;
   features::HouseControl house_control_;
+  features::Inspection inspection_;
   features::MapBoundary map_boundary_;
   features::SelectAllUnits select_all_units_;
   features::TechnologyUnlock technology_unlock_;
   features::UnitProxyControl unit_proxy_control_;
+  features::GameOverlay overlay_;
 
   DISALLOW_COPY_AND_ASSIGN(Trainer);
 };

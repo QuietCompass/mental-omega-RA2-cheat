@@ -1,27 +1,30 @@
 #include "backend/features/local_shroud.h"
 
+#include <algorithm>
+#include <array>
 #include <climits>
-#include <unordered_set>
+#include <cstring>
+#include <string_view>
 
 #include "base/windows_shit.h"
 #define EAT_SHIT_FIRST  // prevent linter move windows shit down
 #include "base/macro.h"
 __YRTR_BEGIN_THIRD_PARTY_HEADERS
-#include "AircraftTypeClass.h"
-#include "BuildingTypeClass.h"
+#include <objbase.h>
 #include "CellClass.h"
+#include "DisplayClass.h"
 #include "Helpers/VTable.h"
-#include "InfantryTypeClass.h"
 #include "LocomotionClass.h"
 #include "ScenarioClass.h"
+#include "SuperWeaponTypeClass.h"
 #include "Surface.h"
 #include "TacticalClass.h"
 #include "TechnoClass.h"
 #include "TechnoTypeClass.h"
-#include "UnitTypeClass.h"
 #include "Unsorted.h"
 __YRTR_END_THIRD_PARTY_HEADERS
 #include "backend/hook/hook_point.h"
+#include "backend/features/local_movement.h"
 #include "backend/hook/memory_api.h"
 #include "base/logging.h"
 
@@ -77,15 +80,130 @@ void __declspec(naked) __cdecl AllowShroudedForceAttack() {
   }
 }
 
-bool IsSpecialMover(const yrpp::TechnoTypeClass* type) {
-  return type != nullptr &&
-         (type->IsSubterranean || type->Teleporter ||
-          InlineIsEqualGUID(
-              type->Locomotor,
-              yrpp::LocomotionClass::CLSIDs::Tunnel.get()) ||
-          InlineIsEqualGUID(
-              type->Locomotor,
-              yrpp::LocomotionClass::CLSIDs::Teleport.get()));
+bool __cdecl LocalMoveResult(const yrpp::TechnoTypeClass* type) {
+  using Locomotion = yrpp::LocomotionClass;
+  return type && AllowsShroudedMove(type->MoveToShroud, type->IsSubterranean,
+      type->Teleporter, type->Locomotor, Locomotion::CLSIDs::Tunnel.get(),
+      Locomotion::CLSIDs::Teleport.get());
+}
+
+// EAX is the TechnoType from this mouse action. Return the result in the
+// saved CL byte (pushad + 24). The caller pops the single cdecl argument.
+// Resume at test cl,cl, leaving the native terrain and cell checks intact.
+static_assert(offsetof(yrpp::TechnoTypeClass, MoveToShroud) == 0xC8D);
+void __declspec(naked) __cdecl AllowSpecialShroudMove() {
+  static constexpr uint32_t resume = hook::GetJumpBack(hook::kHpShroudSpecialMove);
+  __asm {
+    pushad
+    push eax
+    call LocalMoveResult
+    add esp, 4
+    mov byte ptr [esp + 018h], al
+    popad
+    jmp [resume]
+  }
+}
+
+bool __cdecl LocalClickMoveResult(const yrpp::TechnoTypeClass* type,
+                                  uint32_t caller, yrpp::Action action,
+                                  uint32_t valid_cell) {
+  return type && AllowsShroudedClick(type->MoveToShroud, LocalMoveResult(type),
+                                    caller, action == yrpp::Action::Move,
+                                    valid_cell != 0);
+}
+
+// FootClass's local destination query reserves 0x34 bytes and saves EBX,
+// ESI and EDI. The return address, resolved action and valid-cell byte are
+// at +40h, +10h and +48h. Read them relative to the pre-pushad frame.
+// EAX is the type. Restore every register and leave only the flags of the
+// displaced compare with BL for the original JNE. The four cdecl arguments
+// are caller-cleaned. Native destination selection and orders run unchanged.
+void __declspec(naked) __cdecl CheckSpecialMoveClick() {
+  static constexpr uint32_t resume = hook::GetJumpBack(hook::kHpShroudMoveClick);
+  __asm {
+    pushad
+    lea edx, [esp + 020h]
+    movzx ecx, byte ptr [edx + 048h]
+    push ecx
+    push dword ptr [edx + 010h]
+    push dword ptr [edx + 040h]
+    push eax
+    call LocalClickMoveResult
+    add esp, 10h
+    cmp al, bl
+    popad
+    jmp [resume]
+  }
+}
+
+template <typename T>
+bool ValidList(const yrpp::DynamicVectorClass<T>& list) {
+  return list.IsInitialized && list.Items && list.Count > 0 &&
+         list.Count <= list.Capacity && list.Count <= 65536;
+}
+
+template <size_t N>
+std::string_view BoundedName(const char (&name)[N]) {
+  const auto* end = static_cast<const char*>(std::memchr(name, 0, N));
+  if (!end) return {};
+  return {name, static_cast<size_t>(end - name)};
+}
+
+// Only the local Ares tactical/radar resolver calls this adapter. The
+// displaced thunk takes ECX=MapClass and one CoordStruct pointer (ret 4).
+// Leave its real result intact outside a live power's valid target cell.
+// The next Ares call still checks terrain, target, range and inhibitors.
+static_assert(offsetof(yrpp::DisplayClass, CurrentSWTypeIndex) == 0x11B8);
+static_assert(yrpp::MapClass::MaxCells == 512 * 512);
+bool __fastcall SupportShroudQuery(const yrpp::MapClass* map, void*,
+                                  const yrpp::CoordStruct* where) {
+  if (!map || !where) return true;
+  const bool native = map->IsLocationShrouded(*where);
+  const bool local = yrpp::Game::IsActive && map == yrpp::MapClass::Instance.get();
+  if (!native || !local) return native;
+  const int selected = yrpp::DisplayClass::Instance->CurrentSWTypeIndex;
+  const auto& powers = *yrpp::SuperWeaponTypeClass::Array;
+  const bool active = ValidList(powers) && selected >= 0 &&
+                      selected < powers.Count && powers.Items[selected];
+  const auto& cells = map->Cells;
+  const int index = support::CellIndex(where->X, where->Y, cells.Capacity);
+  const auto* cell = index >= 0 && cells.IsInitialized && cells.Items
+                         ? cells.Items[index] : nullptr;
+  const auto pos = yrpp::CellClass::Coord2Cell(*where);
+  const bool valid = cell && cell->MapCoords.X == pos.X &&
+                     cell->MapCoords.Y == pos.Y;
+  return support::Shrouded(native, local, active,
+                           index >= 0 && map->CoordinatesLegal(pos), valid);
+}
+
+// Ares is relocated by the loader. Check both UI exports and their shared
+// call path before changing either instruction. Keep no match pointers.
+uint32_t ResolveSupportModule() {
+#ifdef YRTR_INERT_HOOK_TEST
+  const uint32_t base = hook::kImageBase;
+#else
+  const auto dll = GetModuleHandleW(L"Ares.dll");
+  if (!dll) return 0;
+  const auto base = reinterpret_cast<uint32_t>(dll);
+  if (reinterpret_cast<uint32_t>(GetProcAddress(dll, "SuperWeaponTypeClass_GetAction")) !=
+          base + hook::kAresSupportAction ||
+      reinterpret_cast<uint32_t>(GetProcAddress(dll, "RadarClass_GetMouseAction_CustomSWAction")) !=
+          base + hook::kAresSupportRadar) return 0;
+#endif
+  for (const auto& site : hook::AresSupportContext(base)) {
+#ifdef YRTR_INERT_HOOK_TEST
+    const auto* bytes = hook::TestImageBytes(site.address, site.size);
+#else
+    const auto* bytes = reinterpret_cast<const uint8_t*>(site.address);
+    MEMORY_BASIC_INFORMATION info{};
+    if (!VirtualQuery(bytes, &info, sizeof(info)) || info.AllocationBase != dll ||
+        info.State != MEM_COMMIT || (info.Protect & (PAGE_GUARD | PAGE_NOACCESS)) ||
+        site.address - reinterpret_cast<uint32_t>(info.BaseAddress) + site.size >
+            info.RegionSize) return 0;
+#endif
+    if (std::memcmp(bytes, site.expected, site.size) != 0) return 0;
+  }
+  return base;
 }
 
 }  // namespace
@@ -94,187 +212,94 @@ LocalShroud::LocalShroud(hook::MemoryAPI* memory) : memory_(memory) {
   CHECK_NOTNULL(memory_);
 }
 
-LocalShroud::~LocalShroud() {
-  if (enabled_) {
-    RestoreSpecialMovement();
-  }
-}
-
 bool LocalShroud::SetEnabled(bool enabled, bool game_active) {
-  const bool had_render = memory_->HasHook(hook::kHpLocalClearShroud);
-  const bool had_interaction =
-      memory_->HasHook(hook::kHpLocalShroudInteraction);
-  const bool had_force_attack =
-      memory_->HasHook(hook::kHpShroudForceAttackAction);
-  bool ok = true;
-
-  if (enabled) {
-    ok = memory_->HookJump(hook::kHpLocalClearShroud,
-                           SkipShroudRendering) &&
-         memory_->HookJump(hook::kHpLocalShroudInteraction,
-                           AllowShroudedClick) &&
-         memory_->HookJump(hook::kHpShroudForceAttackAction,
-                           AllowShroudedForceAttack);
-    if (!ok) {
-      if (!had_render) {
-        memory_->RestoreHook(hook::kHpLocalClearShroud);
-      }
-      if (!had_interaction) {
-        memory_->RestoreHook(hook::kHpLocalShroudInteraction);
-      }
-      if (!had_force_attack) {
-        memory_->RestoreHook(hook::kHpShroudForceAttackAction);
-      }
-    }
-  } else {
-    const bool render_ok =
-        memory_->RestoreHook(hook::kHpLocalClearShroud);
-    const bool interaction_ok =
-        memory_->RestoreHook(hook::kHpLocalShroudInteraction);
-    const bool force_attack_ok =
-        memory_->RestoreHook(hook::kHpShroudForceAttackAction);
-    ok = render_ok && interaction_ok && force_attack_ok;
-    if (!ok) {
-      if (had_render) {
-        memory_->HookJump(hook::kHpLocalClearShroud,
-                          SkipShroudRendering);
-      }
-      if (had_interaction) {
-        memory_->HookJump(hook::kHpLocalShroudInteraction,
-                          AllowShroudedClick);
-      }
-      if (had_force_attack) {
-        memory_->HookJump(hook::kHpShroudForceAttackAction,
-                          AllowShroudedForceAttack);
-      }
+  if (enabled && !support_base_) {
+    support_base_ = ResolveSupportModule();
+    if (!support_base_) {
+      LOG_F(WARNING, "Ares support targeting context mismatch");
+      return enabled_;
     }
   }
-
-  if (!ok) {
-    LOG_F(WARNING, "Failed to change combined local shroud hooks");
-  }
-  enabled_ =
-      memory_->HasHook(hook::kHpLocalClearShroud) &&
-      memory_->HasHook(hook::kHpLocalShroudInteraction) &&
-      memory_->HasHook(hook::kHpShroudForceAttackAction);
-  if (enabled_) {
-    if (game_active) {
-      ApplySpecialMovement();
+  if (!support_base_) return false;
+  const auto support_sites = hook::AresSupportChecks(support_base_);
+  enum class Method { Jump, Cursor, Query };
+  struct Binding {
+    hook::HookPoint point;
+    void* procedure;
+    Method method = Method::Jump;
+  };
+  const Binding bindings[] = {
+      {hook::kHpLocalClearShroud, SkipShroudRendering},
+      {hook::kHpLocalShroudInteraction, AllowShroudedClick},
+      {hook::kHpShroudForceAttackAction, AllowShroudedForceAttack},
+      {hook::kHpShroudSpecialMove, AllowSpecialShroudMove},
+      {hook::kHpShroudMoveClick, CheckSpecialMoveClick},
+      {support_sites[1], nullptr, Method::Cursor},
+      {support_sites[0], SupportShroudQuery, Method::Query}};
+  auto change = [&](const Binding& item, bool install) {
+    if (!install) return memory_->RestoreHook(item.point);
+    if (item.method == Method::Cursor)
+      return memory_->HookCode(item.point, hook::kAresSupportCursorVisible);
+    if (item.method == Method::Query)
+      return memory_->HookCall(item.point, item.procedure);
+    return memory_->HookJump(item.point, item.procedure);
+  };
+  // The query goes in last and comes out first. Undo just this transition,
+  // leaving the existing building toggle and hidden-unit controls alone.
+  std::array<const Binding*, std::size(bindings)> changed{};
+  size_t count = 0;
+  for (size_t n = 0; n < std::size(bindings); ++n) {
+    const auto& item = bindings[enabled ? n : std::size(bindings) - n - 1];
+    if (memory_->HasHook(item.point) == enabled) continue;
+    if (!change(item, enabled)) {
+      LOG_F(WARNING, "Shroud transition failed at {:08X}", item.point.address);
+      while (count) {
+        if (!change(*changed[--count], !enabled))
+          LOG_F(WARNING, "Failed to roll back shroud transaction");
+      }
+      break;
     }
-  } else if (game_active) {
-    RestoreSpecialMovement();
-  } else {
-    movement_originals_.clear();
+    changed[count++] = &item;
   }
-  if (!enabled_) {
-    target_type_ = nullptr;
-    target_id_.clear();
-    left_button_down_ = false;
-  }
+  const bool active = std::ranges::all_of(bindings, [&](const Binding& item) {
+    return memory_->HasHook(item.point);
+  });
+  if (active != enabled_)
+    LOG_F(INFO, "Local shroud and support targeting active={}", active);
+  enabled_ = active;
+  if (!enabled_ && !memory_->HasHook(support_sites[0]) &&
+      !memory_->HasHook(support_sites[1])) support_base_ = 0;
+  Update(game_active);
   return enabled_;
 }
 
 void LocalShroud::Update(bool game_active) {
-  if (enabled_ && game_active) {
-    ApplySpecialMovement();
+  if (!enabled_ || !game_active || (!target_id_.empty() && !target_type())) {
+    target_index_ = -1;
+    target_id_.clear();
+    scenario_identity_ = 0;
+    scenario_file_.clear();
+    last_frame_ = 0;
+    left_button_down_ = false;
+  } else if (!target_id_.empty()) {
+    last_frame_ = yrpp::Unsorted::CurrentFrame;
   }
 }
 
-void LocalShroud::ResetForScenarioIfNeeded() {
-  yrpp::ScenarioClass* scenario = yrpp::ScenarioClass::Instance;
-  if (scenario == nullptr) {
-    return;
+yrpp::TechnoTypeClass* LocalShroud::target_type() const {
+  if (!enabled_ || target_index_ < 0 || !yrpp::Game::IsActive) return nullptr;
+  const auto* scenario = yrpp::ScenarioClass::Instance.get();
+  const auto& types = *yrpp::TechnoTypeClass::Array;
+  // Object creation advances Scenario::UniqueID. A frame rewind catches a
+  // same-map restart even if the engine recycles the scenario address.
+  if (!scenario || reinterpret_cast<uintptr_t>(scenario) != scenario_identity_ ||
+      yrpp::Unsorted::CurrentFrame < last_frame_ ||
+      BoundedName(scenario->FileName) != scenario_file_ ||
+      !ValidList(types) || target_index_ >= types.Count) {
+    return nullptr;
   }
-  const std::string file(scenario->FileName);
-  if (scenario_initialized_ &&
-      scenario_unique_id_ == scenario->UniqueID &&
-      scenario_file_ == file) {
-    return;
-  }
-
-  // Scenario-local type objects have already been unloaded or re-read. Never
-  // dereference the previous map's pointers while establishing new baselines.
-  movement_originals_.clear();
-  scenario_file_ = file;
-  scenario_unique_id_ = scenario->UniqueID;
-  scenario_initialized_ = true;
-}
-
-void LocalShroud::ApplySpecialMovement() {
-  ResetForScenarioIfNeeded();
-
-  std::unordered_set<yrpp::TechnoTypeClass*> current_types;
-  const auto apply_type = [this, &current_types](
-                              yrpp::TechnoTypeClass* type) {
-    if (!IsSpecialMover(type)) {
-      return;
-    }
-    current_types.insert(type);
-    const std::string current_id(type->ID);
-    auto [record, inserted] = movement_originals_.try_emplace(
-        type, OriginalMovementState{current_id, type->MoveToShroud});
-    if (!inserted && record->second.id != current_id) {
-      // Scenario-local types may reuse an address after being unloaded.
-      record->second =
-          OriginalMovementState{current_id, type->MoveToShroud};
-    }
-    type->MoveToShroud = true;
-  };
-
-  for (yrpp::InfantryTypeClass* type :
-       *yrpp::InfantryTypeClass::Array) {
-    apply_type(type);
-  }
-  for (yrpp::UnitTypeClass* type : *yrpp::UnitTypeClass::Array) {
-    apply_type(type);
-  }
-  for (yrpp::AircraftTypeClass* type :
-       *yrpp::AircraftTypeClass::Array) {
-    apply_type(type);
-  }
-  for (yrpp::BuildingTypeClass* type :
-       *yrpp::BuildingTypeClass::Array) {
-    apply_type(type);
-  }
-
-  for (auto record = movement_originals_.begin();
-       record != movement_originals_.end();) {
-    if (!current_types.contains(record->first)) {
-      record = movement_originals_.erase(record);
-    } else {
-      ++record;
-    }
-  }
-}
-
-void LocalShroud::RestoreSpecialMovement() {
-  const auto restore_type = [this](yrpp::TechnoTypeClass* type) {
-    if (type == nullptr) {
-      return;
-    }
-    const auto record = movement_originals_.find(type);
-    if (record != movement_originals_.end() &&
-        record->second.id == type->ID) {
-      type->MoveToShroud = record->second.move_to_shroud;
-    }
-  };
-
-  for (yrpp::InfantryTypeClass* type :
-       *yrpp::InfantryTypeClass::Array) {
-    restore_type(type);
-  }
-  for (yrpp::UnitTypeClass* type : *yrpp::UnitTypeClass::Array) {
-    restore_type(type);
-  }
-  for (yrpp::AircraftTypeClass* type :
-       *yrpp::AircraftTypeClass::Array) {
-    restore_type(type);
-  }
-  for (yrpp::BuildingTypeClass* type :
-       *yrpp::BuildingTypeClass::Array) {
-    restore_type(type);
-  }
-  movement_originals_.clear();
+  auto* type = types.Items[target_index_];
+  return type && BoundedName(type->ID) == target_id_ ? type : nullptr;
 }
 
 bool LocalShroud::UpdateTarget() {
@@ -302,17 +327,20 @@ bool LocalShroud::UpdateTarget() {
     return false;
   }
 
-  yrpp::TechnoTypeClass* picked_type = nullptr;
+  const auto* scenario = yrpp::ScenarioClass::Instance.get();
+  const auto* tactical = yrpp::TacticalClass::Instance.get();
+  const auto& objects = *yrpp::TechnoClass::Array;
+  const auto& types = *yrpp::TechnoTypeClass::Array;
+  if (!scenario || !tactical || !ValidList(objects) || !ValidList(types)) {
+    return false;
+  }
+
+  int picked_index = -1;
   int best_distance_squared = INT_MAX;
-  for (int i = 0; i < yrpp::TechnoClass::Array->Count; ++i) {
-    yrpp::TechnoClass* techno =
-        yrpp::TechnoClass::Array->GetItem(i);
+  for (int i = 0; i < objects.Count; ++i) {
+    const auto* techno = objects.Items[i];
     if (techno == nullptr || techno->InLimbo || !techno->IsAlive ||
         techno->Health <= 0) {
-      continue;
-    }
-    yrpp::TechnoTypeClass* type = techno->GetTechnoType();
-    if (type == nullptr || !type->Selectable) {
       continue;
     }
     yrpp::CellClass* cell = techno->GetCell();
@@ -322,7 +350,7 @@ bool LocalShroud::UpdateTarget() {
 
     const yrpp::CoordStruct coords = techno->GetRenderCoords();
     yrpp::Point2D screen{};
-    if (!yrpp::TacticalClass::Instance->CoordsToClient(coords, &screen)) {
+    if (!tactical->CoordsToClient(coords, &screen)) {
       continue;
     }
     const int dx = screen.X - mouse.X;
@@ -332,17 +360,26 @@ bool LocalShroud::UpdateTarget() {
         techno->WhatAmI() == yrpp::AbstractType::Building ? 48 : 28;
     if (distance_squared <= radius * radius &&
         distance_squared < best_distance_squared) {
-      best_distance_squared = distance_squared;
-      picked_type = type;
+      const auto* type = techno->GetTechnoType();
+      if (!type) continue;
+      for (int j = 0; j < types.Count; ++j) {
+        if (types.Items[j] != type) continue;
+        if (type->Selectable && !BoundedName(type->ID).empty()) {
+          best_distance_squared = distance_squared;
+          picked_index = j;
+        }
+        break;
+      }
     }
   }
 
-  target_type_ = picked_type;
-  const std::string picked_id =
-      picked_type == nullptr ? std::string() : std::string(picked_type->ID);
-  if (target_id_ == picked_id) {
-    return false;
-  }
+  target_index_ = picked_index;
+  scenario_identity_ = reinterpret_cast<uintptr_t>(scenario);
+  scenario_file_ = BoundedName(scenario->FileName);
+  last_frame_ = yrpp::Unsorted::CurrentFrame;
+  const auto picked_id = picked_index < 0 ? std::string_view{}
+      : BoundedName(types.Items[picked_index]->ID);
+  if (target_id_ == picked_id) return false;
   target_id_ = picked_id;
   return true;
 }

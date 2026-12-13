@@ -2,7 +2,7 @@
 //
 // Every feature patch belongs here so compatibility checks and reviewers can
 // see the complete executable ABI surface in one place. `expected` must match
-// the unmodified gamemd.exe bytes before MemoryAPI writes anything.
+// the unmodified gamemd.exe or Ares.dll bytes before MemoryAPI writes anything.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -38,6 +38,29 @@ static constexpr uint32_t kTacticalRenderBounds = 0x00886FA0;
 static constexpr HookPoint kHpUpdate = {0x005D4D50, 5};
 static constexpr HookPoint kHpExitGame = {0x007E14AC, 4};
 
+// GScreenClass::Render calls MessageListClass::Draw on the final Composite,
+// after tactical layers and before tooltips, mouse composition and the blit.
+inline constexpr std::array<uint8_t, 5> kBytesGameOverlay = {
+    0xE8, 0x3E, 0x04, 0x0E, 0x00};
+static constexpr HookPoint kHpGameOverlay = {
+    0x004F455D, kBytesGameOverlay.size(), kBytesGameOverlay.data()};
+
+// Local tactical left release, the primary force-fire query in MouseOverCell,
+// and the non-move cell dispatch for each selected object, respectively.
+inline constexpr std::array<uint8_t, 5> kBytesHiddenRelease = {
+    0xE8, 0x20, 0x87, 0xE1, 0xFF};
+inline constexpr std::array<uint8_t, 5> kBytesHiddenForceKey = {
+    0xE8, 0x53, 0xEF, 0xE4, 0xFF};
+inline constexpr std::array<uint8_t, 6> kBytesHiddenCellAction = {
+    0xFF, 0x95, 0x40, 0x01, 0x00, 0x00};
+static constexpr HookPoint kHpHiddenRelease = {
+    0x0069328B, kBytesHiddenRelease.size(), kBytesHiddenRelease.data()};
+static constexpr HookPoint kHpHiddenForceKey = {
+    0x00700668, kBytesHiddenForceKey.size(), kBytesHiddenForceKey.data()};
+static constexpr HookPoint kHpHiddenCellAction = {
+    0x004AE927, kBytesHiddenCellAction.size(), kBytesHiddenCellAction.data()};
+inline constexpr uint32_t kNativeLeftRelease = 0x004AB9B0;
+
 // Player building-adjacency scan. Returning through its original success
 // epilogue allows remote placement without changing CellClass terrain checks.
 inline constexpr std::array<uint8_t, 5> kBytesBuildAnywhereAdjacency = {
@@ -45,6 +68,25 @@ inline constexpr std::array<uint8_t, 5> kBytesBuildAnywhereAdjacency = {
 static constexpr HookPoint kHpBuildAnywhereAdjacency = {
     0x004A8EB0, kBytesBuildAnywhereAdjacency.size(),
     kBytesBuildAnywhereAdjacency.data()};
+
+// Only the two building UI callers of MapClass::IsLocationShrouded. Verify
+// the call target, test and branch together. The preview branches to normal
+// terrain/occupancy checks on zero. The footprint loop rejects on nonzero.
+inline constexpr std::array<uint8_t, 9> kBytesBuildPreviewShroud = {
+    0xE8, 0xE2, 0x75, 0x10, 0x00, 0x84, 0xC0, 0x74, 0x38};
+inline constexpr std::array<uint8_t, 9> kBytesBuildFootprintShroud = {
+    0xE8, 0xFA, 0xD1, 0x0D, 0x00, 0x84, 0xC0, 0x75, 0x18};
+static constexpr HookPoint kHpBuildPreviewShroud = {
+    0x0047ED79, kBytesBuildPreviewShroud.size(), kBytesBuildPreviewShroud.data()};
+static constexpr HookPoint kHpBuildFootprintShroud = {
+    0x004A9161, kBytesBuildFootprintShroud.size(), kBytesBuildFootprintShroud.data()};
+// Replace only test al,al with xor al,al after the native query. Its thiscall
+// argument and stack cleanup remain native. AL is dead past both branches.
+constexpr auto IgnoreFoundationShroud(std::array<uint8_t, 9> instructions) {
+  instructions[5] = 0x30;
+  return instructions;
+}
+
 // TActionClass::Execute handles the three presentation-only camera actions
 // inline. Redirecting their case entries to the function's native success
 // epilogue suppresses scripted movement without touching player camera input
@@ -101,15 +143,15 @@ static constexpr HookPoint kHpNarrativeSetFollowObject = {
 // Team script action 34 ("Center Map On Team") is separate from trigger
 // actions. TeamClass::AI contains an inline handler and also exposes a
 // standalone handler used by alternate dispatch paths. The inline hook jumps
-// to its native StepCompleted=true epilogue; the standalone entry is replaced
-// by a matching helper so team script progress remains synchronized while the
-// local camera operation is omitted.
+// to its native completion epilogue. The standalone bridge also returns
+// through the game's own completion code after its FocusOn call.
 inline constexpr std::array<uint8_t, 7> kBytesNarrativeCenterMapOnTeam = {
     0x8B, 0x4E, 0x34, 0x8D, 0x54, 0x24, 0x2C};
 static constexpr HookPoint kHpNarrativeCenterMapOnTeam = {
     0x006E9ACF, kBytesNarrativeCenterMapOnTeam.size(),
     kBytesNarrativeCenterMapOnTeam.data()};
 static constexpr uint32_t kNarrativeCenterMapOnTeamComplete = 0x006E9B5C;
+static constexpr uint32_t kTeamCameraNativeEpilogue = 0x006EE196;
 inline constexpr std::array<uint8_t, 6>
     kBytesNarrativeCenterMapOnTeamStandalone = {0x83, 0xEC, 0x18,
                                                 0x56, 0x8B, 0xF1};
@@ -129,6 +171,13 @@ inline constexpr std::array<uint8_t, 6> kBytesHiddenUnitDisplay = {
     0x8A, 0x44, 0x24, 0x2C, 0x84, 0xC0};
 static constexpr HookPoint kHpHiddenUnitDisplay = {
     0x005F4B2C, kBytesHiddenUnitDisplay.size(), kBytesHiddenUnitDisplay.data()};
+// TechnoClass::DrawObject consumes VisualCharacter at the common SHP path.
+// ESI is this, EAX is its local visual result. The stock Hidden branch jumps
+// straight to the epilogue even for DrawIfVisible(..., true, ...).
+inline constexpr std::array<uint8_t, 7> kBytesInfantryShapeVisual = {
+    0x8B, 0x8C, 0x24, 0x94, 0x00, 0x00, 0x00};
+static constexpr HookPoint kHpInfantryShapeVisual = {
+    0x00705E27, kBytesInfantryShapeVisual.size(), kBytesInfantryShapeVisual.data()};
 // UnitClass::DrawIt calls VisualCharacter and exits immediately when the
 // result is VisualType::Hidden (5). This is the concrete vehicle renderer
 // gate; bypassing it here leaves every non-rendering VisualCharacter caller
@@ -166,6 +215,11 @@ inline constexpr std::array<uint8_t, 6> kBytesDisguisedUnitAresContinuation = {
 static constexpr HookPoint kHpDisguisedUnitAresContinuation = {
     0x0073B4DA, kBytesDisguisedUnitAresContinuation.size(),
     kBytesDisguisedUnitAresContinuation.data()};
+// Early return before DrawVXL acquires further resources, same four saved
+// registers and 0x1B4 bytes of locals as at the Ares continuation.
+static constexpr uint32_t kUnitVoxelDrawEpilogue = 0x0073C5DC;
+inline constexpr std::array<uint8_t, 13> kBytesUnitVoxelDrawEpilogue = {
+    0x5F, 0x5E, 0x5D, 0x5B, 0x81, 0xC4, 0xB4, 0x01, 0x00, 0x00, 0xC2, 0x20, 0x00};
 // ProcessClickCoords has already computed its shroud and fog booleans here.
 // Clear only these two input-path outputs. Cell/house visibility is untouched.
 // This hook is installed transactionally with kHpLocalClearShroud and is not
@@ -185,6 +239,20 @@ static constexpr HookPoint kHpShroudForceAttackAction = {
     0x004DDE73, kBytesShroudForceAttackAction.size(),
     kBytesShroudForceAttackAction.data()};
 static constexpr uint32_t kFootMouseOverCellReturnAction = 0x004DDEC1;
+// FootClass::MouseOverCell, after the native type lookup. Only the local
+// action check consumes CL. Preserve the subsequent valid-cell test.
+inline constexpr std::array<uint8_t, 6> kBytesShroudSpecialMove = {
+    0x8A, 0x88, 0x8D, 0x0C, 0x00, 0x00};
+static constexpr HookPoint kHpShroudSpecialMove = {
+    0x004DDE85, kBytesShroudSpecialMove.size(), kBytesShroudSpecialMove.data()};
+// Local CellClickedAction asks for a destination after MouseOverCell.
+// The second MoveToShroud read precedes the native invalid-cell exit.
+// Restrict the alternative to the return site of the normal move request.
+inline constexpr uint32_t kCellMoveClickReturn = 0x004D8074;
+inline constexpr std::array<uint8_t, 6> kBytesShroudMoveClick = {
+    0x38, 0x98, 0x8D, 0x0C, 0x00, 0x00};
+static constexpr HookPoint kHpShroudMoveClick = {
+    0x004DE26B, kBytesShroudMoveClick.size(), kBytesShroudMoveClick.data()};
 // Address operands read by the TacticalClass camera clamp at 0x006D8640.
 // Repoint only these reads from VisibleRect to MapRect. No map state changes.
 inline constexpr std::array<uint8_t, 4> kBytesLocalMapBoundaryX = {0xE4, 0xF8,
@@ -216,6 +284,24 @@ inline constexpr std::array<uint8_t, 6> kBytesLocalSelectAllUnits = {
 static constexpr HookPoint kHpLocalSelectAllUnits = {
     0x005F6C66, kBytesLocalSelectAllUnits.size(),
     kBytesLocalSelectAllUnits.data()};
+// DisplayClass::DecideAction has a later, independent TechnoClass::Spawned
+// rejection before it assigns Action::Select. Map-placed cargo aircraft and
+// other scenario aircraft can legitimately carry this instance flag. Override
+// only this local input read for FootClass candidates; buildings and all
+// simulation-side Spawned checks retain the native value.
+inline constexpr std::array<uint8_t, 6> kBytesLocalSelectAllUnitsSpawnedAction =
+    {0x8A, 0x87, 0xD4, 0x03, 0x00, 0x00};
+static constexpr HookPoint kHpLocalSelectAllUnitsSpawnedAction = {
+    0x00692766, kBytesLocalSelectAllUnitsSpawnedAction.size(),
+    kBytesLocalSelectAllUnitsSpawnedAction.data()};
+// ObjectClass::Select repeats the same Spawned read for locally controllable
+// Technos after IsSelectable succeeds. This is still a local selection-list
+// gate, not an object-state or command mutation.
+inline constexpr std::array<uint8_t, 6> kBytesLocalSelectAllUnitsSpawnedSelect =
+    {0x8A, 0x87, 0xD4, 0x03, 0x00, 0x00};
+static constexpr HookPoint kHpLocalSelectAllUnitsSpawnedSelect = {
+    0x005F4578, kBytesLocalSelectAllUnitsSpawnedSelect.size(),
+    kBytesLocalSelectAllUnitsSpawnedSelect.data()};
 // The drag-box callback performs a second CanBeSelectedNow virtual call after
 // its IsSelectable, ownership and rectangle checks. Campaign objects can fail
 // this instance-level gate even though the click-selection path now accepts
@@ -499,6 +585,63 @@ static constexpr HookPoint kHpSingleplayerTechFactorySearch = {
     0x005F79A3, kBytesSingleplayerTechFactorySearch.size(),
     kBytesSingleplayerTechFactorySearch.data()};
 inline constexpr uintptr_t kFnStripClassRecheckCameos = 0x006AA600;
+
+// Ares 3.0 local support-power targeting. Both the tactical and radar mouse
+// callbacks call the same resolver. Its other callers, including the game's
+// global shroud query, must retain the real map state.
+inline constexpr uint32_t kAresSupportAction = 0x35A40;
+inline constexpr uint32_t kAresSupportRadar = 0x34D00;
+inline constexpr std::array<uint8_t, 5> kAresSupportShroudQuery = {
+    0xE8, 0x30, 0x2A, 0xFF, 0xFF};
+inline constexpr std::array<uint8_t, 7> kAresSupportCursorRead = {
+    0x0F, 0xB6, 0x87, 0xE3, 0x01, 0x00, 0x00};
+// Pass true for cursor visibility alone. ECX already holds the accepted
+// or rejected cursor. The action result in [esp+13h] is independent.
+inline constexpr std::array<uint8_t, 7> kAresSupportCursorVisible = {
+    0xB8, 0x01, 0x00, 0x00, 0x00, 0x90, 0x90};
+inline constexpr std::array<HookPoint, 2> AresSupportChecks(uint32_t base) {
+  return {{{base + 0x33F4B, kAresSupportShroudQuery.size(), kAresSupportShroudQuery.data()},
+           {base + 0x33F9A, kAresSupportCursorRead.size(), kAresSupportCursorRead.data()}}};
+}
+inline constexpr std::array<uint8_t, 9> kSupportFromTactical = {
+    0xFF, 0x36, 0x8B, 0xC8, 0xE8, 0x4E, 0xE4, 0xFF, 0xFF};
+inline constexpr std::array<uint8_t, 8> kSupportFromRadar = {
+    0x56, 0x8B, 0xC8, 0xE8, 0x72, 0xF1, 0xFF, 0xFF};
+inline constexpr std::array<uint8_t, 34> kSupportTargetValidation = {
+    0x84, 0xC0, 0x0F, 0x94, 0xC1, 0x88, 0x4C, 0x24,
+    0x13, 0x84, 0xC0, 0x75, 0x1B, 0x85, 0xDB, 0x74,
+    0x2D, 0x6A, 0x01, 0x56, 0xFF, 0x35, 0x4C, 0x3D,
+    0xA8, 0x00, 0x8B, 0xCB, 0x57, 0xE8, 0xDE, 0x8D, 0x03, 0x00};
+inline constexpr std::array<uint8_t, 15> kSupportCursorDispatch = {
+    0x6A, 0xFF, 0x50, 0x51, 0xE8, 0x96, 0x3E, 0x02, 0x00,
+    0x33, 0xC0, 0x38, 0x44, 0x24, 0x13};
+inline constexpr std::array<HookPoint, 4> AresSupportContext(uint32_t base) {
+  return {{{base + 0x35A59, kSupportFromTactical.size(), kSupportFromTactical.data()},
+           {base + 0x34D36, kSupportFromRadar.size(), kSupportFromRadar.data()},
+           {base + 0x33F50, kSupportTargetValidation.size(), kSupportTargetValidation.data()},
+           {base + 0x33FA1, kSupportCursorDispatch.size(), kSupportCursorDispatch.data()}}};
+}
+
+// Ares 3.0 (20.333.289), module-relative addresses. Its sidebar uses four
+// dynamic vectors even for short strips. Draw and Recheck refer to the same
+// Items and Count fields. Operands include loader relocations at runtime.
+inline constexpr uint32_t kAresCameoVectors = 0xC1B88;
+inline constexpr uint32_t kAresDrawCameo = 0x2C450;
+inline constexpr uint32_t kAresRecheckCameos = 0x2C660;
+inline constexpr uint32_t kAresDrawItemsOperand = 0x2C464;
+inline constexpr uint32_t kAresRecheckItemsOperand = 0x2C69C;
+inline constexpr uint32_t kAresRecheckCountOperand = 0x2C6A2;
+inline constexpr uint32_t kAresRemovePredicate = 0x2BDD0;
+inline constexpr std::array<uint8_t, 8> kAresPredicateEntry = {
+    0x83, 0xEC, 0x70, 0x56, 0x8B, 0x74, 0x24, 0x78};
+inline constexpr std::array<uint8_t, 5> kAresFirstCheck = {
+    0xE8, 0x0A, 0xF7, 0xFF, 0xFF};
+inline constexpr std::array<uint8_t, 5> kAresFollowingCheck = {
+    0xE8, 0xEA, 0xF6, 0xFF, 0xFF};
+inline constexpr std::array<HookPoint, 2> AresCameoChecks(uint32_t base) {
+  return {{{base + 0x2C6C1, kAresFirstCheck.size(), kAresFirstCheck.data()},
+           {base + 0x2C6E1, kAresFollowingCheck.size(), kAresFollowingCheck.data()}}};
+}
 
 }  // namespace hook
 }  // namespace backend

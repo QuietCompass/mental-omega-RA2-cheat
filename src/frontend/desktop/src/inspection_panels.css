@@ -1,0 +1,478 @@
+.ip-panel {
+  container-type: inline-size;
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+  font-size: 12px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  --ip-line: #303b49;
+  --ip-card: #181e27;
+  --ip-dim: #a7b6c9;
+  --ip-blue: #87c5ff;
+  --ip-mint: #6adbc0;
+  --ip-gold: #ffca71;
+}
+
+.ip-panel * {
+  min-width: 0;
+}
+
+.ip-panel [hidden] {
+  display: none;
+}
+
+.ip-panel h3,
+.ip-panel p,
+.ip-panel dl,
+.ip-panel ol,
+.ip-panel dd {
+  margin: 0;
+}
+
+.ip-panel h3 {
+  font-size: 16px;
+  line-height: 1.35;
+  font-weight: 650;
+}
+
+.ip-panel code {
+  color: var(--ip-blue);
+  font: 12px/1.5 Consolas, monospace;
+  user-select: text;
+}
+
+.ip-muted,
+.ip-panel dt {
+  color: var(--ip-dim);
+  font-size: 11.5px;
+}
+
+.ip-good {
+  color: var(--ip-mint);
+}
+
+.ip-warn {
+  color: var(--ip-gold);
+}
+
+.ip-stats,
+.ip-card {
+  border: 1px solid var(--ip-line, #303b49);
+  border-radius: 13px;
+  background: var(--ip-card, #181e27);
+}
+
+.ip-card {
+  display: grid;
+  gap: 12px;
+  padding: 15px;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+}
+
+.ip-empty {
+  gap: 4px;
+  padding: 30px 14px;
+  font-size: 12px;
+  text-align: center;
+  color: #a7b6c9;
+}
+
+.ip-empty strong {
+  font-size: 14px;
+  color: #edf4ff;
+}
+
+.ip-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 12px 0;
+  background: linear-gradient(100deg, #1c293a, var(--ip-card));
+}
+
+.ip-stats > div {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  padding: 0 clamp(8px, 3cqi, 16px);
+}
+
+.ip-stats > div + div {
+  border-left: 1px solid #374455;
+}
+
+.ip-stats strong {
+  font-size: clamp(14px, 4cqi, 19px);
+  line-height: 1.3;
+  font-weight: 600;
+}
+
+.ip-line,
+.ip-tags,
+.ip-buttons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ip-line {
+  justify-content: space-between;
+}
+
+.ip-tags {
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.ip-line > .ip-tags {
+  flex: 0 0 auto;
+}
+
+.ip-buttons {
+  flex-wrap: wrap;
+}
+
+.ip-badge {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.6;
+  padding: 2px 7px;
+  border-radius: 5px;
+  color: #a8d6ff;
+  background: #213750;
+  white-space: nowrap;
+}
+
+.ip-badge.ip-good {
+  color: var(--ip-mint);
+  background: #163830;
+}
+
+.ip-badge.ip-warn {
+  color: var(--ip-gold);
+  background: #3a3020;
+}
+
+.ip-badge.ip-dim {
+  color: var(--ip-dim);
+  background: #29313c;
+}
+
+.ip-filters,
+.ip-controls {
+  display: grid;
+  gap: 7px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.ip-controls {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.ip-input,
+.ip-button,
+.ip-result {
+  font: inherit;
+  color: inherit;
+  background: #161c24;
+  border: 1px solid #3a4758;
+  border-radius: 8px;
+  padding: 7px 9px;
+  cursor: pointer;
+}
+
+.ip-input {
+  width: 100%;
+  text-overflow: ellipsis;
+}
+
+.ip-search {
+  cursor: text;
+  padding-left: 12px;
+}
+
+.ip-search::placeholder {
+  color: #99abbe;
+}
+
+.ip-button {
+  color: #c6e3ff;
+  background: #203046;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.ip-input:disabled {
+  color: #c6d1df;
+  opacity: 1;
+  cursor: default;
+}
+
+.ip-button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.ip-button:enabled:hover,
+.ip-button[aria-pressed="true"] {
+  border-color: #518bc9;
+  background: #284a6c;
+}
+
+.ip-panel :focus-visible {
+  outline: 2px solid var(--ip-blue);
+  outline-offset: 1px;
+}
+
+.ip-identity,
+.ip-health,
+.ip-verdict,
+.ip-grid,
+.ip-results {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.ip-identity {
+  gap: 2px;
+}
+
+.ip-grid,
+.ip-results {
+  align-items: start;
+  gap: 10px;
+}
+
+.ip-panel progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  overflow: hidden;
+  appearance: none;
+  border: 0;
+  border-radius: 5px;
+  background: #313c4a;
+  color: #5ca6ff;
+}
+
+.ip-panel progress::-webkit-progress-bar {
+  background: #313c4a;
+}
+
+.ip-panel progress::-webkit-progress-value {
+  background: currentColor;
+  border-radius: 5px;
+}
+
+.ip-panel .ip-healthy {
+  color: #55d6af;
+}
+
+.ip-panel .ip-low {
+  color: var(--ip-gold);
+}
+
+.ip-panel .ip-critical {
+  color: #f47878;
+}
+
+.ip-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ip-line);
+}
+
+.ip-facts dd {
+  padding-top: 2px;
+  color: #e1eaf4;
+  font-size: 13px;
+}
+
+.ip-wide {
+  grid-column: 1 / -1;
+}
+
+.ip-pct {
+  font-size: 18px;
+  color: var(--ip-blue);
+  flex: none;
+}
+
+.ip-queue-title {
+  border-top: 1px solid var(--ip-line);
+  padding-top: 10px;
+  color: var(--ip-dim);
+}
+
+.ip-queue {
+  display: grid;
+  padding: 0;
+  gap: 6px;
+  list-style: none;
+}
+
+.ip-queue strong {
+  flex: none;
+  margin-left: auto;
+}
+
+.ip-list {
+  position: relative;
+  max-height: 168px;
+  overflow: auto;
+  border-radius: 11px;
+  border: 1px solid var(--ip-line);
+  background: #161c24;
+  scrollbar-color: #43546b transparent;
+}
+
+.ip-result {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) minmax(0, 34%) 35px;
+  text-align: left;
+  align-items: center;
+  width: 100%;
+  min-height: 40px;
+  gap: 6px;
+  border: 0;
+  border-bottom: 1px solid #28313f;
+  border-radius: 0;
+}
+
+.ip-result:hover {
+  background: #1d2a3b;
+}
+
+.ip-result[aria-pressed="true"] {
+  box-shadow: inset 3px 0 #5fb0ff;
+  background: #203c5a;
+}
+
+.ip-result:focus-visible {
+  outline-offset: -2px;
+}
+
+.ip-result code,
+.ip-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ip-result code {
+  text-align: right;
+}
+
+.ip-list > .ip-empty {
+  border: 0;
+}
+
+.ip-comparison {
+  display: grid;
+  gap: 8px;
+}
+
+.ip-rule-table {
+  border-collapse: collapse;
+  table-layout: fixed;
+  width: 100%;
+  text-align: left;
+}
+
+.ip-rule-table :is(th, td) {
+  padding: 6px;
+  border-bottom: 1px solid var(--ip-line);
+  vertical-align: top;
+}
+
+.ip-rule-table th {
+  font-weight: 500;
+  color: var(--ip-dim);
+}
+
+.ip-rule-table thead {
+  background: #202c3c;
+}
+
+.ip-rule-table thead th:first-child {
+  width: 60px;
+}
+
+.ip-panel .ip-detail > p {
+  border-top: 1px solid var(--ip-line);
+  padding-top: 10px;
+}
+
+@container (min-width: 635px) {
+  .ip-card:not(.ip-detail) .ip-facts {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .ip-grid,
+  .ip-results {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ip-list {
+    max-height: min(640px, 68vh);
+  }
+}
+
+@container (max-width: 365px) {
+  .ip-card {
+    padding: 12px;
+  }
+
+  .ip-input,
+  .ip-button {
+    padding-inline: 6px;
+    font-size: 11px;
+  }
+
+  .ip-buttons {
+    gap: 5px;
+  }
+
+  .ip-stats strong {
+    font-size: 13px;
+  }
+}
+
+.compact .ip-panel, .compact .ip-grid { gap: 6px; }
+.compact .ip-card { padding: 9px; gap: 7px; }
+.compact .ip-stats { padding: 6px 0; }
+.compact .ip-input, .compact .ip-button { padding-block: 5px; }
+.compact .ip-panel h3 { font-size: 14px; }
+.compact .ip-facts { gap: 4px 12px; padding-top: 5px; }
+.compact .ip-list { max-height: 94px; }
+.compact .ip-result { min-height: 34px; padding-block: 4px; }
+.compact .ip-queue-title { padding-top: 5px; }
+
+.ip-scopes {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.3fr;
+  gap: 4px;
+}
+
+.ip-scopes .ip-button { padding-inline: 2px; }
+.ip-count { font-size: 11px; text-align: right; color: var(--ip-mint); }
+.ip-granted .ip-label::before { content: '✓ '; color: var(--ip-mint); }
+.ip-unlock { background: #174c46; border-color: #28796a; color: #b0ffed; }
+.ip-unlock.granted { background: #3c3024; border-color: #7d6039; color: #ffcf8c; }
+.ip-unlock-warning {
+  display: grid;
+  gap: 3px;
+  border: 1px solid #7d6039;
+  background: #382b1f;
+  border-radius: 9px;
+  padding: 9px 12px;
+  color: #ffda97;
+}
+.ip-unlock-warning strong { color: #ffe7bd; font-size: 13px; }
+.compact .ip-filters, .compact .ip-controls { gap: 4px; }
+.compact .ip-panel:has(.ip-scopes) { gap: 4px; }

@@ -1,0 +1,766 @@
+#include "backend/features/overlay_menu.h"
+
+#include <algorithm>
+#include <format>
+#include <string_view>
+
+#include "base/windows_shit.h"
+#include "backend/hook/trainer.h"
+
+namespace yrtr::backend::features {
+namespace {
+using namespace std::chrono_literals;
+
+struct Option {
+  int key;
+  const wchar_t* name;
+  FnLabel label = FnLabel::kInvalid;
+};
+
+// This table is the only mapping used by both the legend and the input path.
+constexpr Option kOptions[] = {
+    {'G', L"隐藏迷雾", FnLabel::kLocalClearShroud},
+    {'H', L"隐身显示与交互", FnLabel::kHiddenUnitDisplay},
+    {'M', L"心灵意图线", FnLabel::kEnemyIntentLines},
+    {'S', L"选择所有非建筑单位", FnLabel::kSelectAllUnits},
+    {'B', L"解除镜头边界", FnLabel::kLocalMapBoundary},
+    {'D', L"随意建筑", FnLabel::kBuildEveryWhere},
+    {'R', L"驻军中立建筑可维修", FnLabel::kRepairGarrisonedBuildings},
+    {'C', L"解除剧情输入限制", FnLabel::kForceEnableInput},
+    {'V', L"单位代理控制", FnLabel::kProxyUnitControl},
+    {'A', L"飞机返航 / 投送", FnLabel::kInvalid},
+    {'U', L"追加所选单位科技", FnLabel::kUnlockSelectedTech},
+    {'F', L"解锁本阵营科技", FnLabel::kUnlockPlayerFactionTech},
+    {'L', L"锁定当前建造科技", FnLabel::kLockBuildTechnology},
+    {'J', L"清空所选解锁", FnLabel::kUnlockSelectedTech},
+    {'T', L"黑幕 / 所选科技开关", FnLabel::kUnlockSelectedTech},
+    {'N', L"预选下一阵营", FnLabel::kInvalid},
+    {'Y', L"确认切换预选阵营", FnLabel::kInvalid},
+    {'O', L"恢复原阵营", FnLabel::kInvalid},
+};
+
+const Option* FindOption(int key) {
+  auto it = std::ranges::find(kOptions, key, &Option::key);
+  return it == std::end(kOptions) ? nullptr : it;
+}
+
+std::wstring Wide(std::string_view value) {
+  if (value.empty()) return L"—";
+  const int length = static_cast<int>(std::min<size_t>(value.size(), 2048));
+  std::wstring text(length, L' ');
+  const int size = MultiByteToWideChar(CP_UTF8, 0, value.data(), length,
+                                       text.data(), length);
+  text.resize(size);
+  return text;
+}
+
+std::wstring Kind(std::string_view kind) {
+  if (kind == "vehicle") return L"载具";
+  if (kind == "infantry") return L"步兵";
+  if (kind == "aircraft") return L"飞机";
+  return L"建筑";
+}
+
+constexpr std::array kKinds{"", "infantry", "vehicle", "aircraft", "building"};
+
+std::wstring Fold(std::wstring input) {
+  for (auto& ch : input)
+    if (ch >= L'a' && ch <= L'z') ch -= L'a' - L'A';
+  return input;
+}
+
+std::wstring Mission(int id) {
+  constexpr std::array missions{
+      L"休眠",     L"攻击",    L"移动",     L"队列移动", L"撤退", L"警戒",
+      L"坚守",     L"进入",    L"占领",     L"被吞没",   L"采集", L"区域警戒",
+      L"返回",     L"停止",    L"伏击",     L"搜寻",     L"卸载", L"破坏",
+      L"建造",     L"出售",    L"维修",     L"救援",     L"导弹", L"无威胁",
+      L"开启",     L"巡逻",    L"空降接近", L"空降飞越", L"等待", L"攻击移动",
+      L"侦察接近", L"侦察飞越"};
+  if (id < 0) return L"无";
+  return id < std::ssize(missions) ? missions[id] : std::format(L"#{}", id);
+}
+
+std::wstring Capacity(int used, int limit) {
+  return limit > 0 || used > 0 ? std::format(L"{} / {}", used, limit) : L"—";
+}
+
+// Prefer whole country IDs and prerequisite groups on each detail line.
+// Fall back to smaller pieces only for a single very long custom identifier.
+std::vector<std::wstring> DetailLines(std::wstring_view field, int limit) {
+  std::vector<std::wstring> lines;
+  while (!field.empty()) {
+    size_t length = 0, split = 0;
+    int budget = limit;
+    while (length < field.size()) {
+      const auto ch = field[length];
+      budget -= ch >= 128 || ch == L'W' || ch == L'M' ? 2 : 1;
+      if (budget < 0) break;
+      ++length;
+      if (ch == L',' || ch == L' ') split = length;
+    }
+    if (length < field.size() && split) length = split;
+    lines.emplace_back(field.substr(0, length));
+    field.remove_prefix(length);
+  }
+  return lines;
+}
+
+std::wstring Feedback(const TechActionResult& result) {
+  if (result.ok) {
+    if (result.enabled) return Wide(result.id) + L" 已解锁 · 仍需适配工厂";
+    return Wide(result.id) + (result.retained ? L" 已撤销 · 其他权限或队列保留"
+                                              : L" 已撤销列表解锁");
+  }
+  if (result.reason == "no_selection") return L"请先选中单位";
+  if (result.reason == "sidebar_full") return L"当前侧栏已满或分类无效";
+  if (result.reason == "stale") return L"对局已变化，请重新选择";
+  return L"无法添加此类型 · 请检查侧栏与对局状态";
+}
+}  // namespace
+
+std::optional<MenuInput> MenuInput::AltKey(int key, bool selection_shortcut) {
+  if (key == 'K') return MenuInput{Tab, 1};
+  if (key == 'I') return MenuInput{Tab, 2};
+  if (key == 'P') return MenuInput{Tab, 3};
+  if (key == 'U' && !selection_shortcut) return std::nullopt;
+  if (FindOption(key)) return MenuInput{Shortcut, key};
+  return std::nullopt;
+}
+
+std::optional<MenuInput> MenuInput::Mouse(Hit hit, const OverlayFrame& frame) {
+  switch (hit.kind) {
+    case Control::Tab:
+      return MenuInput{Tab, hit.index};
+    case Control::Row:
+      return MenuInput{Click, hit.index};
+    case Control::Filter:
+      return MenuInput{Filter, hit.index};
+    case Control::Choice:
+      return MenuInput{PickFilter, hit.index};
+    case Control::DropPage:
+      return MenuInput{Page, hit.index};
+    case Control::Previous:
+    case Control::Next:
+      return MenuInput{frame.tab == 2 ? Move : Page,
+                       hit.kind == Control::Next ? 1 : -1};
+    case Control::Track:
+      return MenuInput{Page, hit.index};
+    case Control::Clear:
+      return MenuInput{Clear};
+    case Control::Action:
+      return MenuInput{ActionButton};
+    case Control::Refresh:
+      return MenuInput{Refresh};
+    case Control::Details:
+      return MenuInput{Details};
+    default:
+      if (frame.dropdown >= 0) return MenuInput{Dismiss};
+  }
+  return std::nullopt;
+}
+
+constexpr std::array kScopes{L"全部类型", L"当前场上", L"列表已解锁",
+                             L"全部已解锁"};
+
+int OverlayMenu::ViewStart() {
+  const int visible = frame_.layout.Capacity(tab_);
+  position_ = std::clamp(position_, 0, std::max(0, count_ - 1));
+  first_ = std::clamp(first_, std::max(0, position_ - visible + 1), position_);
+  first_ = std::min(first_, std::max(0, count_ - visible));
+  frame_.first = first_;
+  frame_.total = count_;
+  frame_.position = position_;
+  frame_.cursor = count_ ? position_ - first_ : -1;
+  return first_;
+}
+
+void OverlayMenu::Choose(int index) {
+  if (index < 0 || index >= frame_.drop_count) return;
+  if (frame_.dropdown == 0) scope_ = index;
+  if (frame_.dropdown == 1) category_ = index;
+  if (frame_.dropdown == 2) owner_ = index;
+  frame_.dropdown = -1;
+  position_ = first_ = 0;
+  current_id_.clear();
+}
+
+void OverlayMenu::ComposeDropdown() {
+  auto& f = frame_;
+  f.choices.clear();
+  if (f.dropdown < 0) return;
+  f.drop_count = static_cast<int>(f.dropdown == 0   ? kScopes.size()
+                                  : f.dropdown == 1 ? kKinds.size()
+                                                    : owners_.size());
+  if (!f.drop_count) {
+    f.dropdown = -1;
+    return;
+  }
+  f.drop_selected = std::clamp(f.drop_selected, 0, f.drop_count - 1);
+  const int n = f.layout.DropRows();
+  f.drop_first = std::clamp(f.drop_first, std::max(0, f.drop_selected - n + 1),
+                            f.drop_selected);
+  f.drop_first = std::min(f.drop_first, std::max(0, f.drop_count - n));
+  for (int i = f.drop_first; i < std::min(f.drop_count, f.drop_first + n);
+       ++i) {
+    if (f.dropdown == 0)
+      f.choices.emplace_back(kScopes[i]);
+    else if (f.dropdown == 1)
+      f.choices.emplace_back(i ? Kind(kKinds[i]) : L"全部类别");
+    else
+      f.choices.push_back(owners_[i]);
+  }
+}
+
+void OverlayMenu::Reset(uint32_t epoch) {
+  *this = OverlayMenu{};
+  epoch_ = epoch;
+}
+
+void OverlayMenu::PreviewHidden(SelectionSnapshot snapshot) {
+  if (snapshot.units.size() != 1) return ClearPreview();
+  selection_ = std::move(snapshot);
+  preview_ = true;
+  position_ = first_ = 0;
+  Resample();
+}
+
+void OverlayMenu::ClearPreview() {
+  if (!preview_) return;
+  preview_ = false;
+  selection_ = {};
+  Resample();
+}
+
+void OverlayMenu::Sample(hook::ITrainer& trainer, bool refresh) {
+  if (tab_ == 2 && preview_) return;
+  if (!tab_) return;
+  const std::string_view view = tab_ == 1   ? "catalog"
+                                : tab_ == 2 ? "selection"
+                                            : "production";
+  auto reply = trainer.Inspect({.serial = ++serial_,
+                                .view = std::string(view),
+                                .refresh = refresh && view == "catalog"});
+  if (reply.epoch != epoch_) return;
+  if (reply.present) {
+    present_ = std::move(*reply.present);
+    grants_ = std::move(reply.grants);
+  }
+  if (auto* catalog =
+          std::get_if<std::shared_ptr<const TechCatalog>>(&reply.data)) {
+    if (catalog_ != *catalog) {
+      catalog_ = std::move(*catalog);
+      IndexCatalog();
+    }
+  } else if (auto* selection = std::get_if<SelectionSnapshot>(&reply.data)) {
+    selection_ = std::move(*selection);
+  } else if (auto* production = std::get_if<ProductionSnapshot>(&reply.data)) {
+    production_ = std::move(*production);
+  }
+}
+
+bool OverlayMenu::Shortcut(hook::ITrainer& trainer, const State& state, int key,
+                           Clock::time_point now) {
+  const auto* option = FindOption(key);
+  if (!option) return false;
+  if (key == 'U') return Activate(trainer, state, true);
+  if (option->label != FnLabel::kInvalid) {
+    const auto label = option->label;
+    const bool active = state.ckbox_states.at(label).activate;
+    const bool desired = key != 'J' && !active;
+    if (active != desired) trainer.OnCheckboxEvent(label, desired);
+    const bool actual = trainer.state().ckbox_states.at(label).activate;
+    frame_.notice = actual != desired ? L"未能切换，请检查当前对局"
+                    : key == 'J' ? L"已清空所选解锁，列表解锁不受影响"
+                                 : std::wstring(option->name) +
+                                       (actual ? L" · 已开启" : L" · 已关闭");
+    if (label == FnLabel::kEnemyIntentLines && desired && actual)
+      frame_.notice = L"心灵意图线已开启 · 红实线攻击，青虚线移动";
+    if (label == FnLabel::kHiddenUnitDisplay && desired && actual)
+      frame_.notice = L"隐身显示与交互已开启 · 点击查看，选中己方后点击强攻";
+    return false;
+  }
+  if (key == 'A') {
+    if (!state.aircraft_recall.available) {
+      frame_.notice = L"当前无法执行飞机返航";
+      return false;
+    }
+    trainer.OnRecallEnemyAircraftEvent();
+    const auto recall = trainer.state().aircraft_recall;
+    frame_.notice = std::format(L"飞机返航 / 投送 · 指令已排入 {} / {} 架",
+                                recall.queued, recall.matched);
+    return false;
+  }
+  const auto& houses = state.house_control;
+  if (!houses.available || houses.houses.empty()) {
+    frame_.notice = L"当前没有可用阵营";
+    return false;
+  }
+  const auto& list = houses.houses;
+  const bool pending = candidate_ && now < candidate_until_;
+  auto it =
+      std::ranges::find(list, pending ? candidate_ : houses.current_house_id,
+                        &HouseDescription::unique_id);
+  if (key == 'N') {
+    if (it == list.end() || ++it == list.end()) it = list.begin();
+    candidate_ = it->unique_id;
+    candidate_until_ = now + 5s;
+    frame_.notice = L"Alt+Y 确认切换 · " + Wide(it->display_name);
+  } else if (key == 'O' || (key == 'Y' && pending && it != list.end())) {
+    const auto target = key == 'O' ? houses.original_house_id : candidate_;
+    candidate_ = 0;
+    trainer.OnHouseControlEvent(key == 'O' ? 0 : target);
+    frame_.notice = trainer.state().house_control.current_house_id != target
+                        ? L"阵营切换失败"
+                    : key == 'O' ? L"已恢复原阵营"
+                                 : L"已切换阵营 · Alt+O 恢复";
+  } else {
+    frame_.notice = L"先按 Alt+N 预选阵营，5 秒内按 Alt+Y 确认";
+  }
+  return false;
+}
+
+bool OverlayMenu::Activate(hook::ITrainer& trainer, const State& state,
+                           bool selection) {
+  if (!selection && (tab_ != 1 || current_id_.empty())) return false;
+  const auto& id = current_id_;
+  auto result = trainer.OnTechAction(
+      {.serial = ++serial_,
+       .epoch = epoch_,
+       .source = selection ? "selection" : "catalog",
+       .id = selection ? std::string{} : id,
+       .enabled =
+           selection || !std::ranges::contains(state.catalog_unlocks, id)});
+  frame_.notice = Feedback(result);
+  return result.ok;
+}
+
+bool OverlayMenu::Update(hook::ITrainer& trainer, const State& state,
+                         std::optional<MenuInput> input, Clock::time_point now,
+                         bool visible) {
+  if (!state.tech_epoch) return false;
+  if (state.tech_epoch != epoch_) {
+    Reset(state.tech_epoch);
+    input.reset();
+  }
+  bool changed = false;
+  bool refresh = false;
+  const bool clear_notice =
+      notice_until_ != Clock::time_point{} && now >= notice_until_;
+  if (clear_notice) {
+    frame_.notice.clear();
+    notice_until_ = {};
+  }
+  if (!input && !layout_changed_ && !clear_notice && now < next_sample_ &&
+      (tab_ != 1 || last_grants_ == state.catalog_unlocks))
+    return false;
+  layout_changed_ = false;
+  if (input) {
+    auto [kind, value] = *input;
+    const int per_page = frame_.layout.Capacity(tab_);
+    if (kind != MenuInput::Click) clicked_id_.clear();
+    if (frame_.dropdown >= 0) {
+      if (kind == MenuInput::Move || kind == MenuInput::Wheel ||
+          kind == MenuInput::Page) {
+        const int n = frame_.layout.DropRows();
+        const int step = value * (kind == MenuInput::Page ? n : 1);
+        frame_.drop_selected += step;
+        if (kind != MenuInput::Move) frame_.drop_first += step;
+        ComposeDropdown();
+        return false;
+      }
+      if (kind == MenuInput::Confirm) {
+        kind = MenuInput::PickFilter;
+        value = frame_.drop_selected;
+      }
+      if (kind != MenuInput::PickFilter && kind != MenuInput::Filter)
+        frame_.dropdown = -1;
+    }
+    if (kind == MenuInput::Navigate) {
+      if (tab_ == 0 && frame_.layout.Columns(0) == 2) {
+        const int lines = frame_.layout.Lines(0);
+        if ((value > 0 && frame_.cursor < lines) ||
+            (value < 0 && frame_.cursor >= lines)) {
+          kind = MenuInput::Move;
+          value *= lines;
+        } else
+          return false;
+      } else if (tab_ == 2) {
+        kind = MenuInput::Move;
+      } else {
+        kind = MenuInput::Tab;
+        value += tab_;
+      }
+    }
+    switch (kind) {
+      case MenuInput::Navigate:
+      case MenuInput::Dismiss:
+        break;
+      case MenuInput::Filter:
+        if (tab_ != 1 || value < 0 || value > 2) break;
+        frame_.dropdown = frame_.dropdown == value ? -1 : value;
+        frame_.drop_selected =
+            value == 0 ? scope_
+                       : static_cast<int>(value == 1 ? category_ : owner_);
+        frame_.drop_first = 0;
+        break;
+      case MenuInput::PickFilter:
+        if (frame_.dropdown >= 0) Choose(value);
+        break;
+      case MenuInput::Shortcut:
+        changed = Shortcut(trainer, state, value, now);
+        notice_until_ = now + (value == 'N' ? 5s : 2500ms);
+        break;
+      case MenuInput::Cycle:
+        value += tab_;
+        [[fallthrough]];
+      case MenuInput::Tab:
+        tab_ = (value + 4) % 4;
+        if (tab_ != 2) ClearPreview();
+        position_ = first_ = 0;
+        current_id_.clear();
+        frame_.notice.clear();
+        next_sample_ = {};
+        break;
+      case MenuInput::Jump:
+        position_ = value < 0 ? 0 : std::max(0, count_ - 1);
+        current_id_.clear();
+        break;
+      case MenuInput::Slide:
+        first_ = position_ =
+            std::clamp(value, 0, std::max(0, count_ - per_page));
+        current_id_.clear();
+        break;
+      case MenuInput::Wheel:
+      case MenuInput::Page:
+      case MenuInput::Move: {
+        const int step =
+            value * (kind == MenuInput::Page && tab_ != 2 ? per_page : 1);
+        position_ = std::clamp(position_ + step, 0, std::max(0, count_ - 1));
+        if (kind != MenuInput::Move && tab_ != 2)
+          first_ = std::clamp(first_ + step, 0, std::max(0, count_ - per_page));
+        current_id_.clear();
+        break;
+      }
+      case MenuInput::Details:
+        if (tab_ == 1) ++detail_page_;
+        break;
+      case MenuInput::Owner:
+      case MenuInput::Category:
+      case MenuInput::Scope:
+      case MenuInput::Type:
+      case MenuInput::Erase:
+      case MenuInput::Clear:
+        if (tab_ != 1) break;
+        if (kind == MenuInput::Scope) scope_ = (scope_ + 1) % 4;
+        if (kind == MenuInput::Category)
+          category_ = (category_ + 1) % kKinds.size();
+        if (kind == MenuInput::Owner && !owners_.empty())
+          owner_ = (owner_ + 1) % owners_.size();
+        if (kind == MenuInput::Type && search_.size() < 96)
+          search_ += wchar_t(value);
+        if (kind == MenuInput::Erase && !search_.empty()) search_.pop_back();
+        if (kind == MenuInput::Clear) search_.clear();
+        position_ = first_ = 0;
+        current_id_.clear();
+        break;
+      case MenuInput::Click:
+        if (value < 0 || value >= std::ssize(frame_.rows) || tab_ == 2) break;
+        position_ = frame_.first + value;
+        if (tab_ == 3) break;
+        if (tab_ == 0) {
+          const auto& option = kOptions[position_];
+          changed = Shortcut(trainer, state, option.key, now);
+          notice_until_ = now + (option.key == 'N' ? 5s : 2500ms);
+          break;
+        }
+        if (current_id_ != ids_[value]) detail_page_ = 0;
+        current_id_ = ids_[value];
+        if (frame_.cursor != value || clicked_id_ != current_id_ ||
+            now - clicked_at_ >
+                std::chrono::milliseconds(GetDoubleClickTime())) {
+          clicked_id_ = current_id_;
+          clicked_at_ = now;
+          break;
+        }
+        clicked_id_.clear();
+        [[fallthrough]];
+      case MenuInput::Confirm:
+      case MenuInput::ActionButton:
+        if (kind == MenuInput::Confirm && tab_ == 0) {
+          const auto& option = kOptions[position_];
+          changed = Shortcut(trainer, state, option.key, now);
+        } else {
+          if (kind == MenuInput::ActionButton &&
+              (tab_ != 1 || frame_.action.empty()))
+            break;
+          changed = Activate(trainer, state, false);
+        }
+        notice_until_ = now + 2500ms;
+        break;
+      case MenuInput::Refresh:
+        refresh = true;
+        break;
+    }
+  }
+  // A closed-panel shortcut never samples an invisible catalog or selection.
+  if (!visible || state.tech_epoch != epoch_) return changed;
+  if (refresh || now >= next_sample_ ||
+      (tab_ == 1 &&
+       (changed || (input && input->kind == MenuInput::Shortcut)))) {
+    Sample(trainer, refresh);
+    next_sample_ = now + (tab_ == 1 ? 300ms : tab_ == 0 ? 150ms : 100ms);
+    if (refresh && tab_ == 1) {
+      frame_.notice = L"已刷新当前地图科技";
+      notice_until_ = now + 1500ms;
+    }
+  }
+  if (changed || (input && (input->kind == MenuInput::Confirm ||
+                            input->kind == MenuInput::Click ||
+                            input->kind == MenuInput::Shortcut))) {
+    Compose(trainer.state());
+  } else {
+    Compose(state);
+  }
+  return changed;
+}
+
+void OverlayMenu::IndexCatalog() {
+  index_.clear();
+  const auto previous = owner_ < owners_.size() ? owners_[owner_] : L"";
+  owners_ = {L"全部阵营"};
+  owner_ = 0;
+  if (!catalog_) return;
+  index_.reserve(catalog_->entries.size());
+  for (const auto& entry : catalog_->entries) {
+    auto& record = index_.emplace_back();
+    record.text = Fold(Wide(entry.id) + L" " + Wide(entry.name) + L" " +
+                       Wide(entry.kind) + L" " + Kind(entry.kind) + L" " +
+                       Wide(entry.owners) + L" " + Wide(entry.sides));
+    for (const auto* list : {&entry.sides, &entry.owners}) {
+      std::string_view ids(*list);
+      while (!ids.empty()) {
+        const auto comma = ids.find(',');
+        auto name = Wide(ids.substr(0, comma));
+        if (!std::ranges::contains(owners_, name)) owners_.push_back(name);
+        record.owners.push_back(std::move(name));
+        if (comma == ids.npos) break;
+        ids.remove_prefix(comma + 1);
+      }
+    }
+  }
+  const auto found = std::ranges::find(owners_, previous);
+  if (found != owners_.end()) owner_ = found - owners_.begin();
+}
+
+void OverlayMenu::ComposeCatalog(const State& state) {
+  last_grants_ = state.catalog_unlocks;
+  std::vector<const TechEntry*> matches;
+  const auto query = Fold(search_);
+  for (size_t i = 0; i < index_.size(); ++i) {
+    const auto& entry = catalog_->entries[i];
+    const auto& record = index_[i];
+    if ((scope_ == 1 && !present_.contains(entry.id)) ||
+        (scope_ == 2 &&
+         !std::ranges::contains(state.catalog_unlocks, entry.id)) ||
+        (scope_ == 3 && !grants_.contains(entry.id)) ||
+        (category_ && entry.kind != kKinds[category_]) ||
+        (owner_ && !std::ranges::contains(record.owners, owners_[owner_])) ||
+        !record.text.contains(query))
+      continue;
+    if (entry.id == current_id_) position_ = static_cast<int>(matches.size());
+    matches.push_back(&entry);
+  }
+  count_ = static_cast<int>(matches.size());
+  position_ = std::clamp(position_, 0, std::max(0, count_ - 1));
+  const int base = ViewStart();
+  const int visible = frame_.layout.Capacity(tab_);
+  const std::string selected = count_ ? matches[position_]->id : "";
+  if (current_id_ != selected) {
+    clicked_id_.clear();
+    detail_page_ = 0;
+  }
+  current_id_ = selected;
+  frame_.scope = kScopes[scope_];
+  frame_.search = search_;
+  frame_.subtitle = std::format(L"{} / {}", count_ ? position_ + 1 : 0, count_);
+  frame_.kind_filter = category_ ? Kind(kKinds[category_]) : L"全部类别";
+  frame_.owner_filter = owners_.empty() ? L"全部阵营" : owners_[owner_];
+  frame_.detail_button.clear();
+  ComposeDropdown();
+  frame_.stats.clear();
+  frame_.owners.clear();
+  frame_.requirements.clear();
+  frame_.footer = L"输入名称或 ID 搜索   ·   双击或 Enter 确认   ·   Del 清空";
+  for (int i = base; i < std::min(count_, base + visible); ++i) {
+    const auto& entry = *matches[i];
+    ids_.push_back(entry.id);
+    const bool listed = std::ranges::contains(state.catalog_unlocks, entry.id);
+    const bool active = listed || grants_.contains(entry.id);
+    auto label = Wide(entry.id) + L"   " + Wide(entry.name);
+    const auto found = present_.find(entry.id);
+    auto suffix =
+        found == present_.end() ? L"" : std::format(L" ×{}", found->second);
+    frame_.rows.push_back({std::move(label),
+                           (listed   ? L"列表解锁"
+                            : active ? L"已解锁"
+                                     : Kind(entry.kind)) +
+                               suffix,
+                           active});
+  }
+  if (!count_) {
+    frame_.stats = L"可点击上方筛选项更改条件";
+    return;
+  }
+  const auto& item = *matches[position_];
+  const auto found = present_.find(item.id);
+  const int live = found == present_.end() ? 0 : found->second;
+  const bool listed = std::ranges::contains(state.catalog_unlocks, item.id);
+  frame_.action =
+      (listed ? L"撤销列表解锁  ·  " : L"解锁建造  ·  ") + Wide(item.id);
+  auto owners =
+      (item.sides.empty() ? L"" : Wide(item.sides) + L"  ") + Wide(item.owners);
+  auto prerequisites =
+      item.prerequisite.empty() ? L"无" : Wide(item.prerequisite);
+  // Long map-specific strings remain accessible without enlarging the panel.
+  const int limit = (frame_.layout.W() - 110) / 9;
+  const auto owner_lines = DetailLines(owners, limit);
+  const auto prerequisite_lines = DetailLines(prerequisites, limit);
+  const size_t pages = std::max(owner_lines.size(), prerequisite_lines.size());
+  detail_page_ %= pages;
+  if (pages > 1)
+    frame_.detail_button =
+        std::format(L"详情 {}/{}  ›", detail_page_ + 1, pages);
+  auto portion = [&](const std::vector<std::wstring>& lines) {
+    return lines[detail_page_ < lines.size() ? detail_page_ : 0];
+  };
+  frame_.stats = std::format(
+      L"{}{}   价格 {}   生命 {}   科技 {}   场上 {}",
+      item.map_defined || item.map_listed ? L"地图 · " : L"", Kind(item.kind),
+      item.cost, item.strength, item.tech_level, live);
+  frame_.owners = L"阵营    " + portion(owner_lines);
+  frame_.requirements = L"前置    " + portion(prerequisite_lines);
+}
+
+void OverlayMenu::Compose(const State& state) {
+  auto& rows = frame_.rows;
+  rows.clear();
+  ids_.clear();
+  frame_.tab = tab_;
+  frame_.action.clear();
+  frame_.cursor = -1;
+  if (tab_ == 0) {
+    count_ = static_cast<int>(std::size(kOptions));
+    const int base = ViewStart();
+    frame_.subtitle = L"点击任意一项切换或执行，隐藏面板后快捷键仍有效";
+    if (position_ >= 0 && position_ < count_ && kOptions[position_].key == 'M')
+      frame_.subtitle = L"敌方攻城、空军、海军或射程 > 10 格   ·   红实线攻击，青虚线移动";
+    if (position_ >= 0 && position_ < count_ && kOptions[position_].key == 'H')
+      frame_.subtitle = L"点隐身敌军查看详情   ·   已选己方单位时强攻所在格";
+    frame_.footer = L"拖动标题栏移动   ·   拖右下角调整大小   ·   Tab 切页";
+    for (int i = base;
+         i < std::min(base + frame_.layout.Capacity(tab_), count_); ++i) {
+      const auto& option = kOptions[i];
+      const bool toggle = option.label != FnLabel::kInvalid &&
+                          option.key != 'J' && option.key != 'U';
+      const bool active =
+          toggle && state.ckbox_states.at(option.label).activate;
+      const auto shortcut = option.key == 'U' && !state.selection_shortcut
+                                ? L"点击"
+                                : std::wstring(L"Alt+") + wchar_t(option.key);
+      rows.push_back({option.name,
+                      !toggle  ? L"执行"
+                      : active ? L"开启"
+                               : L"关闭",
+                      active, shortcut});
+    }
+    return;
+  }
+  if (tab_ == 1) {
+    ComposeCatalog(state);
+    return;
+  }
+  if (tab_ == 2) {
+    count_ = static_cast<int>(selection_.units.size());
+    ViewStart();
+    frame_.cursor = -1;
+    frame_.subtitle =
+        std::format(L"已选 {}   受损 {}   基础总价 {}", selection_.total,
+                    selection_.damaged, selection_.total_cost);
+    frame_.footer = L"点击上一个或下一个   ·   方向键和滚轮也能切换单位";
+    if (preview_) {
+      frame_.subtitle = L"隐身单位  ·  本机查看";
+      frame_.footer = L"仅查看信息   ·   未改变游戏选区";
+    }
+    if (!count_) return;
+    const auto& unit = selection_.units[position_];
+    rows.push_back({Wide(unit.id) + L"   " + Wide(unit.name),
+                    std::format(L"{} / {}", position_ + 1, count_), true});
+    rows.push_back({L"阵营", Wide(unit.owner)});
+    rows.push_back(
+        {L"生命值", std::format(L"{} / {}", unit.health, unit.max_health)});
+    const auto rank = unit.rank < 0    ? L"—"
+                      : unit.rank == 2 ? L"精英"
+                      : unit.rank == 1 ? L"老兵"
+                                       : L"新兵";
+    rows.push_back(
+        {L"等级 / 弹药", std::format(L"{}     弹药 {}", rank,
+                                     Capacity(unit.ammo, unit.max_ammo))});
+    rows.push_back(
+        {L"载员 / 驻军",
+         std::format(L"载员 {}     驻军 {}",
+                     Capacity(unit.passengers, unit.capacity),
+                     Capacity(unit.garrison, unit.garrison_capacity))});
+    rows.push_back({L"任务", Mission(unit.mission)});
+    rows.push_back({L"位置", std::format(L"({}, {})", unit.x, unit.y)});
+    rows.push_back({L"目标", Wide(unit.target)});
+    rows.push_back({L"目的地", Wide(unit.destination)});
+    return;
+  }
+  frame_.subtitle =
+      std::format(L"资金 {}    发电 {}    耗电 {}", production_.money,
+                  production_.power_output, production_.power_drain);
+  std::vector<OverlayRow> orders;
+  int projects = 0, waiting = 0;
+  for (const auto& factory : production_.factories) {
+    const auto* status =
+        factory.done ? (factory.kind == "building" ? L"等待放置" : L"生产完成")
+        : factory.id.empty() ? L"等待生产"
+        : factory.manual     ? L"手动暂停"
+        : factory.on_hold    ? L"资金不足"
+        : factory.suspended  ? L"暂停"
+                             : L"生产中";
+    int queued = 0;
+    for (const auto& item : factory.queue) queued += item.count;
+    if (!factory.id.empty()) ++projects;
+    waiting += queued;
+    const auto product = factory.id.empty()
+                             ? L"等待生产"
+                             : Wide(factory.name) + L"  " + Wide(factory.id);
+    orders.push_back(
+        {Kind(factory.kind) + L"   " + product,
+         std::format(L"{} {}%", status, factory.progress * 100 / 54),
+         true,
+         {},
+         factory.progress * 100 / 54});
+    int next = 1;
+    for (const auto& item : factory.queue) {
+      orders.push_back(
+          {std::format(L"   {}. {}  {}", next, Wide(item.name), Wide(item.id)),
+           std::format(L"×{}   排队共 {}", item.count, queued)});
+      next += item.count;
+    }
+  }
+  count_ = static_cast<int>(orders.size());
+  position_ = std::clamp(position_, 0, std::max(count_ - 1, 0));
+  const int base = ViewStart();
+  rows.assign(
+      orders.begin() + base,
+      orders.begin() + std::min(count_, base + frame_.layout.Capacity(tab_)));
+  frame_.summary =
+      std::format(L"当前项目 {}    ·    排队共 {} 件", projects, waiting);
+  frame_.footer =
+      L"当前阵营   " + Wide(production_.owner) + L"    ·    只读监控";
+}
+
+}  // namespace yrtr::backend::features

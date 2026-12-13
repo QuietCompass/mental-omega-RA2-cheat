@@ -1,0 +1,349 @@
+// Exercise the actual Win32 feature transactions against inert copies of
+// the documented bytes. This executable never opens or runs the game.
+#include "base/windows_shit.h"
+
+#include <algorithm>
+#include <array>
+#include <cstring>
+#include <iostream>
+
+#include "backend/features/build_anywhere.h"
+#include "backend/features/hidden_click.h"
+#include "backend/features/hidden_unit_display.h"
+#include "backend/features/local_movement.h"
+#include "backend/features/local_shroud.h"
+#include "backend/features/sidebar_cameos.h"
+#include "backend/hook/memory_api.h"
+
+namespace yrtr::backend::hook {
+uint8_t* TestImageBytes(uint32_t address, size_t size) {
+  static std::array<uint8_t, 4 * 1024 * 1024> image{};
+  CHECK_GE(address, kImageBase);
+  const size_t offset = address - kImageBase;
+  CHECK_LE(offset, image.size());
+  CHECK_LE(size, image.size() - offset);
+  return image.data() + offset;
+}
+}  // namespace yrtr::backend::hook
+
+namespace {
+using namespace yrtr::backend;
+using namespace yrtr::backend::hook;
+
+class Fixture {
+ public:
+  void Seed(uint32_t address, std::span<const uint8_t> bytes) {
+    std::memcpy(TestImageBytes(address, bytes.size()), bytes.data(), bytes.size());
+  }
+
+  template <size_t N, typename Toggle>
+  void Verify(const std::array<HookPoint, N>& points, Toggle toggle,
+              bool every_site = false) {
+    for (const auto& point : points) Seed(point.address, point.ExpectedBytes());
+    auto check = [&](bool installed) {
+      for (const auto& point : points) {
+        CHECK_EQ(memory.HasHook(point), installed);
+        if (!installed) CHECK_EQ(std::memcmp(TestImageBytes(point.address, point.size),
+            point.expected, point.size), 0);
+      }
+    };
+    CHECK(toggle(true));
+    check(true);
+    CHECK(toggle(true));
+    CHECK(!toggle(false));
+    check(false);
+    // A mismatch must leave that site untouched and restore all earlier sites.
+    for (size_t i = every_site ? 0 : N - 1; i < N; ++i) {
+      auto* byte = TestImageBytes(points[i].address, 1);
+      *byte ^= 1;
+      CHECK(!toggle(true));
+      CHECK_EQ(*byte, (points[i].expected[0] ^ 1));
+      *byte ^= 1;
+      check(false);
+    }
+  }
+
+  MemoryAPI memory;
+};
+
+void VerifyHiddenFeature(Fixture& fixture) {
+  using namespace features::hidden;
+  fixture.Seed(kUnitVoxelDrawEpilogue, kBytesUnitVoxelDrawEpilogue);
+  const std::array points{kHpHiddenUnitDisplay, kHpHiddenUnitConcreteDraw,
+                          kHpInfantryShapeVisual, kHpUndergroundUnitRenderPass,
+                          kHpDisguisedUnitAresContinuation, kHpDisguisedUnitTypeSelection,
+                          kHpHiddenForceKey, kHpHiddenCellAction, kHpHiddenRelease};
+  features::HiddenUnitDisplay clicks(&fixture.memory);
+  fixture.Verify(points, [&](bool enabled) { return clicks.SetEnabled(enabled); }, true);
+  CHECK(!clicks.enabled());
+  clicks.SetEpoch(17);
+  CHECK_EQ(clicks.epoch(), 0u);
+  CHECK(clicks.SetEnabled(true));
+  for (size_t i = 0; i < points.size(); ++i) {
+    const auto opcode = *TestImageBytes(points[i].address, 1);
+    CHECK_EQ(opcode, i < 6 ? 0xE9 : 0xE8);
+  }
+  clicks.SetEpoch(17);
+  clicks.Publish({Result::Inspect, {17, 42, 33, 6, 7}});
+  CHECK(clicks.Pending());
+  CHECK_EQ(clicks.Take()->pick.unit, 42u);
+  CHECK(!clicks.Pending());
+  clicks.Publish({});
+  CHECK(!clicks.Pending());
+  clicks.Previewing(true);
+  clicks.Publish({});
+  CHECK(clicks.Pending());
+  CHECK(clicks.Take()->result == Result::Native);
+  clicks.Previewing(false);
+  CHECK(!ForceCell::current);
+  {
+    ForceCell one({17, 24});
+    CHECK(ForceCell::current == &one);
+    {
+      ForceCell nested({32, 13});
+      CHECK(ForceCell::current == &nested);
+    }
+    CHECK(ForceCell::current == &one);
+  }
+  CHECK(!ForceCell::current);
+  clicks.Publish({Result::Inspect, {17, 42, 33, 6, 7}});
+  clicks.SetEpoch(18);
+  CHECK(!clicks.Pending());
+  clicks.Publish({Result::Ground, {18, 32, 11, 9, 7}, 10, 120});
+  CHECK(!clicks.SetEnabled(false));
+  CHECK(!clicks.Pending());
+  CHECK_EQ(clicks.epoch(), 0u);
+  CHECK(clicks.SetEnabled(true));
+  clicks.SetEpoch(18);
+  CHECK(!clicks.Pending());
+  CHECK(!clicks.SetEnabled(false));
+  for (const auto& point : points) CHECK(!fixture.memory.HasHook(point));
+  std::cout << "[OK] Single Alt+H transaction: all nine sites, rollback at each, "
+               "disable and clean re-enable.\n";
+  for (unsigned bits = 0; bits < 16; ++bits) {
+    const bool own = bits & 1, other = bits & 2, enemy = bits & 4, ground = bits & 8;
+    const auto route = Route({own, other}, enemy, ground);
+    CHECK_EQ(route == Result::Inspect, !own);
+    CHECK_EQ(route == Result::Ground, own && !other && enemy && ground);
+    CHECK_EQ(route == Result::Rejected, own && !other && enemy && !ground);
+    const bool allow = AllowDispatch({42, 39}, {42, ground ? 39 : 40},
+                                     own, other, enemy);
+    CHECK_EQ(allow, bits == 15);
+  }
+  CHECK(HitScore(0, 0, true) >= 0);
+  CHECK(HitScore(0, -10, true) == 0);
+  CHECK(HitScore(11, -10, true) < 0);
+  CHECK(HitScore(0, -30, true) < 0);
+  CHECK(HitScore(0, -6, false) == 0);
+  CHECK(HitScore(18, -6, false) >= 0);
+  CHECK(HitScore(26, -6, false) < 0);
+  CHECK(HitScore(INT64_C(4294967295), 0, false) < 0);
+  std::cout << "[OK] Cloaked clicks: viewport hits, inspection, cell-only dispatch, "
+               "mixed groups, session cleanup and hook rollback.\n";
+}
+
+void VerifyPlacementAndMove(Fixture& fixture) {
+  namespace support = features::support;
+  const std::array building{kHpBuildAnywhereAdjacency, kHpBuildPreviewShroud,
+                            kHpBuildFootprintShroud};
+  constexpr auto ui = AresSupportChecks(kImageBase);
+  constexpr auto context = AresSupportContext(kImageBase);
+  for (const auto& site : context) fixture.Seed(site.address, site.ExpectedBytes());
+  const std::array shroud_sites{kHpLocalClearShroud, kHpLocalShroudInteraction,
+                                kHpShroudForceAttackAction, kHpShroudSpecialMove,
+                                kHpShroudMoveClick, ui[1], ui[0]};
+  features::BuildAnywhere placement(&fixture.memory);
+  features::LocalShroud shroud(&fixture.memory);
+  fixture.Verify(building, [&](bool enabled) { return placement.SetEnabled(enabled); });
+  fixture.Verify(shroud_sites, [&](bool enabled) {
+    return shroud.SetEnabled(enabled, false);
+  }, true);
+  for (const auto& site : context) {
+    auto* first = TestImageBytes(site.address, 1);
+    *first ^= 1;
+    CHECK(!shroud.SetEnabled(true, false));
+    for (const auto& point : shroud_sites) CHECK(!fixture.memory.HasHook(point));
+    *first ^= 1;
+  }
+  CHECK(shroud.SetEnabled(true, false));
+  CHECK_EQ(*TestImageBytes(ui[0].address, ui[0].size), 0xE8);
+  CHECK_EQ(std::memcmp(TestImageBytes(ui[1].address, ui[1].size),
+                       kAresSupportCursorVisible.data(), ui[1].size), 0);
+  for (const auto& site : context)
+    CHECK_EQ(std::memcmp(TestImageBytes(site.address, site.size), site.expected,
+                         site.size), 0);
+  CHECK(!shroud.SetEnabled(false, false));
+  for (unsigned bits = 0; bits < 32; ++bits) {
+    const bool real = bits & 1, local = bits & 2, selected = bits & 4;
+    const bool legal = bits & 8, live = bits & 16;
+    const bool blocked = support::Shrouded(real, local, selected, legal, live);
+    CHECK_EQ(blocked, real && bits != 31);
+  }
+  constexpr int edge = 512 * 256, count = 512 * 512;
+  CHECK_EQ(support::CellIndex(0, 0, count), 0);
+  CHECK_EQ(support::CellIndex(3 * 256 + 128, 2 * 256 + 128, count), 1027);
+  CHECK_EQ(support::CellIndex(edge - 1, edge - 1, count), count - 1);
+  CHECK_EQ(support::CellIndex(256, 256, 513), -1);
+  CHECK_EQ(support::CellIndex(0, 0, 0), -1);
+  for (int invalid : {-1, edge, INT_MIN, INT_MAX}) {
+    CHECK_EQ(support::CellIndex(invalid, 256, count), -1);
+    CHECK_EQ(support::CellIndex(256, invalid, count), -1);
+  }
+  std::cout << "[OK] Support targeting: 32 shroud cases, bounds, cursor, "
+               "four context guards and seven-site rollback.\n";
+  for (bool reveal : {false, true}) {
+    CHECK_EQ(shroud.SetEnabled(reveal, false), reveal);
+    CHECK(placement.SetEnabled(true));
+    for (auto point : {kHpBuildPreviewShroud, kHpBuildFootprintShroud}) {
+      const auto* bytes = TestImageBytes(point.address, point.size);
+      CHECK_EQ(point.size, 9u);
+      for (size_t i = 0; i < point.size; ++i)
+        CHECK_EQ(bytes[i], i == 5 ? 0x30 : point.expected[i]);
+      // Both original conditional branches must select the explored path.
+      CHECK_EQ(bytes[6], 0xC0);
+      CHECK_EQ(bytes[7], point.address == kHpBuildPreviewShroud.address ? 0x74 : 0x75);
+    }
+    CHECK_EQ(shroud.SetEnabled(!reveal, false), !reveal);
+    for (const auto& point : building) CHECK(fixture.memory.HasHook(point));
+    CHECK(!placement.SetEnabled(false));
+    for (const auto& point : shroud_sites)
+      CHECK_EQ(fixture.memory.HasHook(point), !reveal);
+  }
+  // A failed second site must also undo the first, leaving the distance
+  // restriction and the footprint decision consistent.
+  auto* preview = TestImageBytes(kHpBuildPreviewShroud.address, 1);
+  *preview ^= 1;
+  CHECK(!placement.SetEnabled(true));
+  for (const auto& point : building) CHECK(!fixture.memory.HasHook(point));
+  *preview ^= 1;
+  constexpr GUID ground{1}, tunnel{2}, teleport{3};
+  for (const auto& locomotor : {ground, tunnel, teleport}) {
+    for (unsigned bits = 0; bits < 64; ++bits) {
+      const bool native = bits & 1, underground = bits & 2, teleporter = bits & 4;
+      const bool local = bits & 8, move = bits & 16, valid = bits & 32;
+      const bool cursor = features::AllowsShroudedMove(
+          native, underground, teleporter, locomotor, tunnel, teleport);
+      const bool special = underground || teleporter || locomotor.Data1 != 1;
+      CHECK_EQ(features::AllowsShroudedClick(native, cursor,
+                   local ? kCellMoveClickReturn : 0u, move, valid),
+               native || (special && local && move && valid));
+    }
+  }
+  std::cout << "[OK] Independent building/shroud toggles, preview and footprint, "
+               "192 local move decisions and rollback.\n";
+}
+
+void VerifySidebar(Fixture& fixture) {
+  namespace sb = features::sidebar;
+  using enum yrpp::AbstractType;
+  using enum sb::AddResult;
+  constexpr auto checks = AresCameoChecks(kImageBase);
+  fixture.Verify(checks, [&](bool enabled) {
+    if (enabled) return sb::InstallChecks(fixture.memory, kImageBase, VerifySidebar);
+    for (const auto& check : checks) CHECK(fixture.memory.RestoreHook(check));
+    return false;
+  });
+
+  yrpp::StripClass tabs[4]{};
+  sb::DynamicStrip strips[4]{};
+  for (int t = 0; t < 4; ++t) {
+    tabs[t].Index = t;
+    strips[t].initialized = 1;
+  }
+  constexpr sb::Key key{UnitType, 87};
+  std::vector<yrpp::BuildType> rows;
+  for (int i = 0; i < 100; ++i) rows.emplace_back(i, UnitType);
+  auto sync = [&] {
+    tabs[3].CameoCount = static_cast<int>(rows.size());
+    strips[3] = {0, rows.data(), static_cast<int>(rows.capacity()), 1, 1, 0,
+                 static_cast<int>(rows.size()), 100};
+  };
+  sync();
+  // Stale inline slot still claims the icon is present after replacement.
+  tabs[3].Cameos[0] = {key.index, key.type};
+  auto readable = [](const void*, size_t) { return true; };
+  auto read = [&] { return sb::Read(tabs, 0, strips, readable); };
+  std::array<std::vector<uint64_t>, 4> previous;
+  CHECK(read() && read()->Find(key) == 3 && read()->CanAppend(3));
+  CHECK(read()->Observe(previous));
+  CHECK(!read()->Observe(previous));
+  CHECK(!sb::Read(tabs, 0, nullptr, readable));
+  CHECK(!sb::Read(tabs, -1, strips, readable));
+  CHECK(!sb::Read(tabs, 0, strips, [](const void*, size_t) { return false; }));
+  ++strips[3].count;
+  CHECK(!read());
+  sync();
+  strips[3].items = nullptr;
+  CHECK(!read());
+  sync();
+  strips[3].capacity = 99;
+  CHECK(!read());
+  sync();
+  rows[87].ItemType = InfantryType;
+  CHECK(read()->Observe(previous));
+  CHECK_EQ(read()->Find(key), -1);
+  int inserts = 0;
+  auto ensure = [&] {
+    return sb::Ensure(key, read, [](sb::Key) { return 3; }, [&](sb::Key item) {
+      if (++inserts == 1) return;  // transiently unavailable at completion
+      rows.reserve(rows.capacity() + 100);
+      rows.emplace_back(item.index, item.type);
+      sync();
+    });
+  };
+  CHECK(ensure() == Deferred);
+  CHECK(!read()->Observe(previous));
+  CHECK(ensure() == Added);
+  CHECK(ensure() == Present);
+  CHECK_EQ(inserts, 2);
+  CHECK(read()->Observe(previous));
+  for (int pass = 0; pass < 3; ++pass) {
+    rows.pop_back();
+    sync();
+    CHECK(read()->Observe(previous));
+    CHECK(ensure() == Added);
+    CHECK(ensure() == Present);
+    CHECK(read()->Observe(previous));
+  }
+  CHECK_EQ(inserts, 5);
+  CHECK_EQ(rows.size(), 101u);
+
+  int native_checks = 0;
+  bool catalog = true, selected = true, retiring = false;
+  auto retained = [&](auto type, int index) {
+    return type == key.type && index == key.index && (catalog || selected || retiring);
+  };
+  auto native = [&](const auto*) { ++native_checks; return true; };
+  const auto& live = rows.back();
+  CHECK(!sb::ShouldRemove(live, {}, retained, native));
+  catalog = false;
+  CHECK(!sb::ShouldRemove(live, {}, retained, native));
+  selected = false;
+  retiring = true;
+  CHECK(!sb::ShouldRemove(live, {}, retained, native));
+  CHECK_EQ(native_checks, 0);
+  retiring = false;
+  CHECK(sb::ShouldRemove(live, {}, retained, native));
+  CHECK(sb::ShouldRemove(live, key, retained, native));
+  CHECK(!sb::ShouldRemove(rows[87], key, retained, native));
+  CHECK_EQ(native_checks, 1);
+  rows.clear();
+  sync();
+  CHECK(read()->Observe(previous));
+  CHECK_EQ(read()->Find(key), -1);
+  tabs[3].CameoCount = 75;
+  const auto vanilla = sb::Read(tabs, 0, nullptr, readable);
+  CHECK(vanilla && vanilla->Find(key) == 3 && !vanilla->CanAppend(3));
+  std::cout << "[OK] Ares sidebar: repeated completion, same-count changes, 100+ rows, "
+               "retry, overlapping grants, retirement, invalid views and rollback.\n";
+}
+}  // namespace
+
+int main() {
+  yrtr::logging::InitLogging();
+  Fixture fixture;
+  VerifySidebar(fixture);
+  VerifyPlacementAndMove(fixture);
+  VerifyHiddenFeature(fixture);
+  std::cout << "[OK] Install, repeated enable, restore and injected mismatch rollback.\n";
+}

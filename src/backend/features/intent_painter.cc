@@ -1,0 +1,123 @@
+#include "backend/features/intent_lines.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+
+namespace yrtr::backend::features::intent {
+
+void Append(std::vector<Line>& lines, Point from, const Point* attack,
+            const Point* move) {
+  if (attack && *attack == from) attack = nullptr;
+  if (move && *move == from) move = nullptr;
+  if (attack && move && *attack == *move) {
+    lines.push_back({from, *attack, Kind::Both});
+    return;
+  }
+  if (move) lines.push_back({from, *move, Kind::Move});
+  if (attack) lines.push_back({from, *attack, Kind::Attack});
+}
+
+namespace {
+
+// Clip before rasterizing so even a line crossing the entire map costs at
+// most the visible span. Both endpoints may be outside the current view.
+bool Clip(double origin, double delta, int low, int high, double& first,
+          double& last) noexcept {
+  if (delta == 0) return origin >= low && origin <= high;
+  double a = (low - origin) / delta, b = (high - origin) / delta;
+  if (a > b) std::swap(a, b);
+  first = std::max(first, a);
+  last = std::min(last, b);
+  return first <= last;
+}
+
+struct Painter {
+  uint16_t* bits;
+  int stride, left, top, right, bottom;
+  uint16_t shadow, cyan, red;
+
+  void Dot(int x, int y, uint16_t color) const noexcept {
+    if (x >= left && x <= right && y >= top && y <= bottom)
+      bits[y * stride + x] = color;
+  }
+
+  void Stroke(Point a, Point b, Kind kind, bool outline, int phase,
+              bool solid = false) const noexcept {
+    int x = a.x, y = a.y;
+    const int dx = std::abs(b.x - x), sx = x < b.x ? 1 : -1;
+    const int dy = -std::abs(b.y - y), sy = y < b.y ? 1 : -1;
+    int err = dx + dy;
+    for (;;) {
+      const bool dash = solid || phase++ % 13 < 8;
+      if (kind != Kind::Move || dash) {
+        if (outline) {
+          Dot(x - 1, y, shadow);
+          Dot(x + 1, y, shadow);
+          Dot(x, y - 1, shadow);
+          Dot(x, y + 1, shadow);
+        } else {
+          Dot(x, y, kind == Kind::Attack || (kind == Kind::Both && dash) ? red : cyan);
+        }
+      }
+      if (x == b.x && y == b.y) break;
+      const int twice = 2 * err;
+      if (twice >= dy) { err += dy; x += sx; }
+      if (twice <= dx) { err += dx; y += sy; }
+    }
+  }
+
+  void Draw(const Line& line, Point camera) const noexcept {
+    const double x = double(line.from.x) - camera.x + left;
+    const double y = double(line.from.y) - camera.y + top;
+    const double dx = double(line.to.x) - line.from.x;
+    const double dy = double(line.to.y) - line.from.y;
+    double start = 0., end = 1.;
+    if (!Clip(x, dx, left, right, start, end) ||
+        !Clip(y, dy, top, bottom, start, end)) return;
+    auto at = [&](double t) {
+      return Point{static_cast<int>(std::lround(x + dx * t)),
+                   static_cast<int>(std::lround(y + dy * t))};
+    };
+    const Point a = at(start), b = at(end);
+    if (a == b) return;
+    const double length = std::hypot(dx, dy);
+    if (length < 1) return;
+    const double ux = dx / length, uy = dy / length;
+    // Anchor dash spacing in world coordinates as the viewport scrolls.
+    const int phase = static_cast<int>(std::fmod(
+        start * std::max(std::abs(dx), std::abs(dy)), 13.));
+    const auto head = [&](int side) {
+      return Point{b.x - int(std::lround(ux * 8 + side * uy * 4)),
+                   b.y - int(std::lround(uy * 8 - side * ux * 4))};
+    };
+    for (bool outline : {true, false}) {
+      Stroke(a, b, line.kind, outline, phase);
+      if (length * (end - start) < 12.) continue;
+      // Solid arrowheads also show direction at a clipped screen edge.
+      const auto tip = line.kind == Kind::Move ? Kind::Move : Kind::Attack;
+      Stroke(b, head(1), tip, outline, 0, true);
+      Stroke(b, head(-1), tip, outline, 0, true);
+    }
+  }
+};
+
+}  // namespace
+
+void Paint(std::span<uint16_t> surface, int stride, View v, Point camera,
+           bool rgb565, std::span<const Line> lines) noexcept {
+  if (v.x < 0 || v.y < 0 || v.width <= 0 || v.height <= 0 ||
+      stride <= 0 || stride > 32768 || v.width > stride - v.x ||
+      v.height > 16384 - v.y ||
+      static_cast<size_t>(v.y + v.height) > surface.size() / stride) return;
+  auto rgb = [rgb565](int r, int g, int b) {
+    return static_cast<uint16_t>(((r >> 3) << (rgb565 ? 11 : 10)) |
+        ((g >> (rgb565 ? 2 : 3)) << 5) | (b >> 3));
+  };
+  const Painter painter{surface.data(), stride, v.x, v.y, v.x + v.width - 1,
+                        v.y + v.height - 1, rgb(18, 30, 39),
+                        rgb(56, 237, 229), rgb(255, 88, 74)};
+  for (const auto& line : lines) painter.Draw(line, camera);
+}
+
+}  // namespace yrtr::backend::features::intent

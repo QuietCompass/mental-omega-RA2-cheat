@@ -1,0 +1,121 @@
+#pragma once
+
+#include <array>
+#include <chrono>
+#include <optional>
+
+#include "backend/features/overlay_model.h"
+#include "protocol/inspection.h"
+#include "protocol/model.h"
+
+namespace yrtr::backend::hook {
+class ITrainer;
+}
+
+namespace yrtr::backend::features {
+
+// Resolve keys and pointer hits without touching game objects.
+struct MenuInput {
+  enum Kind {
+    Tab,
+    Move,
+    Page,
+    Click,
+    Confirm,
+    Scope,
+    Type,
+    Erase,
+    Clear,
+    Refresh,
+    Shortcut,
+    ActionButton,
+    Category,
+    Owner,
+    Details,
+    Filter,
+    PickFilter,
+    Dismiss,
+    Slide,
+    Wheel,
+    Jump,
+    Navigate,
+    Cycle
+  } kind;
+  int value = 0;
+  static std::optional<MenuInput> AltKey(int key, bool selection_shortcut);
+  static std::optional<MenuInput> Mouse(Hit hit, const OverlayFrame& frame);
+};
+
+class OverlayMenu {
+ public:
+  using Clock = std::chrono::steady_clock;
+  void Reset(uint32_t epoch);
+  bool Update(hook::ITrainer& trainer, const State& state,
+              std::optional<MenuInput> input, Clock::time_point now,
+              bool visible = true);
+  const OverlayFrame& frame() const {
+    return frame_;
+  }
+  void Layout(OverlayLayout layout) {
+    if (layout == frame_.layout) return;
+    frame_.layout = layout;
+    layout_changed_ = true;
+  }
+  void Hover(Hit hit) {
+    frame_.hover = hit;
+  }
+  int tab() const {
+    return tab_;
+  }
+  void Resample() {
+    next_sample_ = {};
+  }
+  void PreviewHidden(SelectionSnapshot snapshot);
+  void ClearPreview();
+  void CancelClick() {
+    clicked_id_.clear();
+    candidate_ = 0;
+    frame_.dropdown = -1;
+  }
+
+ private:
+  void Sample(hook::ITrainer& trainer, bool refresh);
+  void Compose(const State& state);
+  void ComposeCatalog(const State& state);
+  void IndexCatalog();
+  int ViewStart();
+  void ComposeDropdown();
+  void Choose(int index);
+  bool Shortcut(hook::ITrainer& trainer, const State& state, int key,
+                Clock::time_point now);
+  bool Activate(hook::ITrainer& trainer, const State& state, bool selection);
+  uint32_t epoch_ = 0;
+  uint32_t serial_ = 0;
+  uint32_t candidate_ = 0;
+  Clock::time_point candidate_until_{};
+  int tab_ = 0, scope_ = 0, position_ = 0, count_ = 0;
+  int first_ = 0;
+  bool layout_changed_ = false;
+  std::wstring search_;
+  struct SearchRecord {
+    std::wstring text;
+    std::vector<std::wstring> owners;
+  };
+  std::vector<SearchRecord> index_;
+  std::vector<std::wstring> owners_;
+  size_t category_ = 0, owner_ = 0, detail_page_ = 0;
+  std::string current_id_;
+  std::string clicked_id_;
+  std::vector<std::string> last_grants_;
+  std::vector<std::string> ids_;
+  std::shared_ptr<const TechCatalog> catalog_;
+  MapCounts present_;
+  std::set<std::string> grants_;
+  SelectionSnapshot selection_;
+  bool preview_ = false;
+  ProductionSnapshot production_;
+  OverlayFrame frame_;
+  Clock::time_point next_sample_{}, notice_until_{}, clicked_at_{};
+};
+
+}  // namespace yrtr::backend::features

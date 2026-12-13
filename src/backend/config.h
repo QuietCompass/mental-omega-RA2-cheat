@@ -32,11 +32,17 @@ class Config {
   Config() = default;
 
   uint16_t port() const { return port_; }
+  bool desktop_bridge() const { return desktop_bridge_; }
+  const std::string& overlay_key() const { return overlay_key_; }
+  bool selection_shortcut() const { return selection_shortcut_; }
   const TechFactionMap& tech_factions() const { return tech_factions_; }
 
  private:
   static std::unique_ptr<Config> inst_;
   uint16_t port_ = 35271;
+  bool desktop_bridge_ = false;
+  std::string overlay_key_ = "Insert";
+  bool selection_shortcut_ = true;
   TechFactionMap tech_factions_;
 
   void LoadGlobal(const toml::table& global);

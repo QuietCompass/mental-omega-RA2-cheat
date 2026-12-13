@@ -6,16 +6,18 @@ class MemoryAPI;
 
 namespace yrtr::backend::features {
 
-// Overrides the Selectable type flag only for FootClass candidates while local
-// selection UI code calls ObjectClass::IsSelectable. Buildings retain their
-// native selection checks. Runtime type definitions and synchronized game
-// state are never modified.
+// Overrides the Selectable type flag and the two local Spawned selection gates
+// only for FootClass candidates in verified input/UI paths. Buildings retain
+// their native selection checks. Runtime type definitions, instance flags and
+// synchronized game state are never modified.
 class SelectAllUnits {
  public:
   explicit SelectAllUnits(hook::MemoryAPI* memory);
 
   bool SetEnabled(bool enabled);
-  bool enabled() const { return enabled_; }
+  bool enabled() const {
+    return enabled_;
+  }
 
  private:
   hook::MemoryAPI* memory_;

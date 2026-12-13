@@ -6,8 +6,8 @@ class MemoryAPI;
 
 namespace yrtr::backend::features {
 
-// Removes only the player's base-adjacency requirement. Terrain compatibility
-// remains entirely in the game's original placement path.
+// Relax adjacency and local foundation shroud checks together. Terrain and
+// occupancy, visibility data and the placement event remain game-owned.
 class BuildAnywhere {
  public:
   explicit BuildAnywhere(hook::MemoryAPI* memory);

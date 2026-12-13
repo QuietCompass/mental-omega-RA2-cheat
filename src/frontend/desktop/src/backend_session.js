@@ -2,6 +2,7 @@ import { FEATURE_BY_ID, FEATURES } from './feature_catalog.js';
 
 const RECONNECT_DELAY_MS = 1500;
 const DEFAULT_PORT = 35271;
+const SELECTION_TECH = 35;
 
 export class BackendSession {
   constructor(callbacks) {
@@ -10,10 +11,14 @@ export class BackendSession {
       FEATURES.map((feature) => [feature.id, feature.defaultValue]),
     );
     this.actual = new Map();
-    this.localIntent = new Set();
+    this.offlineChoices = new Set();
     this.socket = null;
     this.reconnectTimer = null;
     this.connectedOnce = false;
+    this.techEpoch = 0;
+    this.hasTechActions = false;
+    this.techSerial = 0;
+    this.techPending = null;
   }
 
   start() {
@@ -26,9 +31,21 @@ export class BackendSession {
 
   setDesired(id, enabled) {
     if (!FEATURE_BY_ID.has(id)) return;
+    const online = this.socket?.readyState === WebSocket.OPEN;
+    if (id === SELECTION_TECH && (!online || !this.actual.has(id) ||
+        (this.hasTechActions && !this.techEpoch))) {
+      this.#publishFeature(id);
+      return;
+    }
     this.desired.set(id, enabled);
-    this.localIntent.add(id);
-    this.#sendCheckbox(id);
+    if (online) {
+      this.offlineChoices.delete(id);
+      this.#sendCheckbox(id);
+      // Rejected or unchanged commands may not trigger a state broadcast.
+      this.#requestState();
+    } else {
+      this.offlineChoices.add(id);
+    }
     this.#publishFeature(id);
   }
 
@@ -54,6 +71,34 @@ export class BackendSession {
     });
   }
 
+  inspect(request) {
+    return this.#send({ type: 'inspect', ...request });
+  }
+
+  unlockTech(source, id = '', enabled = true, epoch = this.techEpoch) {
+    if (!epoch || epoch !== this.techEpoch || this.techPending) return false;
+    const request = { type: 'unlock_tech', serial: ++this.techSerial, epoch,
+      source, id, enabled };
+    if (!this.#send(request)) return false;
+    this.techPending = request;
+    this.techTimeout = setTimeout(() => {
+      this.#finishTech({ ...request, ok: false, reason: 'timeout' });
+      // A read can resync a missed acknowledgement; never replay the command.
+      this.#requestState();
+    }, 5000);
+    return true;
+  }
+
+  #finishTech(result) {
+    const request = this.techPending;
+    if (!request || result.serial !== request.serial || result.epoch !== request.epoch ||
+        result.source !== request.source || result.enabled !== request.enabled ||
+        (request.source === 'catalog' && result.id !== request.id)) return;
+    clearTimeout(this.techTimeout);
+    this.techPending = null;
+    this.callbacks.onTechResult?.(result);
+  }
+
   async #backendPort() {
     if (!window.__TAURI__?.core) return DEFAULT_PORT;
     try {
@@ -72,7 +117,7 @@ export class BackendSession {
     this.socket.addEventListener('open', () => {
       this.connectedOnce = true;
       this.callbacks.onStatus('connected');
-      this.#send({ type: 'get_state', label: -1, val: {} });
+      this.#requestState();
     });
     this.socket.addEventListener('message', (event) => {
       try {
@@ -98,6 +143,10 @@ export class BackendSession {
     return true;
   }
 
+  #requestState() {
+    this.#send({ type: 'get_state', label: -1, val: {} });
+  }
+
   #sendCheckbox(id) {
     this.#send({
       type: 'checkbox',
@@ -107,22 +156,48 @@ export class BackendSession {
   }
 
   #acceptState(message) {
+    if (message.type === 'unlock_tech_result') return this.#finishTech(message);
+    if (message.type === 'inspection') {
+      this.callbacks.onInspection(message);
+      return;
+    }
     if (message.type !== 'get_state' || !message.val) return;
+    const { game_overlay, overlay_key, selection_shortcut } = message.val;
+    this.callbacks.onGameShortcuts?.({
+      overlay: game_overlay === true && ['Insert', 'Home'].includes(overlay_key)
+        ? overlay_key : '',
+      unlock: selection_shortcut === true ? 'Alt+U' : '',
+    });
+    const epoch = Number(message.val.tech_epoch) || 0;
+    this.hasTechActions = Object.hasOwn(message.val, 'tech_epoch');
+    if (this.techEpoch !== epoch) {
+      if (this.techPending) {
+        this.#finishTech({ ...this.techPending, ok: false, reason: 'stale' });
+      }
+      this.techEpoch = epoch;
+    }
+    this.callbacks.onTechState?.(epoch, epoch ? message.val.catalog_unlocks || [] : []);
+    this.callbacks.onInspectionVersion(Number(message.val.inspection_version) || 0);
+    this.actual.clear();
     for (const [id, state] of message.val.ckbox_states || []) {
       if (!FEATURE_BY_ID.has(id)) continue;
       this.actual.set(id, state.activate);
-      if (!this.localIntent.has(id)) {
-        this.desired.set(id, state.activate);
-      }
     }
 
-    for (const feature of FEATURES) {
-      if (this.localIntent.has(feature.id) &&
-          this.actual.get(feature.id) !== this.desired.get(feature.id)) {
-        this.#sendCheckbox(feature.id);
+    // Apply offline choices once. Every subsequent snapshot is authoritative:
+    // the game overlay can change these switches independently of this window.
+    let sent = false;
+    for (const { id, defaultValue } of FEATURES) {
+      if (this.offlineChoices.delete(id) && this.actual.has(id) &&
+          this.actual.get(id) !== this.desired.get(id)) {
+        this.#sendCheckbox(id);
+        sent = true;
+      } else {
+        this.desired.set(id, this.actual.get(id) ?? defaultValue);
       }
-      this.#publishFeature(feature.id);
+      this.#publishFeature(id);
     }
+    if (sent) this.#requestState();
     this.callbacks.onTarget(message.val.local_shroud_target || '');
     this.callbacks.onHouseControl(
       message.val.house_control || {
@@ -152,10 +227,17 @@ export class BackendSession {
   #resetForNewGameSession() {
     if (!this.connectedOnce) return;
     this.connectedOnce = false;
+    this.techEpoch = 0;
+    this.hasTechActions = false;
+    clearTimeout(this.techTimeout);
+    this.techPending = null;
+    this.callbacks.onTechState?.(0, []);
+    this.callbacks.onGameShortcuts?.({ overlay: '', unlock: '' });
     this.actual.clear();
-    this.localIntent.clear();
     for (const feature of FEATURES) {
-      this.desired.set(feature.id, feature.defaultValue);
+      if (!this.offlineChoices.has(feature.id)) {
+        this.desired.set(feature.id, feature.defaultValue);
+      }
       this.#publishFeature(feature.id);
     }
     this.callbacks.onTarget('');

@@ -82,7 +82,15 @@ function Read-PeBytesAtVa {
 }
 
 $hooks = @(
+  @{ Name='ShroudSpecialMove'; Address=0x004DDE85; Hex='8A 88 8D 0C 00 00' },
+  @{ Name='ShroudMoveClick'; Address=0x004DE26B; Hex='38 98 8D 0C 00 00' },
+  @{ Name='GameOverlay'; Address=0x004F455D; Hex='E8 3E 04 0E 00' },
+  @{ Name='HiddenRelease'; Address=0x0069328B; Hex='E8 20 87 E1 FF' },
+  @{ Name='HiddenForceKey'; Address=0x00700668; Hex='E8 53 EF E4 FF' },
+  @{ Name='HiddenCellAction'; Address=0x004AE927; Hex='FF 95 40 01 00 00' },
   @{ Name='BuildAnywhereAdjacency'; Address=0x004A8EB0; Hex='A1 4C 3D A8 00' },
+  @{ Name='BuildPreviewShroud'; Address=0x0047ED79; Hex='E8 E2 75 10 00 84 C0 74 38' },
+  @{ Name='BuildFootprintShroud'; Address=0x004A9161; Hex='E8 FA D1 0D 00 84 C0 75 18' },
   @{ Name='NarrativeMoveCamera'; Address=0x006DEDFF; Hex='8B 4E 44 8D 54 24 20' },
   @{ Name='NarrativeCenterCamera'; Address=0x006DF795; Hex='8B 46 44 8D 4C 24 30' },
   @{ Name='NarrativeJumpCameraHome'; Address=0x006DFDD6; Hex='E8 C5 17 05 00' },
@@ -94,6 +102,7 @@ $hooks = @(
   @{ Name='NarrativeCenterMapOnTeamStandalone'; Address=0x006EE100; Hex='83 EC 18 56 8B F1' },
   @{ Name='LocalClearShroud'; Address=0x004801F0; Hex='53 55 56 8B F1' },
   @{ Name='HiddenUnitDisplay'; Address=0x005F4B2C; Hex='8A 44 24 2C 84 C0' },
+  @{ Name='InfantryShapeVisual'; Address=0x00705E27; Hex='8B 8C 24 94 00 00 00' },
   @{ Name='HiddenUnitConcreteDraw'; Address=0x0073CF3D; Hex='83 F8 05 0F 84 F9 04 00 00' },
   @{ Name='UndergroundUnitRenderPass'; Address=0x006D95A1; Hex='40 83 F8 05 89 44 24 2C' },
   @{ Name='DisguisedUnitTypeSelection'; Address=0x0073D2E4; Hex='8B 16 6A 01 8B CE FF 92 CC 00 00 00 8B F8' },
@@ -105,6 +114,8 @@ $hooks = @(
   @{ Name='LocalMapBoundaryWidth'; Address=0x006D8674; Hex='EC F8 87 00' },
   @{ Name='LocalMapBoundaryHeight'; Address=0x006D869F; Hex='F0 F8 87 00' },
   @{ Name='LocalSelectAllUnits'; Address=0x005F6C66; Hex='8A 80 30 02 00 00' },
+  @{ Name='LocalSelectAllUnitsSpawnedAction'; Address=0x00692766; Hex='8A 87 D4 03 00 00' },
+  @{ Name='LocalSelectAllUnitsSpawnedSelect'; Address=0x005F4578; Hex='8A 87 D4 03 00 00' },
   @{ Name='LocalSelectAllUnitsRectangle'; Address=0x004AC2D9; Hex='FF 90 3C 01 00 00' },
   @{ Name='LocalTechSidebarInfantry'; Address=0x00445758; Hex='E8 13 21 0B 00' },
   @{ Name='LocalTechSidebarUnit'; Address=0x0044579D; Hex='E8 CE 20 0B 00' },
@@ -156,6 +167,32 @@ $hooks = @(
 )
 
 $functionInvariants = @(
+  @{ Name='TacticalLeftUp'; Address=0x00693276; Hex='8B 54 24 30 50 8D 44 24 10 52 8D 4C 24 24 50 51 B9 E8 F7 87 00' },
+  @{ Name='TacticalPress'; Address=0x004AC345; Hex='C6 81 D0 11 00 00 01 8B 10 89 91 D4 11 00 00' },
+  @{ Name='TacticalReleaseCleanup'; Address=0x004AC2A0; Hex='5F 5E 5D 5B 83 C4 7C C2 14 00' },
+  @{ Name='PrimaryForceFire'; Address=0x0070065C; Hex='A1 00 EC A8 00 8B 0D 70 F7 87 00 50' },
+  @{ Name='CellClickDispatch'; Address=0x004AE921; Hex='FF 50 70 50 8B CF FF 95 40 01 00 00' },
+  # Normalized armor score query, ECX=base amount, EDX=effect, callee pops 8.
+  @{ Name='IntentArmorScoreEntry'; Address=0x00489180; Hex='83 EC 0C 56 8B F1 57 8B FA 85 F6' },
+  @{ Name='IntentArmorScoreReturn'; Address=0x00489263; Hex='33 C0 5F 5E 83 C4 0C C2 08 00' },
+  # CoordsToClient stores both screen axes even when the result is off-screen.
+  @{ Name='IntentCameraOrigin'; Address=0x006D2202; Hex='8B 8D B0 00 00 00 8B AD B4 00 00 00' },
+  @{ Name='IntentOffscreenProjection'; Address=0x006D2213; Hex='2B F9 2B F5 89 38 8B CF 89 70 04' },
+  @{ Name='CellMoveClickCaller'; Address=0x004D806F; Hex='E8 5C 61 00 00 8B 00 66 3B 05 88 3D 8B 00' },
+  @{ Name='CellMoveClickFrame'; Address=0x004DE1D0; Hex='83 EC 34 53 56 8B F1 33 DB 8B 4C 24 48 57' },
+  @{ Name='CellMoveClickAction'; Address=0x004DE1E9; Hex='FF 50 70 6A 01 57 B9 E8 F7 87 00 89 44 24 18 E8 63 A2 09 00 0F BF 17 88 44 24 48' },
+  @{ Name='CellMoveClickType'; Address=0x004DE261; Hex='8B 16 8B CE FF 92 84 00 00 00' },
+  @{ Name='CellMoveClickRejection'; Address=0x004DE271; Hex='75 17 8D 44 24 1C B9 E8 F7 87 00 50 E8 DE 80 0A 00 84 C0 0F 85 D8 02 00 00' },
+  @{ Name='BuildPreviewTerrain'; Address=0x0047EE93; Hex='E8 88 D7 FF FF 84 C0 74 1C' },
+  @{ Name='BuildFootprintResult'; Address=0x004A94D5; Hex='E8 96 FB FF FF 88 86 81 11 00 00' },
+  @{ Name='BuildClickFootprint'; Address=0x004ABAB2; Hex='8A 85 81 11 00 00 84 C0 0F 84 B6 01 00 00' },
+  @{ Name='MouseOverCellTypeLookup'; Address=0x004DDE7B; Hex='8B 17 8B CF FF 92 84 00 00 00' },
+  @{ Name='MouseOverCellTerrain'; Address=0x004DDE8B; Hex='84 C9 74 24 6A 01 56 B9 E8 F7 87 00 E8 C4 A5 09 00' },
+  @{ Name='InfantryShapeVisualCall'; Address=0x00705E24; Hex='FF 52 68' },
+  @{ Name='HiddenShapeReturn'; Address=0x0070661C; Hex='02 66 70 00' },
+  @{ Name='UnitVoxelDrawEpilogue'; Address=0x0073C5DC; Hex='5F 5E 5D 5B 81 C4 B4 01 00 00 C2 20 00' },
+  @{ Name='TeamCameraNativeEpilogue'; Address=0x006EE196; Hex='C6 86 80 00 00 00 01 5E 83 C4 18 C2 08 00' },
+  @{ Name='GameOverlayContext'; Address=0x004F4558; Hex='B9 60 BC A8 00 E8 3E 04 0E 00' },
   # Both exits belong to the function hooked at 0x004801F0. Checking them
   # prevents confusing the adjacent function's ret 0x0C with this ret 8.
   @{ Name='LocalClearShroudEarlyReturn'; Address=0x00480281; Hex='C2 08 00' },
@@ -183,6 +220,46 @@ foreach ($hook in ($hooks + $functionInvariants)) {
   }
 }
 
+# Ares 3.0 substitutes its own storage and two-pass removal test for the
+# vanilla strips. Validate the unrelocated draw/read operands and ABI too.
+$sidebarChecks = @(
+  @{ Address=0x1002C45D; Hex='6B 56 20 34 03 14 C5 8C 1B 0C 10' },
+  @{ Address=0x1002C69A; Hex='8B 9D 8C 1B 0C 10 6B B5 98 1B 0C 10 34' },
+  @{ Address=0x1002C6C0; Hex='53 E8 0A F7 FF FF 84 C0 75 07' },
+  @{ Address=0x1002C6E0; Hex='55 E8 EA F6 FF FF 84 C0 75 12' },
+  @{ Address=0x1002BDD0; Hex='83 EC 70 56 8B 74 24 78' },
+  @{ Address=0x1002BE3E; Hex='C2 04 00' },
+  @{ Address=0x1002BF06; Hex='C2 04 00' },
+  @{ Address=0x1002C416; Hex='FF 45 10 FF 43 54' }
+)
+foreach ($site in $sidebarChecks) {
+  [byte[]] $bytes = Read-PeBytesAtVa $aresDll $site.Address $site.Hex.Split(' ').Count
+  if ([BitConverter]::ToString($bytes).Replace('-', ' ') -ne $site.Hex) {
+    throw ('Ares sidebar instruction mismatch at 0x{0:X8}' -f $site.Address)
+  }
+}
+
+# Support-power UI only. Check both mouse entries, original shroud thunk,
+# the target validation immediately after it and cursor registration.
+$supportChecks = @(
+  @{ Address=0x10035A59; Hex='FF 36 8B C8 E8 4E E4 FF FF' },
+  @{ Address=0x10034D36; Hex='56 8B C8 E8 72 F1 FF FF' },
+  @{ Address=0x10033EF5; Hex='80 BF E3 01 00 00 00 56 8B 74 24 24 C6 44 24 13 01 75 55' },
+  @{ Address=0x10033F45; Hex='B9 E8 F7 87 00 50 E8 30 2A FF FF' },
+  @{ Address=0x1002698B; Hex='B8 60 63 58 00 FF E0' },
+  @{ Address=0x10033F50; Hex='84 C0 0F 94 C1 88 4C 24 13 84 C0 75 1B 85 DB 74 2D 6A 01 56 FF 35 4C 3D A8 00 8B CB 57 E8 DE 8D 03 00' },
+  @{ Address=0x10033F94; Hex='8B 8F EC 01 00 00 0F B6 87 E3 01 00 00' },
+  @{ Address=0x10033FA1; Hex='6A FF 50 51 E8 96 3E 02 00 33 C0 38 44 24 13' },
+  @{ Address=0x10033FB2; Hex='0F 95 C0 5D 83 C0 7E 5B 83 C4 10 C2 04 00' },
+  @{ Address=0x10034BF7; Hex='8B 90 9C 00 00 00 83 FA 7E 77 35' }
+)
+foreach ($site in $supportChecks) {
+  [byte[]] $bytes = Read-PeBytesAtVa $aresDll $site.Address $site.Hex.Split(' ').Count
+  if ([BitConverter]::ToString($bytes).Replace('-', ' ') -ne $site.Hex) {
+    throw ('Ares support targeting instruction mismatch at 0x{0:X8}' -f $site.Address)
+  }
+}
+
 $aresHooks = @()
 foreach ($line in Get-Content -LiteralPath $aresInj) {
   if ($line -match
@@ -206,6 +283,18 @@ if ($aresDrawTypeHook.Count -ne 1) {
   throw 'Required Ares UnitClass_DrawVXL_WaterType hook is missing or changed.'
 }
 
+foreach ($required in @(
+  @{ Name='SuperWeaponTypeClass_GetAction'; Start=0x006CEF84; Length=7 },
+  @{ Name='RadarClass_GetMouseAction_CustomSWAction'; Start=0x00653B3A; Length=5 },
+  @{ Name='DisplayClass_LeftMouseButtonUp'; Start=0x004AC20C; Length=7 }
+)) {
+  $found = @($aresHooks | Where-Object {
+    $_.Name -eq $required.Name -and $_.Start -eq $required.Start -and
+    $_.Length -eq $required.Length
+  })
+  if ($found.Count -ne 1) { throw "Ares support UI entry mismatch: $($required.Name)" }
+}
+
 $overlaps = @()
 foreach ($hook in $hooks) {
   $length = $hook.Hex.Split(' ').Count
@@ -222,5 +311,8 @@ if ($overlaps.Count -gt 0) {
 }
 
 Write-Output "[OK] Supported executable, Ares runtime and all active hook bytes verified."
+Write-Output "[OK] $($hooks.Count) sites and $($functionInvariants.Count) additional instruction checks."
 Write-Output "[OK] Ares disguise-art continuation at 0x0073B4DA is verified."
+Write-Output "[OK] Verified $($sidebarChecks.Count) Ares dynamic sidebar and removal checks."
+Write-Output "[OK] Verified $($supportChecks.Count) Ares support targeting checks and three UI entries."
 Write-Output "[OK] No active feature hook overlaps Ares.dll.inj."

@@ -55,10 +55,12 @@ supported local-assist features and their documented behavior.
    battlefield-event creation sites. It must not write CurrentPlayer, Owner,
    missions, health, AI state, production, repair, sell, placement, or
    superweapon state.
-   `features/aircraft_recall.*` may enumerate live on-map enemy aircraft and
-   enqueue native `EventType::DEPLOY` target events with each aircraft owner's
-   ArrayIndex. It must not select objects or write Owner, missions, passengers,
-   health, AI state, or locomotor state.
+   `features/aircraft_recall.*` may enumerate live on-map enemy aircraft plus
+   active neutral `AirLift` paradrop transports. It may enqueue native
+   `EventType::IDLE` then `EventType::DEPLOY` target events for transports, and
+   a native `DEPLOY` target event for other aircraft, always with each
+   aircraft owner's ArrayIndex. It must not select objects or write Owner,
+   missions, passengers, health, AI state, or locomotor state.
    Faction technology may read the current map's explicit `Owner=` sections
    and the merged runtime `GetOwners()` masks. It must not write type owner
    masks or retain temporary map IDs across scenario lifetimes.

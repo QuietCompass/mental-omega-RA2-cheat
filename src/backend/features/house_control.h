@@ -41,7 +41,8 @@ class HouseControl {
   uintptr_t scenario_identity_ = 0;
   std::string scenario_file_;
   uint32_t original_house_id_ = 0;
-  const yrpp::HouseClass* original_house_identity_ = nullptr;
+  uintptr_t original_house_identity_ = 0;
+  int last_frame_ = 0;
   uint32_t override_house_id_ = 0;
 };
 

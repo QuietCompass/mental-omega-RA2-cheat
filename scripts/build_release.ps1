@@ -2,7 +2,8 @@
 param(
   [Alias('GameDirectory')]
   [string[]] $GameDirectories = @(),
-  [switch] $SkipDesktop
+  [switch] $BuildDesktop,
+  [switch] $SkipDesktop # Legacy callers already requesting the new default.
 )
 
 $ErrorActionPreference = 'Stop'
@@ -61,6 +62,10 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'test_json failed.' }
   & .\build\Release\test_config.exe .\build\Release
   if ($LASTEXITCODE -ne 0) { throw 'test_config failed.' }
+  & .\build\Release\test_inspection_server.exe --test-menu
+  if ($LASTEXITCODE -ne 0) { throw 'In-game menu test failed.' }
+  & .\build\Release\test_local_hooks.exe
+  if ($LASTEXITCODE -ne 0) { throw 'Local hook transaction test failed.' }
 
   & powershell.exe -NoProfile -ExecutionPolicy Bypass `
     -File .\scripts\check_source_contracts.ps1
@@ -77,7 +82,7 @@ try {
     }
   }
 
-  if (-not $SkipDesktop) {
+  if ($BuildDesktop -and -not $SkipDesktop) {
     $cargo = Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe'
     if (-not (Test-Path -LiteralPath $cargo -PathType Leaf)) {
       throw 'Cargo was not found. Install the stable Rust toolchain first.'

@@ -2,8 +2,43 @@ use global_hotkey::HotKeyState;
 use log::{debug, error};
 use std::collections::HashMap;
 use std::str::FromStr;
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut};
+
+pub fn register_window_shortcuts(app: &tauri::App) -> [bool; 2] {
+    [Code::Space, Code::KeyU].map(|key| {
+        let shortcut = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), key);
+        let result = app
+            .global_shortcut()
+            .on_shortcut(shortcut, move |app, _, event| {
+                if event.state != HotKeyState::Pressed {
+                    return;
+                }
+                let Some(window) = app.get_webview_window("main") else {
+                    return;
+                };
+                let result = if key == Code::KeyU {
+                    // Reading a selection must not take focus away from the game.
+                    window.emit("capture-selection", ())
+                } else if window.is_focused().unwrap_or(false) {
+                    window.minimize()
+                } else {
+                    window
+                        .unminimize()
+                        .and_then(|_| window.show())
+                        .and_then(|_| window.set_focus())
+                };
+                if let Err(error) = result {
+                    error!("window shortcut {key:?} failed: {error}");
+                }
+            });
+        if let Err(error) = result {
+            error!("failed to register Ctrl+Alt+{key:?}: {error}");
+            return false;
+        }
+        true
+    })
+}
 
 pub fn register(app: &tauri::App, hotkeys: &HashMap<String, String>) {
     for (feature_label, key_name) in hotkeys {

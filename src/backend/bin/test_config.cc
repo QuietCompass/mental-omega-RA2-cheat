@@ -17,6 +17,10 @@ int main(int argc, char* argv[]) {
   }
 
   const auto& factions = yrtr::backend::Config::instance()->tech_factions();
+  const auto& runtime = *yrtr::backend::Config::instance();
+  CHECK(!runtime.desktop_bridge());
+  CHECK_EQ(runtime.overlay_key(), "Insert");
+  CHECK(runtime.selection_shortcut());
   std::cout << "official_tech_factions=" << factions.size() << '\n';
   bool valid_factions =
       factions.size() == 4 && factions.contains("allied") &&

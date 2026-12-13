@@ -45,13 +45,15 @@ void __declspec(naked) __cdecl IgnoreFollowObjectRequest() {
   }
 }
 
-// TeamClass standalone script handlers receive two stack arguments and set
-// TeamClass::StepCompleted (+0x80) before returning. Preserve that synchronized
-// script transition and omit only script action 34's local FocusOn call.
+// Replay the verified __thiscall prologue. The original epilogue after FocusOn
+// owns the script transition, restores ESI, releases 0x18 bytes and does ret 8.
 void __declspec(naked) __cdecl CompleteCenterMapOnTeamAction() {
+  static constexpr uint32_t resume = hook::kTeamCameraNativeEpilogue;
   __asm {
-    mov byte ptr [ecx + 0x80], 1
-    ret 8
+    sub esp, 0x18
+    push esi
+    mov esi, ecx
+    jmp [resume]
   }
 }
 

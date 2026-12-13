@@ -1,0 +1,708 @@
+// Local integration fixture. Never linked into the DLL or deployed to a game.
+#include "protocol/server.h"
+
+#include <algorithm>
+#include <chrono>
+#include <fstream>
+#include <iostream>
+#include <thread>
+#include "backend/features/overlay_canvas.h"
+#include "backend/features/intent_lines.h"
+#include "backend/features/local_movement.h"
+#include "backend/features/overlay_menu.h"
+
+namespace yrtr {
+namespace {
+
+class DemoTrainer final : public backend::hook::ITrainer {
+ public:
+  DemoTrainer() {
+    state_.tech_epoch = 1;
+    state_.game_overlay = true;
+    state_.overlay_key = "Insert";
+    state_.selection_shortcut = true;
+    state_.aircraft_recall.available = true;
+    state_.house_control = {.available = true,
+                            .original_house_id = 1,
+                            .current_house_id = 1,
+                            .houses = {{1, 0, "玩家"}, {2, 1, "电脑"}}};
+  }
+  State state() const override {
+    return state_;
+  }
+  void set_on_state_updated(std::function<void(State)> callback) override {
+    on_update_ = std::move(callback);
+  }
+  void Update(double) override {}
+  void OnCheckboxEvent(FnLabel label, bool enabled) override {
+    if (!state_.ckbox_states.contains(label)) return;
+    state_.ckbox_states.at(label).activate = enabled;
+    if (on_update_) on_update_(state_);
+  }
+  void OnHouseControlEvent(uint32_t id) override {
+    state_.house_control.current_house_id = id ? id : 1;
+  }
+  void OnRecallEnemyAircraftEvent() override {
+    ++state_.aircraft_recall.request_serial;
+  }
+
+  TechActionResult OnTechAction(const TechAction& request) override {
+    CHECK(IsWithinGameLoopThread());
+    auto result = TechActionResult::For(request);
+    if (request.epoch != state_.tech_epoch) {
+      result.reason = "stale";
+      return result;
+    }
+    if (request.source == "selection") {
+      result.id = "ABRM";  // First unit in the sample selection.
+      state_.ckbox_states.at(FnLabel::kUnlockSelectedTech).activate = true;
+    } else if (!HasType(request.id)) {
+      result.reason = "not_found";
+      return result;
+    } else if (!request.enabled) {
+      std::erase(state_.catalog_unlocks, request.id);
+    } else if (!std::ranges::contains(state_.catalog_unlocks, request.id)) {
+      state_.catalog_unlocks.push_back(request.id);
+    }
+    result.ok = true;
+    result.retained = Status(result.id).sidebar;
+    result.sidebar = result.retained;
+    return result;
+  }
+
+  int inspections = 0;
+  InspectionReply Inspect(const InspectionRequest& request) override {
+    ++inspections;
+    CHECK(IsWithinGameLoopThread());
+    InspectionReply reply{.serial = request.serial,
+                          .view = request.view,
+                          .epoch = state_.tech_epoch,
+                          .frame = 16425,
+                          .map = "测试地图 · 模拟数据",
+                          .owner = "玩家一"};
+    if (request.view == "catalog" || request.view == "status") {
+      reply.present = MapCounts{{"ABRM", 3}, {"ABRMSTORYB", 1}};
+      reply.grants.insert(state_.catalog_unlocks.begin(),
+                          state_.catalog_unlocks.end());
+      if (state_.ckbox_states.at(FnLabel::kUnlockPlayerFactionTech).activate)
+        reply.grants.insert("ABRM");
+    }
+    if (request.view == "selection") {
+      reply.data = SelectionSnapshot{.total = 2,
+                                     .damaged = 1,
+                                     .total_cost = 5500,
+                                     .units = {{.uid = 1000145,
+                                                .id = "ABRM",
+                                                .name = "艾布拉姆斯坦克",
+                                                .kind = "vehicle",
+                                                .owner = "玩家一",
+                                                .health = 420,
+                                                .max_health = 600,
+                                                .rank = 1,
+                                                .ammo = 1,
+                                                .max_ammo = 1,
+                                                .mission = 2,
+                                                .x = 82,
+                                                .y = 117,
+                                                .cost = 4000,
+                                                .destination = "(84, 139)"},
+                                               {.uid = 1000146,
+                                                .id = "ABRMSTORYB",
+                                                .name = "艾布拉姆斯坦克",
+                                                .kind = "vehicle",
+                                                .owner = "玩家一",
+                                                .health = 600,
+                                                .max_health = 600,
+                                                .rank = 2,
+                                                .mission = 5,
+                                                .x = 82,
+                                                .y = 118,
+                                                .cost = 1500,
+                                                .garrison = 2,
+                                                .garrison_capacity = 4}}};
+    } else if (request.view == "catalog") {
+      if (catalog_) {
+        reply.data = catalog_;
+        return reply;
+      }
+      TechCatalog catalog{.map_read = true, .rules_read = true};
+      catalog.entries = {{.id = "ABRM",
+                          .name = "艾布拉姆斯坦克",
+                          .kind = "vehicle",
+                          .cost = 4000,
+                          .tech_level = 9,
+                          .strength = 600,
+                          .build_limit = -1,
+                          .build_time_multiplier = 0.1,
+                          .owners = "PsiCorps,Headquaters,ScorpionCell",
+                          .prerequisite = "ALLWEAP,GAMERC,GATECH",
+                          .map_defined = true,
+                          .map_owner = true,
+                          .configured = true,
+                          .rules_defined = true,
+                          .rules_cost = 1500,
+                          .rules_strength = 600,
+                          .rules_owners = "UnitedStates,Europeans,Pacific",
+                          .sides = "厄普西隆"},
+                         {.id = "ABRMSTORYB",
+                          .name = "艾布拉姆斯坦克",
+                          .kind = "vehicle",
+                          .cost = 1500,
+                          .strength = 600,
+                          .owners = "Europeans,UnitedStates,Pacific",
+                          .map_defined = true,
+                          .map_listed = true}};
+      for (int i = 0; i < 1200; ++i) {
+        catalog.entries.push_back(
+            {.id = "TEST" + std::to_string(i),
+             .name = "测试用的长名称 · Production Center " + std::to_string(i),
+             .kind = i % 2 ? "building" : "infantry",
+             .cost = 550,
+             .owners = "Europeans,UnitedStates,Pacific"});
+      }
+      catalog_ = std::make_shared<const TechCatalog>(std::move(catalog));
+      reply.data = catalog_;
+    } else if (request.view == "status") {
+      reply.data = Status(request.id);
+    } else if (request.view == "production") {
+      reply.data = ProductionSnapshot{
+          .owner = reply.owner,
+          .money = 12500,
+          .power_output = 320,
+          .power_drain = 400,
+          .factories = {{.kind = "vehicle",
+                         .id = "ABRM",
+                         .name = "艾布拉姆斯坦克",
+                         .progress = 27,
+                         .remaining_cost = 2000,
+                         .queue = {{"ABRM", "艾布拉姆斯坦克", 3},
+                                   {"FV", "多功能步兵车", 1}}},
+                        {.kind = "building",
+                         .id = "GAPOWR",
+                         .name = "发电厂",
+                         .progress = 54,
+                         .done = true},
+                        {.kind = "infantry",
+                         .id = "E1",
+                         .name = "步兵",
+                         .progress = 8,
+                         .manual = true},
+                        {.kind = "aircraft",
+                         .id = "JET",
+                         .name = "战机",
+                         .progress = 12,
+                         .on_hold = true},
+                        {.kind = "vehicle",
+                         .id = "FV",
+                         .name = "多功能步兵车",
+                         .progress = 54,
+                         .done = true}}};
+    }
+    return reply;
+  }
+
+ private:
+  bool HasType(const std::string& id) const {
+    return catalog_ &&
+           std::ranges::contains(catalog_->entries, id, &TechEntry::id);
+  }
+
+  TechStatus Status(const std::string& id) const {
+    TechStatus status{.id = id};
+    const bool original = id == "ABRM";
+    if (!original && !HasType(id)) return status;
+    status.found = true;
+    status.configured_unlock = original;
+    status.locked = original;
+    status.selected_unlock =
+        original &&
+        state_.ckbox_states.at(FnLabel::kUnlockSelectedTech).activate;
+    status.catalog_unlock = std::ranges::contains(state_.catalog_unlocks, id);
+    status.sidebar = original || status.catalog_unlock;
+    status.can_build = -1;
+    return status;
+  }
+
+  State state_ = MakeDefaultState();
+  std::function<void(State)> on_update_;
+  std::shared_ptr<const TechCatalog> catalog_;
+};
+
+void TestDynamicSiege() {
+  using namespace backend::features::intent;
+  // A new campaign type has no known name or ID. Its short-range slot
+  // changes roles when a scenario overrides the projectile and area effect.
+  SiegeSlot custom{.range = 7 * kCell + kCell / 2, .ground_attack = true};
+  auto matches = [](SiegeSlot slot) {
+    return SiegeSlotMatches(slot, false, false, false);
+  };
+  CHECK(!matches(custom));
+  custom.indirect = true;
+  CHECK(!matches(custom));
+  custom.high_arc = true;
+  custom.area = true;
+  custom.walls = true;
+  CHECK(matches(custom));
+  auto aa = custom;
+  aa.ground_attack = false;
+  CHECK(!SiegeSlotMatches(aa, true, true, true));
+  auto direct = custom;
+  direct.indirect = false;
+  CHECK(!matches(direct));
+  direct.minimum = 3 * kCell;
+  direct.salvo = true;
+  CHECK(matches(direct));
+  direct.minimum = kCell;
+  CHECK(!matches(direct));
+  auto stage = custom;
+  stage.extra_stage = true;
+  CHECK(!matches(stage));
+  stage.minimum = 3 * kCell;
+  CHECK(matches(stage));
+  auto grenade = custom;
+  grenade.high_arc = false;
+  grenade.minimum = kCell;
+  CHECK(!matches(grenade));
+  grenade.destroys_walls = true;
+  CHECK(matches(grenade));
+  auto lob = SiegeSlot{.range = 10 * kCell, .ground_attack = true,
+                       .indirect = true, .minimum = 3 * kCell, .area = true};
+  CHECK(matches(lob));
+  auto launcher = SiegeSlot{.range = 8 * kCell, .ground_attack = true,
+                            .missile_spawn = true};
+  CHECK(matches(launcher));
+  const SiegeSlot plain{.range = 9 * kCell, .ground_attack = true};
+  CHECK(!matches(plain));
+  CHECK(SiegeSlotMatches(plain, true, false, false));
+  CHECK(SiegeSlotMatches(plain, false, false, StructureFocused(315, 175, 105)));
+  CHECK(!StructureFocused(300, 300, 300));
+  CHECK(!StructureFocused(149, 0, 0));
+  CHECK(!StructureFocused(250, 80, 200));
+  CHECK(StructureFocused(251, 80, 200));
+  CHECK(!SiegeSlotMatches({.range = 2 * kCell, .ground_attack = true},
+                          false, false, true));
+  CHECK(SiegeSlotMatches({.range = kLongRange + 1, .ground_attack = true},
+                         false, true, false));
+  CHECK(!SiegeSlotMatches({.range = kLongRange + 1}, false, true, false));
+  CHECK(!matches({}));
+  // Same values after a map change, with the special traits removed.
+  custom.area = custom.walls = false;
+  CHECK(!matches(custom));
+  std::cout << "[OK] ID-free siege roles, map overrides, ground/air, "
+               "deployment, contact exclusion and structure preference.\n";
+}
+
+void TestIntentLines(bool save) {
+  using namespace backend::features::intent;
+  for (unsigned mask = 0; mask < 16; ++mask) {
+    for (int range : {0, 2559, 2560, 2561, 3840}) {
+      const Traits t{bool(mask & 1), bool(mask & 2), bool(mask & 4),
+                     bool(mask & 8), range};
+      CHECK_EQ(Eligible(t), bool(mask & 1) && ((mask & 14) != 0 || range > 2560));
+    }
+  }
+  TestDynamicSiege();
+  std::vector<Line> lines;
+  constexpr Point origin{12, 20}, target{70, 20}, dest{12, 51};
+  Append(lines, origin, nullptr, &origin);
+  Append(lines, origin, nullptr, nullptr);
+  CHECK(lines.empty());
+  Append(lines, origin, &target, &dest);
+  CHECK_EQ(lines.size(), 2u);
+  CHECK(lines[0].kind == Kind::Move && lines[1].kind == Kind::Attack);
+  Append(lines, target, &dest, &dest);
+  CHECK_EQ(lines.size(), 3u);
+  CHECK(lines.back().kind == Kind::Both);
+  lines.push_back({{-500, 35}, {600, 35}, Kind::Attack});
+  lines.push_back({{-10, -30}, {1000, -30}, Kind::Move});
+  for (bool rgb565 : {false, true}) {
+    constexpr int stride = 113, height = 74;
+    constexpr View view{9, 7, 84, 58};
+    constexpr uint16_t empty = 0x7FFF;
+    std::vector<uint16_t> pixels(stride * height, empty);
+    Paint(pixels, stride, view, {0, 0}, rgb565, lines);
+    const auto at = [&](int x, int y) {
+      return pixels[(view.y + y) * stride + x + view.x];
+    };
+    CHECK_NE(at(0, 35), empty);
+    CHECK_EQ(at(0, 35), at(83, 35));
+    CHECK_NE(at(15, 20), at(12, 22));
+    CHECK_EQ(at(12, 30), empty);
+    for (int y = 0; y < height; ++y)
+      for (int x = 0; x < stride; ++x)
+        if (x < view.x || x >= view.x + view.width || y < view.y ||
+            y >= view.y + view.height)
+          CHECK_EQ(pixels[y * stride + x], empty);
+    const auto before = pixels;
+    Paint(pixels, stride, {-1, 0, 40, 60}, {}, rgb565, lines);
+    Paint(std::span(pixels).first(20), stride, view, {}, rgb565, lines);
+    CHECK(pixels == before);
+    std::ranges::fill(pixels, empty);
+    Paint(pixels, stride, view, {0, 5}, rgb565, lines);
+    CHECK_NE(at(44, 30), empty);
+    CHECK_EQ(at(44, 35), empty);
+  }
+  if (save) {
+    constexpr int w = 740, h = 524;
+    std::vector<uint16_t> pixels(w * h, 0x10E4);
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < w; ++x)
+        if ((x + y * 2) % 64 == 0 || (x - y * 2) % 64 == 0)
+          pixels[y * w + x] = 0x1946;
+    const Line sample[] = {
+        {{90, 85}, {511, 191}, Kind::Attack},
+        {{90, 85}, {317, 246}, Kind::Move},
+        {{651, 401}, {341, 341}, Kind::Move},
+        {{611, 72}, {511, 191}, Kind::Attack},
+        {{90, 409}, {220, 280}, Kind::Both},
+    };
+    Paint(pixels, w, {0, 0, w, h}, {}, true, sample);
+    std::ofstream out("intent.rgb565", std::ios::binary);
+    out.write(reinterpret_cast<const char*>(pixels.data()), pixels.size() * 2);
+    CHECK(out.good());
+  }
+  std::cout << "[OK] Intent filters, targets, overlap, clipping, camera and RGB565/555.\n";
+}
+
+void TestMenu(DemoTrainer& demo, bool save) {
+  TestIntentLines(save);
+  using namespace backend::features;
+  constexpr GUID ground{1}, tunnel{2}, teleport{3};
+  for (const auto& locomotor : {ground, tunnel, teleport}) {
+    for (int bits = 0; bits < 8; ++bits) {
+      const bool expected = bits != 0 || locomotor.Data1 != ground.Data1;
+      CHECK_EQ(AllowsShroudedMove((bits & 1) != 0, (bits & 2) != 0,
+                                  (bits & 4) != 0, locomotor, tunnel, teleport),
+               expected);
+    }
+  }
+  OverlayMenu menu;
+  menu.Reset(1);
+  auto now = OverlayMenu::Clock::now();
+  auto update = [&](MenuInput input) {
+    return menu.Update(demo, demo.state(), input, now);
+  };
+  auto preview = [&](const char* name) {
+    const auto pixels = OverlayCanvas::Rasterize(menu.frame());
+    CHECK_EQ(pixels.size(), static_cast<size_t>(menu.frame().PixelWidth() *
+                                                menu.frame().PixelHeight()));
+    CHECK(std::ranges::any_of(pixels, [&](auto p) { return p != pixels[0]; }));
+    CHECK_EQ(OverlayCanvas::Rasterize(menu.frame(), 0x7c00, 0x3e0, 31).size(),
+             pixels.size());
+    CHECK(OverlayCanvas::Rasterize(menu.frame(), 0, 0, 0).empty());
+    if (!save) return;
+    std::ofstream file(name, std::ios::binary);
+    file.write(reinterpret_cast<const char*>(pixels.data()),
+               static_cast<std::streamsize>(pixels.size() * sizeof(uint16_t)));
+    CHECK(file.good());
+  };
+  const auto& f = menu.frame();
+  const auto& layout = f.layout;
+  const auto hit = [&](OverlayBox box) {
+    return f.Pick(box.x + box.width / 2, box.y + box.height / 2);
+  };
+  auto click = [&](OverlayBox box) {
+    const auto input = MenuInput::Mouse(hit(box), f);
+    CHECK(input.has_value());
+    return update(*input);
+  };
+  PanelPlacement placement;
+  for (auto [w, h] : {std::pair{640, 480},
+                      {800, 600},
+                      {1024, 768},
+                      {1920, 1080},
+                      {2560, 1600}}) {
+    placement.Fit(w, h);
+    CHECK(placement.size.Valid());
+    CHECK(placement.x + placement.size.width <= w &&
+          placement.y + placement.size.height <= h);
+    placement.Move(20000, -100);
+    CHECK_EQ(placement.x + placement.size.width, w);
+    CHECK_EQ(placement.y, 0);
+    placement.Resize(32767, 32767);
+    CHECK(placement.size.Valid());
+    CHECK(placement.x + placement.size.width <= w &&
+          placement.y + placement.size.height <= h);
+    placement.Resize(465, 420);
+    CHECK_EQ(placement.size.width, 464);
+    placement.Reset();
+  }
+  CHECK_EQ(placement.size.width, kPanelWidth);
+  CHECK_EQ(placement.size.height, kPanelHeight);
+  for (int w : {464, 620, 666, 740, 802, 1000, 1200, 1600}) {
+    for (int h : {420, 480, 524, 591, 750, 1000, 1200}) {
+      OverlayLayout l{w, h};
+      for (int tab = 0; tab < 4; ++tab) {
+        const auto last = l.Row(tab, l.Capacity(tab) - 1, true);
+        CHECK_LE(last.y + last.height, l.ListEnd(tab));
+        CHECK_LE(last.x + last.width, l.Track(tab).x);
+        CHECK_GT(l.RowHeight(tab), 20);
+      }
+      const auto end = l.Choice(2, l.DropRows());
+      CHECK_LE(end.y + end.height, l.H());
+    }
+  }
+  update({MenuInput::Tab, 0});
+  update({MenuInput::Cycle, -1});
+  CHECK_EQ(f.tab, 3);
+  update({MenuInput::Cycle, 1});
+  CHECK_EQ(f.tab, 0);
+  CHECK_EQ(f.rows.size(), 18u);
+  CHECK(!f.Scrolls());
+  CHECK(f.rows[1].shortcut == L"Alt+H");
+  CHECK(f.rows[1].label == L"隐身显示与交互");
+  CHECK_EQ(std::ranges::count(f.rows, L"Alt+H", &OverlayRow::shortcut), 1);
+  for (int i = 0; i < 18; ++i) {
+    auto b = layout.Row(0, i, false);
+    CHECK((hit(b) == Hit{Control::Row, i}));
+    int x = (b.x + b.width / 2) * layout.width / layout.W();
+    int y = (b.y + b.height / 2) * layout.height / layout.H();
+    CHECK((f.Pick(layout.X(x), layout.Y(y)) == Hit{Control::Row, i}));
+  }
+  for (auto c : {Control::Dock, Control::Reset, Control::Smaller,
+                 Control::Larger, Control::Close})
+    CHECK(hit(layout.Top(c)).kind == c);
+  CHECK(hit(layout.Grip()).kind == Control::Grip);
+  preview("menu-home.rgb565");
+  CHECK(f.rows[2].shortcut == L"Alt+M");
+  click(layout.Row(0, 2, false));
+  CHECK(demo.state().ckbox_states.at(FnLabel::kEnemyIntentLines).activate);
+  update({MenuInput::Confirm});
+  CHECK(!demo.state().ckbox_states.at(FnLabel::kEnemyIntentLines).activate);
+  click(layout.Row(0, 1, false));
+  CHECK(!demo.state().ckbox_states.at(FnLabel::kHiddenUnitDisplay).activate);
+  CHECK(!f.rows[1].active);
+  update({MenuInput::Confirm});
+  CHECK(demo.state().ckbox_states.at(FnLabel::kHiddenUnitDisplay).activate);
+  CHECK(f.rows[1].active);
+  update({MenuInput::Navigate, 1});
+  CHECK_EQ(f.cursor, 10);
+  menu.Layout({464, 420});
+  update({MenuInput::Tab, 0});
+  CHECK(f.Scrolls());
+  click(layout.Next());
+  CHECK_GT(f.first, 0);
+  click(layout.Prev());
+  CHECK_EQ(f.first, 0);
+  preview("compact.rgb565");
+  menu.Layout({kPanelWidth, kPanelHeight});
+  update({MenuInput::Tab, 0});
+  CHECK(!MenuInput::AltKey('U', false));
+  CHECK(!MenuInput::AltKey('0', true));
+  CHECK(MenuInput::AltKey('K', true)->value == 1);
+  CHECK(MenuInput::AltKey('I', true)->value == 2);
+  CHECK(MenuInput::AltKey('P', true)->value == 3);
+  auto shortcut = [&](int key) {
+    auto event = MenuInput::AltKey(key, true);
+    CHECK(event.has_value());
+    return menu.Update(demo, demo.state(), event, now, false);
+  };
+  shortcut('H');
+  CHECK(!demo.state().ckbox_states.at(FnLabel::kHiddenUnitDisplay).activate);
+  shortcut('H');
+  CHECK(demo.state().ckbox_states.at(FnLabel::kHiddenUnitDisplay).activate);
+  shortcut('M');
+  CHECK(demo.state().ckbox_states.at(FnLabel::kEnemyIntentLines).activate);
+  shortcut('M');
+  CHECK(!demo.state().ckbox_states.at(FnLabel::kEnemyIntentLines).activate);
+  const auto toast =
+      OverlayCanvas::Rasterize({.notice = menu.frame().notice, .toast = true});
+  CHECK_EQ(toast.size(), static_cast<size_t>(560 * kToastHeight));
+  const auto chip = OverlayCanvas::Rasterize({.docked = true});
+  CHECK_EQ(chip.size(), static_cast<size_t>(72 * kToastHeight));
+  CHECK(OverlayCanvas::Rasterize({.layout = {465, 420}}).empty());
+  shortcut('V');
+  CHECK(demo.state().ckbox_states.at(FnLabel::kProxyUnitControl).activate);
+  shortcut('V');
+  CHECK_EQ(demo.state().aircraft_recall.request_serial, 0u);
+  CHECK_EQ(demo.state().house_control.current_house_id, 1u);
+  CHECK(!demo.state().ckbox_states.at(FnLabel::kProxyUnitControl).activate);
+  shortcut('N');
+  now += std::chrono::seconds(6);
+  shortcut('Y');
+  CHECK_EQ(demo.state().house_control.current_house_id, 1u);
+  shortcut('N');
+  shortcut('Y');
+  CHECK_EQ(demo.state().house_control.current_house_id, 2u);
+  shortcut('O');
+  CHECK_EQ(demo.state().house_control.current_house_id, 1u);
+  shortcut('A');
+  CHECK_EQ(demo.state().aircraft_recall.request_serial, 1u);
+  click(layout.Row(0, 11, false));
+  CHECK(
+      demo.state().ckbox_states.at(FnLabel::kUnlockPlayerFactionTech).activate);
+  click(layout.Tab(1));
+  CHECK_EQ(f.tab, 1);
+  CHECK_EQ(f.rows.size(), static_cast<size_t>(layout.Capacity(1)));
+  CHECK(f.Scrolls());
+  const int reads = demo.inspections;
+  menu.Update(demo, demo.state(), std::nullopt,
+              now + std::chrono::milliseconds(299));
+  CHECK_EQ(demo.inspections, reads);
+  now += std::chrono::milliseconds(301);
+  menu.Update(demo, demo.state(), std::nullopt, now);
+  CHECK_EQ(demo.inspections, reads + 1);
+  CHECK(menu.frame().stats.contains(L"价格 4000"));
+  CHECK(menu.frame().stats.contains(L"生命 600"));
+  CHECK(menu.frame().stats.contains(L"科技 9"));
+  CHECK(menu.frame().stats.contains(L"场上 3"));
+  CHECK(menu.frame().owners.contains(L"厄普西隆"));
+  CHECK(menu.frame().requirements.contains(L"ALLWEAP"));
+  CHECK(hit(layout.Thumb(1, f.first, f.total)).kind == Control::Thumb);
+  update({MenuInput::Slide, 500});
+  CHECK_EQ(f.first, 500);
+  update({MenuInput::Jump, -1});
+  CHECK_EQ(f.first, 0);
+  click(layout.Filter(1));
+  CHECK_EQ(f.dropdown, 1);
+  click(layout.Choice(1, 1));
+  CHECK_EQ(f.dropdown, -1);
+  CHECK(f.rows.front().value == L"步兵");
+  click(layout.Filter(1));
+  click(layout.Choice(1, 0));
+  click(layout.Filter(2));
+  preview("filters.rgb565");
+  click(layout.Choice(2, 1));
+  CHECK_EQ(f.rows.size(), 1u);
+  click(layout.Filter(2));
+  click(layout.Choice(2, 0));
+  CHECK(!demo.state().catalog_unlocks.size());
+  update({MenuInput::Wheel, 3});
+  CHECK_EQ(f.first, 3);
+  update({MenuInput::Wheel, -3});
+  CHECK_EQ(f.first, 0);
+  for (const wchar_t ch : std::wstring_view(L"坦克"))
+    update({MenuInput::Type, ch});
+  CHECK_EQ(menu.frame().rows.size(), 2u);
+  update({MenuInput::Clear});
+  for (const wchar_t ch : std::wstring_view(L"eUrOpEaNs"))
+    update({MenuInput::Type, ch});
+  CHECK(menu.frame().rows.front().label.starts_with(L"ABRMSTORYB"));
+  click(layout.Clear());
+  CHECK(f.search.empty());
+  click(layout.Filter(0));
+  click(layout.Choice(0, 1));
+  CHECK_EQ(menu.frame().rows.size(), 2u);
+  CHECK(!update({MenuInput::Click, 1}));
+  CHECK(demo.state().catalog_unlocks.empty());
+  CHECK(menu.frame().action.starts_with(L"解锁建造"));
+  CHECK(click(layout.Action()));
+  CHECK(menu.frame().action.starts_with(L"撤销列表解锁"));
+  CHECK(shortcut('U'));
+  shortcut('J');
+  CHECK(!demo.state().ckbox_states.at(FnLabel::kUnlockSelectedTech).activate);
+  CHECK_EQ(demo.state().catalog_unlocks.at(0), "ABRMSTORYB");
+  update({MenuInput::Scope});
+  CHECK_EQ(menu.frame().rows.size(), 1u);
+  CHECK(!update({MenuInput::Click, 0}));
+  now += std::chrono::seconds(10);
+  CHECK(!update({MenuInput::Click, 0}));
+  CHECK_EQ(demo.state().catalog_unlocks.size(), 1u);
+  CHECK(update({MenuInput::Click, 0}));
+  CHECK(demo.state().catalog_unlocks.empty());
+  CHECK(!update({MenuInput::Confirm}));
+  update({MenuInput::Scope});
+  CHECK_EQ(menu.frame().rows.size(), 1u);
+  CHECK(menu.frame().rows.front().label.starts_with(L"ABRM "));
+  update({MenuInput::Scope});
+  update({MenuInput::Page, 1});
+  CHECK_EQ(f.first, layout.Capacity(1));
+  CHECK(f.rows.front().label.starts_with(L"TEST8"));
+  update({MenuInput::Type, 'A'});
+  update({MenuInput::Type, 'B'});
+  CHECK_EQ(menu.frame().rows.size(), 2u);
+  CHECK(update({MenuInput::Confirm}));
+  click(layout.Refresh());
+  now += std::chrono::seconds(2);
+  menu.Update(demo, demo.state(), std::nullopt, now);
+  preview("menu-tech.rgb565");
+  click(layout.Clear());
+  preview("catalog.rgb565");
+  menu.Layout({464, 420});
+  update({MenuInput::Jump, -1});
+  CHECK(!f.detail_button.empty());
+  click(layout.Details());
+  CHECK(f.owners.contains(L"ScorpionCell"));
+  click(layout.Filter(2));
+  CHECK_GT(f.drop_count, layout.DropRows());
+  update({MenuInput::Page, 1});
+  CHECK_GT(f.drop_first, 0);
+  update({MenuInput::Dismiss});
+  preview("compact-tech.rgb565");
+  menu.Layout({kPanelWidth, kPanelHeight});
+  update({MenuInput::Tab, 2});
+  CHECK_EQ(menu.frame().rows.size(), 9u);
+  CHECK(menu.frame().rows[5].value == L"移动");
+  preview("menu-selection.rgb565");
+  const int original_reads = demo.inspections;
+  SelectionSnapshot hidden_view;
+  hidden_view.total = 1;
+  hidden_view.units.push_back({.uid = 721, .id = "CLOAK_TEST", .name = "隐身步兵",
+                                .owner = "敌军", .health = 83, .max_health = 125,
+                                .rank = 1, .mission = 2, .x = 77, .y = 42});
+  menu.PreviewHidden(hidden_view);
+  update({MenuInput::Tab, 2});
+  CHECK_EQ(f.rows.size(), 9u);
+  CHECK(f.subtitle.contains(L"本机查看") && f.rows[0].label.contains(L"CLOAK_TEST"));
+  CHECK(f.rows[2].value.contains(L"83 / 125"));
+  preview("hidden-preview.rgb565");
+  hidden_view.units[0].health = 37;
+  now += std::chrono::milliseconds(101);
+  menu.PreviewHidden(std::move(hidden_view));
+  menu.Update(demo, demo.state(), std::nullopt, now);
+  CHECK(f.rows[2].value.contains(L"37 / 125"));
+  CHECK_EQ(demo.inspections, original_reads);
+  menu.ClearPreview();
+  menu.Update(demo, demo.state(), std::nullopt, now);
+  CHECK(!f.subtitle.contains(L"本机查看"));
+  CHECK(f.rows[5].value == L"移动");
+  std::cout << "[OK] Local hidden preview refresh and return to native selection.\n";
+  const int unit_reads = demo.inspections;
+  now += std::chrono::milliseconds(101);
+  menu.Update(demo, demo.state(), std::nullopt, now);
+  CHECK_EQ(demo.inspections, unit_reads + 1);
+  click(layout.Next());
+  CHECK(menu.frame().rows[5].value == L"警戒");
+  CHECK(menu.frame().rows[4].value.contains(L"驻军 2 / 4"));
+  click(layout.Prev());
+  CHECK_EQ(f.position, 0);
+  click(layout.Tab(3));
+  CHECK_EQ(menu.frame().rows.size(), 7u);
+  CHECK(f.summary.contains(L"排队共 4"));
+  CHECK_EQ(f.rows[0].progress, 50);
+  CHECK(menu.frame().rows[0].value == L"生产中 50%");
+  CHECK(menu.frame().rows[1].value.contains(L"排队共 4"));
+  CHECK(menu.frame().rows[2].label.contains(L"4. "));
+  CHECK(menu.frame().rows[3].value == L"等待放置 100%");
+  CHECK(menu.frame().rows[4].value.starts_with(L"手动暂停"));
+  CHECK(menu.frame().rows[5].value.starts_with(L"资金不足"));
+  CHECK(menu.frame().rows[6].value.starts_with(L"生产完成"));
+  preview("menu-production.rgb565");
+  CHECK(shortcut('U'));
+  CHECK(demo.state().ckbox_states.at(FnLabel::kUnlockSelectedTech).activate);
+  auto another_match = demo.state();
+  another_match.tech_epoch++;
+  CHECK(!menu.Update(demo, another_match, MenuInput{MenuInput::Confirm}, now));
+  CHECK_EQ(menu.tab(), 0);
+}
+}  // namespace
+}  // namespace yrtr
+
+int main(int argc, char** argv) {
+  const std::string_view mode = argc == 2 ? argv[1] : "";
+  yrtr::logging::InitLogging();
+  yrtr::SetupGameLoopThreadOnce();
+  yrtr::DemoTrainer demo;
+  if (mode == "--test-menu" || mode == "--render-menu") {
+    yrtr::TestMenu(demo, mode == "--render-menu");
+    return 0;
+  }
+  if (mode != "--preview") return 1;
+  yrtr::Server server(&demo, 36279);
+  const auto end = std::chrono::steady_clock::now() + std::chrono::minutes(5);
+  while (std::chrono::steady_clock::now() < end) {
+    server.Update();
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  server.Stop();
+}

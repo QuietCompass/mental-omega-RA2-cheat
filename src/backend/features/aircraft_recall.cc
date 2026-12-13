@@ -3,6 +3,7 @@
 #include "base/macro.h"
 __YRTR_BEGIN_THIRD_PARTY_HEADERS
 #include "AircraftClass.h"
+#include "AircraftTypeClass.h"
 #include "EventClass.h"
 #include "HouseClass.h"
 #include "TargetClass.h"
@@ -24,17 +25,63 @@ bool IsHouseInCurrentArray(const yrpp::HouseClass* house) {
   return false;
 }
 
+bool IsLiveOnMapAircraft(const yrpp::AircraftClass* aircraft) {
+  if (aircraft == nullptr || aircraft->InLimbo || !aircraft->IsAlive ||
+      !aircraft->IsOnMap || aircraft->Health <= 0) {
+    return false;
+  }
+
+  return IsHouseInCurrentArray(aircraft->Owner);
+}
+
+bool IsActiveParadropTransport(const yrpp::AircraftClass* aircraft) {
+  if (aircraft == nullptr || aircraft->Type == nullptr ||
+      aircraft->Type->Category != yrpp::Category::AirLift) {
+    return false;
+  }
+  return aircraft->HasPassengers ||
+         aircraft->CurrentMission == yrpp::Mission::ParadropApproach ||
+         aircraft->CurrentMission == yrpp::Mission::ParadropOverfly;
+}
+
 bool IsEnemyAircraft(const yrpp::AircraftClass* aircraft,
                      const yrpp::HouseClass* current) {
-  if (aircraft == nullptr || current == nullptr || aircraft->InLimbo ||
-      !aircraft->IsAlive || !aircraft->IsOnMap || aircraft->Health <= 0) {
+  if (!IsLiveOnMapAircraft(aircraft) || current == nullptr) {
     return false;
   }
 
   const yrpp::HouseClass* const owner = aircraft->Owner;
-  return IsHouseInCurrentArray(owner) && !owner->IsNeutral() &&
+  return !owner->IsNeutral() &&
          !owner->IsControlledByCurrentPlayer() &&
          !current->IsAlliedWith(owner);
+}
+
+bool IsRecallTarget(const yrpp::AircraftClass* aircraft,
+                    const yrpp::HouseClass* current) {
+  if (!IsLiveOnMapAircraft(aircraft)) {
+    return false;
+  }
+  return IsEnemyAircraft(aircraft, current) ||
+         (aircraft->Owner->IsNeutral() &&
+          IsActiveParadropTransport(aircraft));
+}
+
+bool HasEventCapacity(int required) {
+  return required > 0 &&
+         yrpp::EventClass::OutList->Count <= 128 - required;
+}
+
+bool QueueTargetEvent(const yrpp::AircraftClass* aircraft,
+                      yrpp::EventType event_type) {
+  const yrpp::TargetClass target(
+      const_cast<yrpp::AircraftClass*>(aircraft));
+  // YRpp also declares an unrelated (int, const int&) event overload.
+  // Keeping the RTTI source volatile makes only the native Target
+  // constructor viable, without bypassing EventClass' own initializer.
+  const volatile int target_rtti = static_cast<int>(target.m_RTTI);
+  const yrpp::EventClass event(
+      aircraft->Owner->ArrayIndex, event_type, target.m_ID, target_rtti);
+  return yrpp::EventClass::AddEvent(event);
 }
 
 }  // namespace
@@ -51,35 +98,44 @@ AircraftRecallResult AircraftRecall::RecallEnemies(bool game_active) const {
   }
 
   yrpp::HouseClass* const current = yrpp::HouseClass::CurrentPlayer;
-  bool queue_has_capacity = true;
+  int transports_matched = 0;
+  int transports_queued = 0;
   for (int index = 0; index < yrpp::AircraftClass::Array->Count; ++index) {
     yrpp::AircraftClass* const aircraft =
         yrpp::AircraftClass::Array->GetItem(index);
-    if (!IsEnemyAircraft(aircraft, current)) {
+    if (!IsRecallTarget(aircraft, current)) {
       continue;
     }
     ++result.matched;
-    if (!queue_has_capacity) {
+
+    const bool is_transport = IsActiveParadropTransport(aircraft);
+    if (is_transport) {
+      ++transports_matched;
+    }
+    const int required_events = is_transport ? 2 : 1;
+    if (!HasEventCapacity(required_events)) {
       continue;
     }
 
-    const yrpp::TargetClass target(aircraft);
-    // YRpp also declares an unrelated (int, const int&) event overload.
-    // Keeping the RTTI source volatile makes only the native Target
-    // constructor viable, without bypassing EventClass' own initializer.
-    const volatile int target_rtti = static_cast<int>(target.m_RTTI);
-    const yrpp::EventClass deploy_event(
-        aircraft->Owner->ArrayIndex, yrpp::EventType::DEPLOY,
-        target.m_ID, target_rtti);
-    if (yrpp::EventClass::AddEvent(deploy_event)) {
+    // IDLE is the native target event used by the stop command. Processing it
+    // before DEPLOY lets the game clear a paradrop aircraft's destination
+    // without this module writing CurrentMission, targets, or locomotor state.
+    if (is_transport &&
+        !QueueTargetEvent(aircraft, yrpp::EventType::IDLE)) {
+      continue;
+    }
+    if (QueueTargetEvent(aircraft, yrpp::EventType::DEPLOY)) {
       ++result.queued;
-    } else {
-      queue_has_capacity = false;
+      if (is_transport) {
+        ++transports_queued;
+      }
     }
   }
 
-  LOG_F(INFO, "Enemy aircraft deploy requested matched={} queued={}",
-        result.matched, result.queued);
+  LOG_F(INFO,
+        "Aircraft recall/deploy requested matched={} fully_queued={} "
+        "transports_matched={} transports_fully_queued={}",
+        result.matched, result.queued, transports_matched, transports_queued);
   return result;
 }
 

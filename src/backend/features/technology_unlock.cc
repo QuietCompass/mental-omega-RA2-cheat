@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cstring>
 
 #include "base/macro.h"
 __YRTR_BEGIN_THIRD_PARTY_HEADERS
@@ -20,9 +21,13 @@ __YRTR_BEGIN_THIRD_PARTY_HEADERS
 #include "TechnoTypeClass.h"
 #include "UnitTypeClass.h"
 __YRTR_END_THIRD_PARTY_HEADERS
+#include "backend/features/inspection_text.h"
+#include "backend/features/sidebar_cameos.h"
+#include "backend/features/tech_catalog.h"
 #include "backend/hook/hook_point.h"
 #include "backend/hook/memory_api.h"
 #include "base/logging.h"
+#include "protocol/inspection.h"
 
 namespace yrtr::backend::features {
 namespace {
@@ -54,30 +59,115 @@ std::string NormalizeId(std::string_view id) {
   return normalized;
 }
 
-yrpp::BuildType* FindSidebarCameo(yrpp::AbstractType type, int index) {
-  yrpp::SidebarClass* sidebar = yrpp::SidebarClass::Instance;
-  for (yrpp::StripClass& tab : sidebar->Tabs) {
-    const int count =
-        std::clamp(tab.CameoCount, 0, static_cast<int>(std::size(tab.Cameos)));
-    for (int i = 0; i < count; ++i) {
-      if (tab.Cameos[i].ItemType == type && tab.Cameos[i].ItemIndex == index) {
-        return &tab.Cameos[i];
-      }
-    }
+bool Readable(const void* start, size_t bytes) {
+  MEMORY_BASIC_INFORMATION region{};
+  if (!VirtualQuery(start, &region, sizeof(region)) || region.State != MEM_COMMIT ||
+      (region.Protect & (PAGE_GUARD | PAGE_NOACCESS))) return false;
+  const size_t offset = reinterpret_cast<uintptr_t>(start) -
+                        reinterpret_cast<uintptr_t>(region.BaseAddress);
+  return offset < region.RegionSize && bytes <= region.RegionSize - offset;
+}
+
+struct SidebarModule {
+  uint32_t base = 0;
+  bool valid = true;
+
+  const sidebar::DynamicStrip* Strips() const {
+    return base ? reinterpret_cast<const sidebar::DynamicStrip*>(
+                      base + hook::kAresCameoVectors) : nullptr;
   }
-  return nullptr;
+};
+
+SidebarModule ResolveSidebarModule() {
+  const auto dll = GetModuleHandleW(L"Ares.dll");
+  if (!dll) return {};
+  const auto base = reinterpret_cast<uint32_t>(dll);
+  auto matches = [base](uint32_t rva, const void* bytes, size_t size) {
+    const auto* p = reinterpret_cast<const void*>(base + rva);
+    MEMORY_BASIC_INFORMATION info{};
+    return Readable(p, size) && VirtualQuery(p, &info, sizeof(info)) &&
+           reinterpret_cast<uint32_t>(info.AllocationBase) == base &&
+           std::memcmp(p, bytes, size) == 0;
+  };
+  const uint32_t items = base + hook::kAresCameoVectors +
+                         offsetof(sidebar::DynamicStrip, items);
+  const uint32_t count = base + hook::kAresCameoVectors +
+                         offsetof(sidebar::DynamicStrip, count);
+  SidebarModule module{base};
+  module.valid =
+      reinterpret_cast<uint32_t>(GetProcAddress(dll, "StripClass_Draw_GetCameo1")) ==
+          base + hook::kAresDrawCameo &&
+      reinterpret_cast<uint32_t>(GetProcAddress(dll, "StripClass_RecheckCameos")) ==
+          base + hook::kAresRecheckCameos &&
+      matches(hook::kAresDrawItemsOperand, &items, sizeof(items)) &&
+      matches(hook::kAresRecheckItemsOperand, &items, sizeof(items)) &&
+      matches(hook::kAresRecheckCountOperand, &count, sizeof(count)) &&
+      matches(hook::kAresRemovePredicate, hook::kAresPredicateEntry.data(),
+              hook::kAresPredicateEntry.size()) &&
+      Readable(module.Strips(), 4 * sizeof(sidebar::DynamicStrip));
+  if (module.valid) {
+    LOG_F(INFO, "Ares 3.0 dynamic sidebar verified");
+  } else {
+    LOG_F(WARNING, "Ares sidebar layout mismatch, deferring technology changes");
+  }
+  return module;
+}
+
+const SidebarModule& SidebarRuntime() {
+  // Syringe loads all extensions before the first gameplay update. Only the
+  // module base survives a match change, never a vector allocation or object.
+  static const SidebarModule module = ResolveSidebarModule();
+  return module;
+}
+
+std::optional<sidebar::View> ReadSidebar() {
+  auto* bar = yrpp::SidebarClass::Instance.get();
+  const auto& module = SidebarRuntime();
+  if (!bar || !module.valid) return std::nullopt;
+  return sidebar::Read(bar->Tabs, bar->ActiveTabIndex, module.Strips(), Readable);
 }
 
 bool SidebarContains(yrpp::AbstractType type, int index) {
-  return FindSidebarCameo(type, index) != nullptr;
+  const auto view = ReadSidebar();
+  return view && view->Find({type, index}) >= 0;
+}
+
+bool SidebarReady() { return ReadSidebar().has_value(); }
+
+int TabOf(sidebar::Key key) {
+  return yrpp::SidebarClass::GetObjectTabIdx(key.type, key.index, 0);
+}
+
+sidebar::AddResult AddMissingCameo(yrpp::AbstractType kind, int index) {
+  return sidebar::Ensure({kind, index}, ReadSidebar, TabOf, [](sidebar::Key key) {
+    yrpp::SidebarClass::Instance->AddCameo(key.type, key.index);
+  });
+}
+
+using RecheckCameosFn = bool(__thiscall*)(yrpp::StripClass*);
+thread_local std::optional<sidebar::Key> revoking_cameo;
+
+// Ares's first-rejection scan and subsequent compaction each push one row.
+// The original predicate returns bool in AL and pops four bytes (ret 4).
+// Intercept only these two UI decisions, before the native removal path
+// could abandon a retained order. All other checks retain their original ABI.
+bool __stdcall AresShouldRemoveCameo(const yrpp::BuildType* row) {
+  if (!row) return false;
+  using Predicate = bool(__stdcall*)(const yrpp::BuildType*);
+  const auto native = reinterpret_cast<Predicate>(
+      SidebarRuntime().base + hook::kAresRemovePredicate);
+  return sidebar::ShouldRemove(*row, revoking_cameo,
+                               TechnologyUnlock::ShouldRetainBuildType, native);
 }
 
 template <typename T>
 yrpp::TechnoTypeClass* FindTypeAt(int index) {
-  if (index < 0 || index >= T::Array->Count) {
+  const auto& types = *T::Array;
+  if (!types.IsInitialized || !types.Items || types.Count > types.Capacity ||
+      index < 0 || index >= types.Count) {
     return nullptr;
   }
-  return T::Array->Items[index];
+  return types.Items[index];
 }
 
 yrpp::TechnoTypeClass* FindBuildType(yrpp::AbstractType type, int index) {
@@ -140,7 +230,6 @@ yrpp::CanBuildResult __fastcall TechnologyUnlock::SingleplayerFactorySearchHook(
 
 bool __fastcall TechnologyUnlock::RecheckCameosHook(yrpp::StripClass* strip,
                                                     void*) {
-  using RecheckCameosFn = bool(__thiscall*)(yrpp::StripClass*);
   const bool changed = reinterpret_cast<RecheckCameosFn>(
       hook::kFnStripClassRecheckCameos)(strip);
   if (active_instance_ != nullptr) {
@@ -202,27 +291,26 @@ void __declspec(naked) PreventUnlockedCameoRemovalHook() {
 
 bool TechnologyUnlock::IsExplicitlyUnlocked(
     const yrpp::TechnoTypeClass* tech) const {
-  if (tech == nullptr) {
-    return false;
-  }
-  const std::string id = NormalizeId(tech->ID);
+  return tech && std::memchr(tech->ID, 0, sizeof(tech->ID)) && Granted(tech->ID);
+}
+
+bool TechnologyUnlock::Granted(std::string_view type_id) const {
+  const std::string id = NormalizeId(type_id);
   return faction_ids_.contains(id) || scenario_faction_ids_.contains(id) ||
-         selected_ids_.contains(id) || locked_ids_.contains(id);
+         selected_ids_.contains(id) || catalog_ids_.contains(id) ||
+         locked_ids_.contains(id);
 }
 
 bool TechnologyUnlock::ShouldRetain(const yrpp::TechnoTypeClass* tech) const {
-  if (tech == nullptr) {
+  if (!tech || !tech->ID[0] || !std::memchr(tech->ID, 0, sizeof(tech->ID))) {
     return false;
   }
-  const std::string id = NormalizeId(tech->ID);
-  return faction_ids_.contains(id) || scenario_faction_ids_.contains(id) ||
-         selected_ids_.contains(id) || locked_ids_.contains(id) ||
-         retiring_ids_.contains(id);
+  return IsExplicitlyUnlocked(tech) || retiring_ids_.contains(NormalizeId(tech->ID));
 }
 
 bool TechnologyUnlock::HasRetainedTech() const {
   return !faction_ids_.empty() || !scenario_faction_ids_.empty() ||
-         !selected_ids_.empty() || !locked_ids_.empty() ||
+         !selected_ids_.empty() || !catalog_ids_.empty() || !locked_ids_.empty() ||
          !retiring_ids_.empty() || build_technology_lock_enabled_;
 }
 
@@ -234,10 +322,46 @@ bool TechnologyUnlock::HasProductionQueued(const yrpp::TechnoTypeClass* tech) {
   // FindByOwnerAndProduct only reads FactoryClass::CountTotal. Do not copy its
   // result into BuildType::CurrentFactory or otherwise rebind a cameo: that
   // previously caused one factory to be shared by unrelated BuildType rows.
-  return yrpp::FactoryClass::FindByOwnerAndProduct(player, tech) != nullptr;
+  return !ProductionReady() ||
+         yrpp::FactoryClass::FindByOwnerAndProduct(player, tech) != nullptr;
+}
+
+bool TechnologyUnlock::IsConfigured(const Config& config, int side,
+                                    std::string_view id) {
+  if (side < 0 || side >= static_cast<int>(kFactionNames.size())) {
+    return false;
+  }
+  const auto roster = config.tech_factions().find(kFactionNames[side]);
+  return roster != config.tech_factions().end() &&
+         roster->second.contains(NormalizeId(id));
+}
+
+void TechnologyUnlock::Inspect(const yrpp::TechnoTypeClass* type,
+                               TechStatus& status) const {
+  const auto* player = yrpp::HouseClass::CurrentPlayer.get();
+  if (!type || !player || !player->Type) return;
+  const auto kind = type->WhatAmI();
+  const int index = type->GetArrayIndex();
+  if (FindBuildType(kind, index) != type) return;
+
+  const auto id = NormalizeId(type->ID);
+  status.found = true;
+  status.configured_unlock = faction_ids_.contains(id);
+  status.scenario_unlock = scenario_faction_ids_.contains(id);
+  status.selected_unlock = selected_ids_.contains(id);
+  status.catalog_unlock = catalog_ids_.contains(id);
+  status.locked = locked_ids_.contains(id);
+  status.retiring = retiring_ids_.contains(id);
+  status.sidebar = SidebarContains(kind, index);
+  status.queued = HasProductionQueued(type);
+  // The trainer replaces individual UI call sites only. A direct query here
+  // preserves native/Ares checks, including build limits for a fresh order.
+  status.can_build = static_cast<int>(player->CanBuild(type, false, false));
 }
 
 bool TechnologyUnlock::EnsureHooks() {
+  const auto& module = SidebarRuntime();
+  if (!module.valid) return false;
   std::array<bool, kHookPoints.size()> already_installed{};
   for (size_t i = 0; i < kHookPoints.size(); ++i) {
     already_installed[i] = memory_->HasHook(kHookPoints[i]);
@@ -255,6 +379,9 @@ bool TechnologyUnlock::EnsureHooks() {
   ok = memory_->HookJump(hook::kHpLocalTechPreventUnlockedCameoRemoval,
                          PreventUnlockedCameoRemovalHook) &&
        ok;
+  if (module.base && ok) {
+    ok = sidebar::InstallChecks(*memory_, module.base, AresShouldRemoveCameo);
+  }
   if (!ok) {
     for (size_t i = 0; i < kHookPoints.size(); ++i) {
       if (!already_installed[i]) {
@@ -277,7 +404,8 @@ bool TechnologyUnlock::Unlock(yrpp::TechnoTypeClass* tech, TechList& source) {
     return false;
   }
   const int index = tech->GetArrayIndex();
-  if (index < 0) {
+  if (index < 0 || FindBuildType(type, index) != tech || !tech->ID[0] ||
+      !std::memchr(tech->ID, 0, sizeof(tech->ID))) {
     return false;
   }
   const std::string id = NormalizeId(tech->ID);
@@ -286,9 +414,8 @@ bool TechnologyUnlock::Unlock(yrpp::TechnoTypeClass* tech, TechList& source) {
   if (build_technology_lock_enabled_) {
     locked_ids_.emplace(id);
   }
-  if (!SidebarContains(type, index)) {
-    yrpp::SidebarClass::Instance->AddCameo(type, index);
-  }
+  if (AddMissingCameo(type, index) == sidebar::AddResult::Deferred)
+    sidebar_recheck_pending_ = true;
   return true;
 }
 
@@ -298,20 +425,19 @@ bool TechnologyUnlock::CaptureBuildableSidebarTechnology() {
     return false;
   }
 
+  const auto view = ReadSidebar();
+  if (!view) return false;
   bool captured = false;
-  for (yrpp::StripClass& tab : yrpp::SidebarClass::Instance->Tabs) {
-    const int count =
-        std::clamp(tab.CameoCount, 0, static_cast<int>(std::size(tab.Cameos)));
-    for (int i = 0; i < count; ++i) {
-      yrpp::TechnoTypeClass* tech =
-          FindBuildType(tab.Cameos[i].ItemType, tab.Cameos[i].ItemIndex);
-      if (tech == nullptr) {
+  for (const auto rows : view->tabs) {
+    for (const auto& row : rows) {
+      auto* tech = FindBuildType(row.ItemType, row.ItemIndex);
+      if (!tech || !tech->ID[0] || !std::memchr(tech->ID, 0, sizeof(tech->ID))) {
         continue;
       }
       const std::string id = NormalizeId(tech->ID);
       const bool unlocked_by_existing_source =
           faction_ids_.contains(id) || scenario_faction_ids_.contains(id) ||
-          selected_ids_.contains(id);
+          selected_ids_.contains(id) || catalog_ids_.contains(id);
       if (!unlocked_by_existing_source && player->CanBuild(tech, false, true) !=
                                               yrpp::CanBuildResult::Buildable) {
         continue;
@@ -323,26 +449,51 @@ bool TechnologyUnlock::CaptureBuildableSidebarTechnology() {
   return captured;
 }
 
+bool TechnologyUnlock::SidebarChanged() {
+  // Placement and production completion can rebuild a strip without going
+  // through the RecheckCameos call site. Counts alone miss same-size swaps.
+  const auto view = ReadSidebar();
+  return view && view->Observe(sidebar_items_);
+}
+
 bool TechnologyUnlock::EnsureRetainedCameos() {
   bool added = false;
-  auto ensure_source = [this, &added](const TechList& source) {
+  bool deferred = false;
+  // Reuse the validated view only while doing lookups. A native insertion
+  // may sort or reallocate any strip, so always discard it before the call.
+  auto view = ReadSidebar();
+  auto ensure_source = [&added, &deferred, &view](const TechList& source) {
     for (const std::string& id : source) {
+      if (!view) {
+        deferred = true;
+        return;
+      }
       yrpp::TechnoTypeClass* tech = yrpp::TechnoTypeClass::Find(id.c_str());
       if (tech == nullptr) {
         continue;
       }
       const yrpp::AbstractType type = tech->WhatAmI();
       const int index = tech->GetArrayIndex();
-      if (index >= 0 && !SidebarContains(type, index)) {
-        added = yrpp::SidebarClass::Instance->AddCameo(type, index) || added;
+      if (view->Find({type, index}) >= 0) continue;
+      if (FindBuildType(type, index) != tech) {
+        deferred = true;
+        continue;
       }
+      view.reset();
+      const auto result = AddMissingCameo(type, index);
+      view = ReadSidebar();
+      added |= result == sidebar::AddResult::Added;
+      deferred |= result == sidebar::AddResult::Deferred;
     }
   };
   ensure_source(faction_ids_);
   ensure_source(scenario_faction_ids_);
   ensure_source(selected_ids_);
+  ensure_source(catalog_ids_);
   ensure_source(locked_ids_);
   ensure_source(retiring_ids_);
+  sidebar_retry_ticks_ = deferred ? sidebar_retry_delay_ : 0;
+  sidebar_retry_delay_ = deferred ? std::min(20, sidebar_retry_delay_ * 2) : 1;
   return added;
 }
 
@@ -351,7 +502,7 @@ bool TechnologyUnlock::FactionSourceIdentityMatchesCurrentScenario() const {
   const yrpp::HouseClass* player = yrpp::HouseClass::CurrentPlayer;
   return faction_sources_loaded_ && scenario != nullptr && player != nullptr &&
          player->Type != nullptr &&
-         faction_scenario_unique_id_ == scenario->UniqueID &&
+         faction_scenario_identity_ == reinterpret_cast<uintptr_t>(scenario) &&
          faction_scenario_file_ == scenario->FileName &&
          faction_side_index_ == player->Type->SideIndex;
 }
@@ -361,13 +512,14 @@ void TechnologyUnlock::ClearFactionSourcesForUnloadedScenario() {
   scenario_faction_ids_.clear();
   faction_sources_loaded_ = false;
   faction_side_index_ = -1;
-  faction_scenario_unique_id_ = 0;
+  faction_scenario_identity_ = 0;
   faction_scenario_file_.clear();
 }
 
 size_t TechnologyUnlock::UnlockScenarioOwnerTechnology(int side_index) {
   yrpp::ScenarioClass* scenario = yrpp::ScenarioClass::Instance;
-  if (scenario == nullptr || scenario->FileName[0] == '\0') {
+  if (scenario == nullptr || scenario->FileName[0] == '\0' ||
+      !std::memchr(scenario->FileName, 0, sizeof(scenario->FileName))) {
     return 0;
   }
 
@@ -399,7 +551,7 @@ size_t TechnologyUnlock::UnlockScenarioOwnerTechnology(int side_index) {
   size_t owner_sections = 0;
   size_t unlocked = 0;
   for (yrpp::TechnoTypeClass* tech : *yrpp::TechnoTypeClass::Array) {
-    if (tech == nullptr || tech->ID[0] == '\0' ||
+    if (tech == nullptr || tech->ID[0] == '\0' || !std::memchr(tech->ID, 0, sizeof(tech->ID)) ||
         !map_ini->Exists(tech->ID, "Owner")) {
       continue;
     }
@@ -446,7 +598,7 @@ bool TechnologyUnlock::LoadFactionSourcesForCurrentScenario() {
 
   faction_sources_loaded_ = true;
   faction_side_index_ = side_index;
-  faction_scenario_unique_id_ = scenario->UniqueID;
+  faction_scenario_identity_ = reinterpret_cast<uintptr_t>(scenario);
   faction_scenario_file_ = scenario->FileName;
   LOG_F(INFO, "Faction technology side={} configured={} scenario_owner={}",
         side_index, configured_unlocked, scenario_unlocked);
@@ -466,6 +618,24 @@ bool TechnologyUnlock::RemoveSidebarCameo(yrpp::TechnoTypeClass* tech) {
 
   const yrpp::AbstractType type = tech->WhatAmI();
   const int index = tech->GetArrayIndex();
+  if (SidebarRuntime().base) {
+    // Ares owns the strip, scroll position and row lifetime. Ask it to
+    // compact this idle key only, without evaluating any other order.
+    const sidebar::Key key{type, index};
+    for (const auto& check : hook::AresCameoChecks(SidebarRuntime().base)) {
+      if (!memory_->HasHook(check)) return false;
+    }
+    auto view = ReadSidebar();
+    const int tab = view ? view->Find(key) : -1;
+    if (tab < 0 || revoking_cameo || ShouldRetain(tech) || HasProductionQueued(tech))
+      return false;
+    view.reset();
+    revoking_cameo = key;
+    reinterpret_cast<RecheckCameosFn>(hook::kFnStripClassRecheckCameos)(
+        &yrpp::SidebarClass::Instance->Tabs[tab]);
+    revoking_cameo.reset();
+    return !SidebarContains(type, index);
+  }
   bool removed = false;
   for (yrpp::StripClass& tab : yrpp::SidebarClass::Instance->Tabs) {
     int count =
@@ -494,6 +664,15 @@ void TechnologyUnlock::DisableHooksIfUnused() {
   if (HasRetainedTech()) {
     return;
   }
+  sidebar_recheck_pending_ = false;
+  sidebar_retry_ticks_ = 0;
+  sidebar_retry_delay_ = 1;
+  if (const auto base = SidebarRuntime().base; base && SidebarRuntime().valid) {
+    for (const auto& check : hook::AresCameoChecks(base)) {
+      if (!memory_->RestoreHook(check))
+        LOG_F(WARNING, "Failed to restore Ares sidebar check at={:08X}", check.address);
+    }
+  }
   for (const hook::HookPoint& point : kHookPoints) {
     if (!memory_->RestoreHook(point)) {
       LOG_F(WARNING, "Failed to restore local technology hook at={:08X}",
@@ -517,7 +696,7 @@ void TechnologyUnlock::Relock(TechList& source, bool game_active) {
     if (IsExplicitlyUnlocked(tech)) {
       continue;
     }
-    if (HasProductionQueued(tech)) {
+    if (!SidebarReady() || HasProductionQueued(tech)) {
       retiring_ids_.emplace(id);
       continue;
     }
@@ -525,7 +704,7 @@ void TechnologyUnlock::Relock(TechList& source, bool game_active) {
     RemoveSidebarCameo(tech);
   }
   DisableHooksIfUnused();
-  yrpp::SidebarClass::Instance->SidebarNeedsRepaint();
+  if (SidebarReady()) yrpp::SidebarClass::Instance->SidebarNeedsRepaint();
 }
 
 void TechnologyUnlock::Update(bool game_active) {
@@ -539,6 +718,8 @@ void TechnologyUnlock::Update(bool game_active) {
     return;
   }
 
+  if (!HasRetainedTech() && !faction_unlock_enabled_) return;
+  if (!SidebarReady()) return;
   if (faction_unlock_enabled_) {
     if (!faction_sources_loaded_) {
       LoadFactionSourcesForCurrentScenario();
@@ -547,7 +728,7 @@ void TechnologyUnlock::Update(bool game_active) {
       yrpp::HouseClass* player = yrpp::HouseClass::CurrentPlayer;
       const bool same_scenario =
           scenario != nullptr &&
-          faction_scenario_unique_id_ == scenario->UniqueID &&
+          faction_scenario_identity_ == reinterpret_cast<uintptr_t>(scenario) &&
           faction_scenario_file_ == scenario->FileName;
       if (same_scenario && player != nullptr && player->Type != nullptr &&
           faction_side_index_ != player->Type->SideIndex) {
@@ -576,18 +757,20 @@ void TechnologyUnlock::Update(bool game_active) {
       ++it;
       continue;
     }
-    removed_cameo = RemoveSidebarCameo(tech) || removed_cameo;
     const auto current = it++;
     retiring_ids_.erase(current);
+    removed_cameo = RemoveSidebarCameo(tech) || removed_cameo;
   }
 
   bool added_cameo = false;
-  if (sidebar_recheck_pending_) {
+  const bool retry = sidebar_retry_ticks_ > 0 && --sidebar_retry_ticks_ == 0;
+  if (HasRetainedTech() && (SidebarChanged() || sidebar_recheck_pending_ || retry)) {
     sidebar_recheck_pending_ = false;
     if (build_technology_lock_enabled_) {
       CaptureBuildableSidebarTechnology();
     }
     added_cameo = EnsureRetainedCameos();
+    if (added_cameo) SidebarChanged();
   }
   DisableHooksIfUnused();
   if (removed_cameo || added_cameo) {
@@ -596,13 +779,86 @@ void TechnologyUnlock::Update(bool game_active) {
 }
 
 yrpp::TechnoTypeClass* TechnologyUnlock::FirstSelectedType() {
-  for (int i = 0; i < yrpp::ObjectClass::CurrentObjects->Count; ++i) {
-    if (yrpp::ObjectClass* object =
-            yrpp::ObjectClass::CurrentObjects->GetItem(i)) {
-      return object->GetTechnoType();
-    }
+  const auto& selected = yrpp::ObjectClass::CurrentObjects.get();
+  const auto& live = *yrpp::TechnoClass::Array;
+  if (!selected.IsInitialized || !selected.Items || selected.Count <= 0 ||
+      selected.Count > selected.Capacity || !live.IsInitialized ||
+      !live.Items || live.Count <= 0 || live.Count > live.Capacity) {
+    return nullptr;
+  }
+  const auto* first = selected.Items[0];
+  for (int i = 0; first && i < live.Count; ++i) {
+    auto* object = live.Items[i];
+    if (object == first && object->IsSelected && object->IsAlive &&
+        object->Health > 0 && !object->InLimbo) return object->GetTechnoType();
   }
   return nullptr;
+}
+
+void TechnologyUnlock::ResetSessionSources() {
+  // Do not resolve old IDs against new arrays or remove another house's rows.
+  ClearFactionSourcesForUnloadedScenario();
+  selected_ids_.clear();
+  catalog_ids_.clear();
+  locked_ids_.clear();
+  retiring_ids_.clear();
+  for (auto& tab : sidebar_items_) tab.clear();
+  sidebar_retry_ticks_ = 0;
+  sidebar_retry_delay_ = 1;
+  sidebar_recheck_pending_ = build_technology_lock_enabled_;
+  DisableHooksIfUnused();
+}
+
+void TechnologyUnlock::ApplyAction(TechActionResult& result) {
+  const bool catalog = result.source == "catalog";
+  auto* tech = catalog ? ResolveTechId(result.id) : FirstSelectedType();
+  const auto& types = *yrpp::TechnoTypeClass::Array;
+  if (!tech || !types.IsInitialized || !types.Items || types.Count <= 0 ||
+      types.Count > types.Capacity ||
+      std::find(types.Items, types.Items + types.Count, tech) == types.Items + types.Count ||
+      !tech->ID[0] || !std::memchr(tech->ID, 0, sizeof(tech->ID))) {
+    result.reason = catalog ? "not_found" : "no_selection";
+    return;
+  }
+  const auto kind = tech->WhatAmI();
+  const int index = tech->GetArrayIndex();
+  auto* sidebar = yrpp::SidebarClass::Instance.get();
+  if (FindBuildType(kind, index) != tech || !ProductionReady() || !SidebarReady()) {
+    result.reason = "not_ready";
+    return;
+  }
+  result.id = InspectionText(tech->ID, std::size(tech->ID));
+  const auto key = NormalizeId(tech->ID);
+  if (result.enabled) {
+    if (!SidebarContains(kind, index)) {
+      const auto view = ReadSidebar();
+      if (!view || !view->CanAppend(TabOf({kind, index}))) {
+        result.reason = "sidebar_full";
+        return;
+      }
+    }
+    TechList& source = catalog ? catalog_ids_ : selected_ids_;
+    const bool already = source.contains(key);
+    const bool locked = locked_ids_.contains(key);
+    const bool retiring = retiring_ids_.contains(key);
+    if (!EnsureHooks() || !Unlock(tech, source) || !SidebarContains(kind, index)) {
+      if (!already) source.erase(key);
+      if (!locked) locked_ids_.erase(key);
+      if (retiring) retiring_ids_.emplace(key);
+      DisableHooksIfUnused();
+      result.reason = "unavailable";
+      return;
+    }
+    sidebar->SidebarNeedsRepaint();
+  } else if (catalog && catalog_ids_.erase(key)) {
+    // Retire just this source. A queued product keeps its native factory
+    // until the order drains, and independent permissions stay effective.
+    TechList removed{key};
+    Relock(removed, true);
+  }
+  result.sidebar = SidebarContains(kind, index);
+  result.retained = ShouldRetain(tech);
+  result.ok = true;
 }
 
 bool TechnologyUnlock::SetFactionEnabled(bool enabled, bool game_active) {
@@ -612,11 +868,11 @@ bool TechnologyUnlock::SetFactionEnabled(bool enabled, bool game_active) {
     Relock(faction_ids_, game_active);
     Relock(scenario_faction_ids_, game_active);
     faction_side_index_ = -1;
-    faction_scenario_unique_id_ = 0;
+    faction_scenario_identity_ = 0;
     faction_scenario_file_.clear();
     return false;
   }
-  if (!game_active) {
+  if (!game_active || !SidebarReady()) {
     LOG_F(WARNING, "Faction technology unlock requires an active scenario");
     return false;
   }
@@ -631,7 +887,7 @@ bool TechnologyUnlock::SetFactionEnabled(bool enabled, bool game_active) {
     yrpp::HouseClass* player = yrpp::HouseClass::CurrentPlayer;
     const bool same_scenario =
         scenario != nullptr &&
-        faction_scenario_unique_id_ == scenario->UniqueID &&
+        faction_scenario_identity_ == reinterpret_cast<uintptr_t>(scenario) &&
         faction_scenario_file_ == scenario->FileName;
     if (same_scenario && player != nullptr && player->Type != nullptr &&
         faction_side_index_ != player->Type->SideIndex) {
@@ -659,7 +915,7 @@ bool TechnologyUnlock::SetSelectedEnabled(
     Relock(selected_ids_, game_active);
     return false;
   }
-  if (!game_active) {
+  if (!game_active || !SidebarReady()) {
     return false;
   }
   yrpp::TechnoTypeClass* selected =
@@ -667,7 +923,7 @@ bool TechnologyUnlock::SetSelectedEnabled(
   if (selected == nullptr || !EnsureHooks() ||
       !Unlock(selected, selected_ids_)) {
     DisableHooksIfUnused();
-    return false;
+    return !selected_ids_.empty();
   }
   yrpp::SidebarClass::Instance->SidebarNeedsRepaint();
   return true;
@@ -680,7 +936,7 @@ bool TechnologyUnlock::SetBuildTechnologyLockEnabled(bool enabled,
     Relock(locked_ids_, game_active);
     return false;
   }
-  if (!game_active) {
+  if (!game_active || !SidebarReady()) {
     LOG_F(WARNING, "Build technology lock requires an active scenario");
     return false;
   }
