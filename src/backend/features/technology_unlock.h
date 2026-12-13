@@ -1,6 +1,14 @@
 #pragma once
 
+#include <array>
+#include <vector>
+
 #include "backend/config.h"
+#include "protocol/tech_action.h"
+
+namespace yrtr {
+struct TechStatus;
+}
 
 namespace yrpp {
 class HouseClass;
@@ -17,8 +25,8 @@ class MemoryAPI;
 
 namespace yrtr::backend::features {
 
-// Owns both technology-unlock sources. The two public toggles share the same
-// local CanBuild hooks, while their ID sets remain independent.
+// The unlock sources share the same local CanBuild hooks, but their ID sets
+// remain independent so removing one source never cancels another source.
 class TechnologyUnlock {
  public:
   TechnologyUnlock(Config* config, hook::MemoryAPI* memory);
@@ -29,10 +37,16 @@ class TechnologyUnlock {
   static bool __cdecl ShouldRetainBuildType(yrpp::AbstractType type, int index);
 
   void Update(bool game_active);
+  void ResetSessionSources();
+  void ApplyAction(TechActionResult& result);
   bool SetFactionEnabled(bool enabled, bool game_active);
   bool SetSelectedEnabled(bool enabled, bool game_active,
                           yrpp::TechnoTypeClass* shroud_target);
   bool SetBuildTechnologyLockEnabled(bool enabled, bool game_active);
+
+  static bool IsConfigured(const Config& config, int side, std::string_view id);
+  void Inspect(const yrpp::TechnoTypeClass* type, TechStatus& status) const;
+  bool Granted(std::string_view id) const;
 
  private:
   static TechnologyUnlock* active_instance_;
@@ -51,6 +65,7 @@ class TechnologyUnlock {
   bool Unlock(yrpp::TechnoTypeClass* tech, TechList& source);
   bool CaptureBuildableSidebarTechnology();
   bool EnsureRetainedCameos();
+  bool SidebarChanged();
   bool LoadFactionSourcesForCurrentScenario();
   size_t UnlockScenarioOwnerTechnology(int side_index);
   void ClearFactionSourcesForUnloadedScenario();
@@ -70,6 +85,7 @@ class TechnologyUnlock {
   // is separate so temporary map IDs never leak into the next scenario.
   TechList scenario_faction_ids_;
   TechList selected_ids_;
+  TechList catalog_ids_;
   // Snapshot of native/build-unlocked sidebar technology protected by the
   // independent lock toggle. It is another permission source, not a copy of
   // BuildType and never owns factory or queue state.
@@ -78,14 +94,17 @@ class TechnologyUnlock {
   // FactoryClass queue. They retain only their existing cameo until the
   // native queue drains; build-permission hooks deliberately ignore them.
   TechList retiring_ids_;
-  // Set by the native RecheckCameos call wrapper and consumed once from the
-  // normal game-loop update. This is event-driven repair, not a timer.
+  // Only item kind/index values survive a tick. No BuildType, progress or
+  // factory addresses are cached, including across construction completion.
+  std::array<std::vector<uint64_t>, 4> sidebar_items_{};
+  int sidebar_retry_ticks_ = 0;
+  int sidebar_retry_delay_ = 1;
   bool sidebar_recheck_pending_ = false;
   bool build_technology_lock_enabled_ = false;
   bool faction_unlock_enabled_ = false;
   bool faction_sources_loaded_ = false;
   int faction_side_index_ = -1;
-  int faction_scenario_unique_id_ = 0;
+  uintptr_t faction_scenario_identity_ = 0;
   std::string faction_scenario_file_;
 };
 

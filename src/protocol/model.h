@@ -9,6 +9,7 @@
 
 #include "base/logging.h"
 #include "nlohmann/json.hpp"
+#include "protocol/tech_action.h"
 using json = nlohmann::json;
 
 namespace yrtr {
@@ -33,6 +34,7 @@ enum class FnLabel : int {
   kLockBuildTechnology = 40,
   kRepairGarrisonedBuildings = 41,
   kProxyUnitControl = 42,
+  kEnemyIntentLines = 43,
 };
 
 struct FeatureDefinition {
@@ -40,18 +42,19 @@ struct FeatureDefinition {
   bool default_active;
 };
 
-inline constexpr std::array<FeatureDefinition, 11> kFeatureDefinitions = {{
+inline constexpr std::array<FeatureDefinition, 12> kFeatureDefinitions = {{
     {FnLabel::kBuildEveryWhere, true},
     {FnLabel::kForceEnableInput, true},
     {FnLabel::kLocalClearShroud, true},
     {FnLabel::kSelectAllUnits, true},
-    {FnLabel::kHiddenUnitDisplay, false},
+    {FnLabel::kHiddenUnitDisplay, true},
     {FnLabel::kLocalMapBoundary, false},
     {FnLabel::kUnlockPlayerFactionTech, false},
     {FnLabel::kUnlockSelectedTech, false},
     {FnLabel::kLockBuildTechnology, false},
     {FnLabel::kRepairGarrisonedBuildings, false},
     {FnLabel::kProxyUnitControl, false},
+    {FnLabel::kEnemyIntentLines, false},
 }};
 
 constexpr std::string_view StrFnLabel(FnLabel label) {
@@ -71,6 +74,7 @@ constexpr std::string_view StrFnLabel(FnLabel label) {
       return "RepairGarrisonedBuildings";
     case FnLabel::kProxyUnitControl:
       return "ProxyUnitControl";
+    case FnLabel::kEnemyIntentLines: return "EnemyIntentLines";
     case FnLabel::kSpecialShroudMovement:
       return "SpecialShroudMovement";
     case FnLabel::kShroudForceAttack: return "ShroudForceAttack";
@@ -95,6 +99,7 @@ inline FnLabel StrToFnLabel(std::string_view str) {
     return FnLabel::kRepairGarrisonedBuildings;
   if (str == "ProxyUnitControl")
     return FnLabel::kProxyUnitControl;
+  if (str == "EnemyIntentLines") return FnLabel::kEnemyIntentLines;
   if (str == "SpecialShroudMovement")
     return FnLabel::kSpecialShroudMovement;
   if (str == "ShroudForceAttack")
@@ -151,13 +156,21 @@ struct State {
   std::string local_shroud_target;
   HouseControlState house_control;
   AircraftRecallState aircraft_recall;
-  NLOHMANN_DEFINE_TYPE_INTRUSIVE(
+  int inspection_version = 0;
+  uint32_t tech_epoch = 0;
+  std::vector<std::string> catalog_unlocks;
+  bool game_overlay = false;
+  std::string overlay_key;
+  bool selection_shortcut = false;
+  NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(
       State, ckbox_states, local_shroud_target, house_control,
-      aircraft_recall);
+      aircraft_recall, inspection_version, tech_epoch, catalog_unlocks,
+      game_overlay, overlay_key, selection_shortcut);
 };
 
 inline State MakeDefaultState() {
   State state;
+  state.inspection_version = 1;
   for (const FeatureDefinition& feature : kFeatureDefinitions) {
     state.ckbox_states.emplace(
         feature.label,

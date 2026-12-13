@@ -4,7 +4,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-project(MentalOmegaLocalAssist VERSION 7.24.5 LANGUAGES CXX)
+project(MentalOmegaLocalAssist VERSION 7.31.4 LANGUAGES CXX)
 
 if(NOT MSVC)
   message(FATAL_ERROR "The injected backend requires the MSVC x86 toolchain.")
@@ -100,7 +100,17 @@ add_library(yrtr_backend STATIC
   ${YRTR_SOURCE_DIR}/backend/features/force_input.cc
   ${YRTR_SOURCE_DIR}/backend/features/garrisoned_building_repair.cc
   ${YRTR_SOURCE_DIR}/backend/features/hidden_unit_display.cc
+  ${YRTR_SOURCE_DIR}/backend/features/hidden_click.cc
   ${YRTR_SOURCE_DIR}/backend/features/house_control.cc
+  ${YRTR_SOURCE_DIR}/backend/features/game_overlay.cc
+  ${YRTR_SOURCE_DIR}/backend/features/overlay_canvas.cc
+  ${YRTR_SOURCE_DIR}/backend/features/overlay_menu.cc
+  ${YRTR_SOURCE_DIR}/backend/features/inspection.cc
+  ${YRTR_SOURCE_DIR}/backend/features/inspection_text.cc
+  ${YRTR_SOURCE_DIR}/backend/features/intent_lines.cc
+  ${YRTR_SOURCE_DIR}/backend/features/intent_painter.cc
+  ${YRTR_SOURCE_DIR}/backend/features/live_inspection.cc
+  ${YRTR_SOURCE_DIR}/backend/features/tech_catalog.cc
   ${YRTR_SOURCE_DIR}/backend/features/local_shroud.cc
   ${YRTR_SOURCE_DIR}/backend/features/map_boundary.cc
   ${YRTR_SOURCE_DIR}/backend/features/select_all_units.cc
@@ -125,6 +135,9 @@ target_link_libraries(yrtr_backend
   PRIVATE yrtr_base
   PRIVATE tomlplusplus::tomlplusplus
   PRIVATE comctl32
+  PRIVATE gdi32
+  PRIVATE imm32
+  PRIVATE user32
   PRIVATE winmm
 )
 
@@ -145,8 +158,25 @@ add_custom_command(TARGET ra2_trainer_backend POST_BUILD
 )
 
 if (YRTR_BUILD_TEST)
+  # Compile the same transactions with private test storage. Windows may
+  # already use any particular low address in an ASLR-enabled test process.
+  add_executable(test_local_hooks
+    ${YRTR_SOURCE_DIR}/backend/bin/test_local_hooks.cc
+    ${YRTR_SOURCE_DIR}/backend/features/build_anywhere.cc
+    ${YRTR_SOURCE_DIR}/backend/features/hidden_unit_display.cc
+    ${YRTR_SOURCE_DIR}/backend/features/hidden_click.cc
+    ${YRTR_SOURCE_DIR}/backend/features/local_shroud.cc
+    ${YRTR_SOURCE_DIR}/backend/hook/memory_api.cc)
+  target_compile_definitions(test_local_hooks PRIVATE YRTR_INERT_HOOK_TEST)
+  target_compile_options(test_local_hooks PRIVATE /wd4740)
+  target_link_libraries(test_local_hooks PRIVATE yrtr_base yrtr_backend)
+
   add_executable(test_json ${YRTR_SOURCE_DIR}/protocol/test_json.cc)
   target_link_libraries(test_json PRIVATE yrtr_base yrtr_backend)
+
+  add_executable(test_inspection_server
+    ${YRTR_SOURCE_DIR}/protocol/test_inspection_server.cc)
+  target_link_libraries(test_inspection_server PRIVATE yrtr_base yrtr_backend)
 
   add_executable(test_config
     ${YRTR_SOURCE_DIR}/backend/bin/test_config.cc

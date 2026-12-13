@@ -3,6 +3,10 @@
 
 [ra2_trainer]
 port = 35271
+desktop_bridge = false
+# In-game UI only. Set overlay_key to "Home" or "" to change/disable it.
+overlay_key = "Insert"
+unlock_selection_shortcut = true
 
 # Generated from the official Mental Omega faction roster pages.
 # Source: https://mentalomega.com/index.php?page=factions

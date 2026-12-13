@@ -1,0 +1,447 @@
+#include "backend/features/overlay_canvas.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstring>
+#include <format>
+#include <string_view>
+#include <utility>
+
+#include "base/windows_shit.h"
+#include "base/macro.h"
+__YRTR_BEGIN_THIRD_PARTY_HEADERS
+#include <objbase.h>
+#include "Drawing.h"
+__YRTR_END_THIRD_PARTY_HEADERS
+
+namespace yrtr::backend::features {
+namespace {
+
+using Masks = std::array<uint16_t, 3>;
+constexpr Masks kRgb565{0xF800, 0x07E0, 0x001F};
+constexpr Masks kRgb555{0x7C00, 0x03E0, 0x001F};
+constexpr COLORREF kInk = RGB(10, 19, 28);
+constexpr COLORREF kBase = RGB(16, 29, 40);
+constexpr COLORREF kLine = RGB(47, 69, 83);
+constexpr COLORREF kText = RGB(238, 245, 250);
+constexpr COLORREF kMuted = RGB(171, 194, 207);
+constexpr COLORREF kTeal = RGB(89, 235, 204);
+constexpr COLORREF kGold = RGB(255, 208, 107);
+
+HFONT MakeFont(int size, int weight) {
+  return CreateFontW(-size, 0, 0, 0, weight, FALSE, FALSE, FALSE,
+                     DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                     ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei UI");
+}
+
+// All GDI objects are local to one raster pass. The private DC is destroyed
+// before the fonts and DIB, which releases any remaining selections.
+struct Panel {
+  HDC dc = CreateCompatibleDC(nullptr);
+  HBITMAP bitmap = nullptr;
+  HFONT title = MakeFont(18, FW_BOLD);
+  HFONT body = MakeFont(16, FW_NORMAL);
+  HFONT small_font = MakeFont(14, FW_NORMAL);
+  HBRUSH brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+  bool ok = true;
+
+  Panel() = default;
+  Panel(const Panel&) = delete;
+  Panel& operator=(const Panel&) = delete;
+  ~Panel() {
+    if (dc) DeleteDC(dc);
+    if (bitmap) DeleteObject(bitmap);
+    if (title) DeleteObject(title);
+    if (body) DeleteObject(body);
+    if (small_font) DeleteObject(small_font);
+  }
+
+  void* Begin(const Masks& masks, int width, int height) {
+    if (!dc || !title || !body || !small_font || !brush) return nullptr;
+    // BI_BITFIELDS stores three DWORD masks immediately after the header.
+    struct {
+      BITMAPINFOHEADER header;
+      DWORD channels[3];
+    } info{};
+    info.header.biSize = sizeof(BITMAPINFOHEADER);
+    info.header.biWidth = width;
+    info.header.biHeight = -height;
+    info.header.biPlanes = 1;
+    info.header.biBitCount = 16;
+    info.header.biCompression = BI_BITFIELDS;
+    std::copy(masks.begin(), masks.end(), info.channels);
+    void* bits = nullptr;
+    bitmap = CreateDIBSection(dc, reinterpret_cast<const BITMAPINFO*>(&info),
+                              DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!bitmap || !SelectObject(dc, bitmap) || !SetBkMode(dc, TRANSPARENT)) {
+      return nullptr;
+    }
+    return bits;
+  }
+
+  void Box(int x, int y, int width, int height, COLORREF color) {
+    const RECT rect{x, y, x + width, y + height};
+    if (SetDCBrushColor(dc, color) == CLR_INVALID ||
+        !FillRect(dc, &rect, brush)) {
+      ok = false;
+    }
+  }
+
+  void Text(std::wstring_view text, int x, int y, int width, int height,
+            HFONT font, COLORREF color, UINT align = DT_LEFT) {
+    if (text.empty()) return;
+    RECT rect{x, y, x + width, y + height};
+    constexpr UINT flags =
+        DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
+    const int count = static_cast<int>(std::min<size_t>(text.size(), 256));
+    if (!SelectObject(dc, font) || SetTextColor(dc, color) == CLR_INVALID ||
+        !DrawTextW(dc, text.data(), count, &rect, flags | align)) {
+      ok = false;
+    }
+  }
+
+  void Toast(std::wstring_view notice, int width) {
+    Box(0, 0, width, kToastHeight, kLine);
+    Box(1, 1, width - 2, kToastHeight - 2, kBase);
+    Box(0, 0, 4, kToastHeight, kTeal);
+    Text(notice, 14, 0, width - 24, kToastHeight, body, kText);
+  }
+
+  void Button(OverlayBox b, std::wstring_view label, bool hover,
+              COLORREF bg = kLine, COLORREF fg = kText, HFONT font = nullptr) {
+    if (hover) {
+      Box(b.x, b.y, b.width, b.height, kTeal);
+      Box(b.x + 1, b.y + 1, b.width - 2, b.height - 2, RGB(32, 82, 88));
+      fg = kText;
+    } else {
+      Box(b.x, b.y, b.width, b.height, bg);
+    }
+    Text(label, b.x + 4, b.y, b.width - 8, b.height, font ? font : small_font,
+         fg, DT_CENTER);
+  }
+
+  void Header(const OverlayFrame& f) {
+    const auto& l = f.layout;
+    const auto hot = f.hover.kind;
+    const int w = l.W();
+    Box(0, 0, w, l.H(), RGB(78, 108, 124));
+    Box(1, 1, w - 2, l.H() - 2, kInk);
+    Box(1, 1, w - 2, 43, kBase);
+    Box(12, 9, 44, 27, kTeal);
+    Text(L"MO", 12, 9, 44, 27, title, kInk, DT_CENTER);
+    Text(L"战术面板", 67, 0, 88, 45, title, kText);
+    if (w >= 525) Text(L"7.31.4", 155, 1, 68, 44, small_font, kMuted);
+    if (w >= 670) {
+      for (int i = -1; i <= 1; ++i)
+        Box(w / 2 - 48, 22 + i * 4, 38, 1,
+            hot == Control::Title ? kTeal : kLine);
+    }
+    auto top = [&](Control c, const wchar_t* label) {
+      Button(
+          l.Top(c), label, hot == c,
+          c == Control::Close ? RGB(72, 48, 53) : RGB(32, 51, 65),
+          c == Control::Close ? RGB(255, 199, 190) : kText,
+          c == Control::Smaller || c == Control::Larger ? title : small_font);
+    };
+    top(Control::Smaller, L"−");
+    top(Control::Larger, L"＋");
+    top(Control::Reset, L"复位");
+    top(Control::Dock, L"折叠");
+    top(Control::Close, L"关闭");
+    constexpr std::array tabs{L"功能", L"科技库", L"单位详情", L"生产监控"};
+    constexpr std::array wide{L"功能开关", L"科技库   Alt+K",
+                              L"单位详情   Alt+I", L"生产监控   Alt+P"};
+    for (int i = 0; i < 4; ++i) {
+      const auto b = l.Tab(i);
+      const bool active = f.tab == i;
+      Button(b, w >= 620 ? wide[i] : tabs[i], f.hover == Hit{Control::Tab, i},
+             active ? RGB(20, 63, 68) : kBase, active ? kTeal : kMuted, body);
+      if (active) Box(b.x, b.y + b.height - 3, b.width, 3, kTeal);
+    }
+    if (f.tab == 1) {
+      const auto b = l.Search();
+      Box(b.x, b.y, b.width, b.height, hot == Control::Search ? kTeal : kLine);
+      Box(b.x + 1, b.y + 1, b.width - 2, b.height - 2, RGB(6, 15, 23));
+      Text(f.search.empty() ? L"搜索名称、ID、类别或阵营" : f.search, b.x + 10,
+           b.y, b.width - 48, b.height, body,
+           f.search.empty() ? kMuted : kText);
+      Button(l.Clear(), L"×", hot == Control::Clear, kLine, kText, title);
+      Text(f.subtitle, w - 209, 86, 115, 32, body, kTeal, DT_CENTER);
+      Button(l.Refresh(), L"刷新 F5", hot == Control::Refresh);
+      const std::wstring* names[]{&f.scope, &f.kind_filter, &f.owner_filter};
+      for (int i = 0; i < 3; ++i) {
+        const auto filter = l.Filter(i);
+        Button(filter, L"", f.hover == Hit{Control::Filter, i},
+               f.dropdown == i ? RGB(32, 82, 88) : kLine);
+        Text(*names[i], filter.x + 10, filter.y, filter.width - 34,
+             filter.height, small_font, kText);
+        Text(f.dropdown == i ? L"▲" : L"▼", filter.x + filter.width - 24,
+             filter.y, 20, filter.height, small_font, kTeal);
+      }
+    } else if (f.tab == 0 && l.Columns(0) == 2 && !f.Scrolls()) {
+      Text(L"常用功能", 17, 83, w / 2 - 30, 36, body, kTeal);
+      Text(L"科技与阵营", l.Row(0, 9, false).x + 5, 83, w / 2 - 30, 36, body,
+           kTeal);
+    } else {
+      Text(f.subtitle, 16, 82, w - 32, 38, body, kText);
+    }
+  }
+
+  void Rows(const OverlayFrame& f) {
+    const auto& l = f.layout;
+    if (f.rows.empty()) {
+      constexpr std::array empty{L"暂无可用功能", L"没有匹配的科技",
+                                 L"请在地图上选择单位", L"当前生产队列空闲"};
+      Text(empty[f.tab], 10, l.ListY(f.tab), l.W() - 20,
+           l.ListEnd(f.tab) - l.ListY(f.tab), body, kMuted, DT_CENTER);
+      return;
+    }
+    for (int i = 0; i < static_cast<int>(f.rows.size()); ++i) {
+      const auto& row = f.rows[i];
+      const bool selected = f.cursor == i;
+      const bool hovered = f.hover == Hit{Control::Row, i};
+      const auto [x, y, w, h] = l.Row(f.tab, i, f.Scrolls());
+      const auto base = i % 2 ? kBase : RGB(23, 38, 51);
+      Box(x, y, w, h,
+          hovered    ? RGB(37, 76, 86)
+          : selected ? RGB(59, 53, 38)
+                     : base);
+      if (selected || hovered) Box(x, y, 3, h, hovered ? kTeal : kGold);
+      if (!f.tab) {
+        int key_width = w < 345 ? 57 : 66;
+        const int bh = std::min(26, h - 4);
+        const int by = y + (h - bh) / 2;
+        Box(x + 9, by, key_width, bh, RGB(9, 21, 31));
+        Text(row.shortcut, x + 9, by, key_width, bh, small_font, kMuted,
+             DT_CENTER);
+        Text(row.label, x + key_width + 17, y, w - key_width - 84, h,
+             w < 336 ? small_font : body, kText);
+        const bool action = row.value == L"执行";
+        Box(x + w - 57, by, 49, bh,
+            action       ? RGB(40, 64, 82)
+            : row.active ? RGB(22, 90, 82)
+                         : kLine);
+        Text(row.value, x + w - 57, by, 49, bh, small_font,
+             action       ? RGB(166, 213, 253)
+             : row.active ? kTeal
+                          : kMuted,
+             DT_CENTER);
+        continue;
+      }
+      const bool field = f.tab == 2 && i;
+      const int split = field ? w / 3 : w - (f.tab == 3 ? 166 : 124);
+      Text(row.label, x + 12, y, split - 20, h, body,
+           field      ? kMuted
+           : selected ? kGold
+                      : kText);
+      Text(row.value, x + split, y, w - split - 12, h, body,
+           row.active ? kTeal
+           : field    ? kText
+                      : kMuted,
+           DT_RIGHT);
+      if (row.progress >= 0) {
+        Box(x, y + h - 3, w, 3, kLine);
+        Box(x, y + h - 3, w * std::clamp(row.progress, 0, 100) / 100, 3, kTeal);
+      }
+    }
+    if (f.Scrolls()) {
+      const auto t = l.Track(f.tab);
+      const auto thumb = l.Thumb(f.tab, f.first, f.total);
+      Box(t.x + 4, t.y, t.width - 8, t.height, kLine);
+      Box(thumb.x + 2, thumb.y, thumb.width - 4, thumb.height,
+          f.hover.kind == Control::Thumb ? kGold : kTeal);
+    }
+  }
+
+  void Footer(const OverlayFrame& f) {
+    const auto& l = f.layout;
+    const auto hot = f.hover.kind;
+    const int w = l.W(), h = l.H();
+    if (f.tab == 1) {
+      Box(12, h - 150, w - 24, 78, kBase);
+      Text(f.stats, 20, h - 149, w - (f.detail_button.empty() ? 40 : 138), 25,
+           small_font, kTeal);
+      Text(f.owners, 20, h - 124, w - 40, 25, small_font, kText);
+      Text(f.requirements, 20, h - 99, w - 40, 25, small_font, kText);
+      if (!f.detail_button.empty())
+        Button(l.Details(), f.detail_button, hot == Control::Details);
+      Button(l.Action(), f.action.empty() ? L"未选择科技" : f.action,
+             !f.action.empty() && hot == Control::Action,
+             f.action.empty() ? kLine : kTeal, f.action.empty() ? kMuted : kInk,
+             body);
+    }
+    const bool units = f.tab == 2;
+    if (f.Scrolls() || units || f.tab == 1) {
+      const bool can_prev = units ? f.position > 0 : f.first > 0;
+      const bool can_next =
+          units ? f.position + 1 < f.total
+                : f.first + static_cast<int>(f.rows.size()) < f.total;
+      Button(l.Prev(), units ? L"上一个" : L"上一页",
+             can_prev && hot == Control::Previous, can_prev ? kLine : kBase,
+             can_prev ? kText : kMuted);
+      Button(l.Next(), units ? L"下一个" : L"下一页",
+             can_next && hot == Control::Next, can_next ? kLine : kBase,
+             can_next ? kText : kMuted);
+    }
+    if (f.tab != 1) {
+      auto b = l.Action();
+      std::wstring center;
+      if (units)
+        center = std::format(L"单位  {} / {}", f.total ? f.position + 1 : 0,
+                             f.total);
+      else if (f.Scrolls())
+        center = std::format(L"{} – {}  /  {}", f.first + 1,
+                             f.first + f.rows.size(), f.total);
+      else
+        center = f.tab == 0
+                     ? L"点击整行操作    ·    方向键选择    ·    Enter 确认"
+                     : f.summary;
+      if (!f.Scrolls() && !units) {
+        b.x = 12;
+        b.width = w - 24;
+      }
+      Text(center, b.x, b.y, b.width, b.height, small_font, kMuted, DT_CENTER);
+    }
+    if (!f.notice.empty()) Box(2, h - 29, w - 30, 27, RGB(54, 46, 32));
+    std::wstring_view hint = f.footer;
+    if (hot == Control::Dock) hint = L"折叠为 MO 按钮，点击重新展开";
+    if (hot == Control::Close) hint = L"关闭面板  Esc    ·    快捷键仍然有效";
+    if (hot == Control::Reset || hot == Control::Title)
+      hint = L"拖动标题栏移动，双击恢复默认位置和大小";
+    if (hot == Control::Grip || hot == Control::Smaller ||
+        hot == Control::Larger)
+      hint = L"拖动右下角自由调整，或点击 − / ＋ 逐级缩放";
+    if (hot == Control::Filter)
+      hint = L"点击直接选择    ·    滚轮浏览    ·    右键收起";
+    if (hot == Control::Row && f.tab == 0)
+      hint = L"单击执行，或选中后按 Enter / 空格";
+    const int focused = hot == Control::Row ? f.hover.index : f.cursor;
+    if (!f.tab && (hot == Control::Row || hot == Control::None) &&
+        focused >= 0 && focused < std::ssize(f.rows) &&
+        f.rows[focused].shortcut == L"Alt+M")
+      hint = L"攻城、海空或射程 > 10 格   ·   红实线攻击，青虚线移动";
+    if (!f.notice.empty()) hint = f.notice;
+    Text(hint, 12, h - 30, w - 40, 28, small_font,
+         f.notice.empty() ? kMuted : kGold, DT_CENTER);
+    for (int i = 0; i < 3; ++i)
+      for (int j = 0; j <= i; ++j)
+        Box(w - 9 - 5 * j, h - 9 - 5 * (i - j), 3, 3,
+            hot == Control::Grip ? kGold : kTeal);
+    if (f.dropdown < 0) return;
+    int n = static_cast<int>(f.choices.size());
+    auto top = l.Choice(f.dropdown, 0);
+    Box(top.x - 2, top.y - 2, top.width + 4, (n + (f.drop_count > n)) * 28 + 4,
+        kTeal);
+    for (int i = 0; i < n; ++i) {
+      int index = f.drop_first + i;
+      auto b = l.Choice(f.dropdown, i);
+      Button(b, f.choices[i], f.hover == Hit{Control::Choice, index},
+             f.drop_selected == index ? RGB(24, 83, 79) : kBase,
+             f.drop_selected == index ? kTeal : kText);
+    }
+    if (f.drop_count > n) {
+      auto b = l.Choice(f.dropdown, n);
+      int half = b.width / 2;
+      Button({b.x, b.y, half, 28}, L"▲ 上一组",
+             f.hover == Hit{Control::DropPage, -1});
+      Button({b.x + half, b.y, b.width - half, 28}, L"下一组 ▼",
+             f.hover == Hit{Control::DropPage, 1});
+    }
+  }
+};
+
+Masks GameMasks() {
+  using yrpp::Drawing;
+  return {static_cast<uint16_t>(Drawing::RGB_To_Int(255, 0, 0)),
+          static_cast<uint16_t>(Drawing::RGB_To_Int(0, 255, 0)),
+          static_cast<uint16_t>(Drawing::RGB_To_Int(0, 0, 255))};
+}
+
+}  // namespace
+
+std::vector<uint16_t> OverlayCanvas::Rasterize(const OverlayFrame& frame,
+                                               uint16_t red_mask,
+                                               uint16_t green_mask,
+                                               uint16_t blue_mask) {
+  const Masks masks{red_mask, green_mask, blue_mask};
+  if (masks != kRgb565 && masks != kRgb555) return {};
+  if (!frame.layout.Valid() || frame.tab < 0 || frame.tab > 3) return {};
+  const int width = frame.PixelWidth(), height = frame.PixelHeight();
+  Panel panel;
+  const void* bits = panel.Begin(masks, width, height);
+  if (!bits) return {};
+  if (frame.docked) {
+    panel.Button({0, 0, width, height}, L"MO  ›", false, kTeal, kInk,
+                 panel.title);
+  } else if (frame.toast) {
+    panel.Toast(frame.notice, width);
+  } else {
+    // Let GDI rasterize glyphs directly at the target resolution.
+    if (!SetMapMode(panel.dc, MM_ANISOTROPIC) ||
+        !SetWindowExtEx(panel.dc, frame.layout.W(), frame.layout.H(),
+                        nullptr) ||
+        !SetViewportExtEx(panel.dc, width, height, nullptr))
+      return {};
+    panel.Header(frame);
+    panel.Rows(frame);
+    panel.Footer(frame);
+  }
+  if (!GdiFlush() || !panel.ok) return {};
+  std::vector<uint16_t> pixels(static_cast<size_t>(width) * height);
+  std::memcpy(pixels.data(), bits, pixels.size() * sizeof(uint16_t));
+  return pixels;
+}
+
+void OverlayCanvas::Prepare(const OverlayFrame& frame) {
+  const auto masks = GameMasks();
+  if (masks_ == masks && frame_ && *frame_ == frame) return;
+  pixels_.clear();
+  frame_.reset();
+  auto pixels = Rasterize(frame, masks[0], masks[1], masks[2]);
+  if (pixels.empty()) return;
+  frame_ = frame;
+  masks_ = masks;
+  pixels_ = std::move(pixels);
+}
+
+bool OverlayCanvas::Draw(yrpp::DSurface* surface, int x, int y) const noexcept {
+  // The supported x86 DSurface vtable has thiscall Lock(x,y) at +5C (ret 8),
+  // Unlock at +60, bytes per pixel at +70 and pitch at +74. Lock refreshes
+  // the DirectDraw descriptor before returning a pointer to the requested
+  // pixel. Lock at the origin to distinguish failure from an offset pointer.
+  static_assert(sizeof(yrpp::DSurface) == 0x24);
+  if (!frame_ || x < 0 || y < 0 || !surface || !surface->IsDSurface() ||
+      !surface->VideoSurfacePtr || !surface->VideoSurfaceDescription) {
+    return false;
+  }
+  const int rows = frame_->PixelHeight(), columns = frame_->PixelWidth();
+  if (pixels_.size() != static_cast<size_t>(rows) * columns) return false;
+  const int width = surface->GetWidth();
+  const int height = surface->GetHeight();
+  if (width < x + columns || height < y + rows || width > 16384 ||
+      height > 16384) {
+    return false;
+  }
+  auto* bits = static_cast<uint8_t*>(surface->Lock(0, 0));
+  if (!bits) return false;
+  bool painted = false;
+  const int pitch = surface->GetPitch();
+  const auto& desc = *surface->VideoSurfaceDescription;
+  const auto& format = desc.ddpfPixelFormat;
+  if (surface->GetBytesPerPixel() == 2 && format.dwRGBBitCount == 16 &&
+      format.dwRBitMask == masks_[0] && format.dwGBitMask == masks_[1] &&
+      format.dwBBitMask == masks_[2] && pitch >= width * 2 && pitch <= 65536 &&
+      pitch % 2 == 0 && desc.dwWidth >= static_cast<DWORD>(x + columns) &&
+      desc.dwHeight >= static_cast<DWORD>(y + rows)) {
+    for (int row = 0; row < rows; ++row) {
+      const int offset = (row + y) * pitch + x * 2;
+      std::memcpy(bits + offset, pixels_.data() + row * columns,
+                  columns * sizeof(uint16_t));
+    }
+    painted = true;
+  }
+  surface->Unlock();
+  return painted;
+}
+
+}  // namespace yrtr::backend::features

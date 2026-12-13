@@ -2,14 +2,119 @@
 #include "backend/hook/trainer.h"
 #include "base/logging.h"
 #include "nlohmann/json.hpp"
+#include "protocol/inspection.h"
 #include "protocol/model.h"
 
 using json = nlohmann::json;
+
+namespace {
+void CheckTechProtocol() {
+  using namespace yrtr;
+  const auto defaults = MakeDefaultState();
+  CHECK_EQ(defaults.tech_epoch, 0u);
+  CHECK(defaults.catalog_unlocks.empty());
+  CHECK(!defaults.game_overlay && defaults.overlay_key.empty() &&
+        !defaults.selection_shortcut);
+  State state = defaults;
+  state.game_overlay = true;
+  state.overlay_key = "Insert";
+  state.selection_shortcut = true;
+  state.tech_epoch = 21;
+  state.catalog_unlocks = {"ABRM", "测试单位"};
+  auto message = json::parse(MakeGetStateEvent(std::move(state)));
+  const auto roundtrip = ParseGetStateEvent(message).val;
+  CHECK_EQ(roundtrip.tech_epoch, 21u);
+  CHECK(roundtrip.game_overlay && roundtrip.selection_shortcut);
+  CHECK_EQ(roundtrip.overlay_key, "Insert");
+  CHECK_EQ(roundtrip.catalog_unlocks.at(1), "测试单位");
+  message["val"].erase("game_overlay");
+  message["val"].erase("overlay_key");
+  message["val"].erase("selection_shortcut");
+  message["val"].erase("tech_epoch");
+  message["val"].erase("catalog_unlocks");
+  const auto legacy = ParseGetStateEvent(message).val;
+  CHECK_EQ(legacy.inspection_version, 1);
+  CHECK_EQ(legacy.tech_epoch, 0u);
+  CHECK(!legacy.game_overlay && legacy.overlay_key.empty() &&
+        !legacy.selection_shortcut);
+  CHECK(legacy.catalog_unlocks.empty());
+
+  const auto add = json::parse(
+      R"({"type":"unlock_tech","serial":42,"epoch":21,"source":"catalog","id":"ABRM","enabled":true})");
+  const auto request = ParseTechAction(add);
+  CHECK(request.has_value());
+  CHECK_EQ(request->serial, 42u);
+  CHECK_EQ(request->epoch, 21u);
+  CHECK_EQ(request->source, "catalog");
+  CHECK_EQ(request->id, "ABRM");
+  CHECK(request->enabled);
+  auto remove = add;
+  remove["enabled"] = false;
+  CHECK(ParseTechAction(remove).has_value());
+  CHECK(!ParseTechAction(remove)->enabled);
+  for (const char* key : {"type", "serial", "epoch", "source", "id", "enabled"}) {
+    auto missing = add;
+    missing.erase(key);
+    CHECK(!ParseTechAction(missing));
+  }
+  for (const char* key : {"serial", "epoch"}) {
+    auto values = add;
+    values[key] = UINT32_MAX;
+    CHECK(ParseTechAction(values).has_value());
+    for (const auto& bad : json::array({0, -1, 4294967296ULL, 1.0, true, "2", nullptr})) {
+      values[key] = bad;
+      CHECK(!ParseTechAction(values));
+    }
+  }
+  auto malformed = add;
+  malformed["id"] = std::string(96, 'A');
+  CHECK(ParseTechAction(malformed).has_value());
+  for (const auto& bad : json::array({"", std::string(97, 'A'),
+                                     std::string("A\0B", 3), 10, nullptr})) {
+    malformed["id"] = bad;
+    CHECK(!ParseTechAction(malformed));
+  }
+  auto selection = add;
+  selection["source"] = "selection";
+  CHECK(!ParseTechAction(selection));
+  selection["id"] = "";
+  CHECK(ParseTechAction(selection).has_value());
+  selection["enabled"] = false;
+  CHECK(!ParseTechAction(selection));
+  for (const char* key : {"type", "source", "enabled"}) {
+    auto invalid = add;
+    invalid[key] = "unknown";
+    CHECK(!ParseTechAction(invalid));
+    invalid[key] = 1;
+    CHECK(!ParseTechAction(invalid));
+  }
+
+  CHECK(!TechActionExpired(std::chrono::seconds(4)));
+  CHECK(TechActionExpired(std::chrono::milliseconds(4001)));
+  auto result = TechActionResult::For(*request);
+  result.reason = "expired";
+  const auto expired = json::parse(MakeTechActionResult(result));
+  CHECK_EQ(expired.at("type").get<std::string>(), "unlock_tech_result");
+  for (const char* key : {"serial", "epoch", "source", "id", "enabled"}) {
+    CHECK(expired.at(key) == add.at(key));
+  }
+  CHECK(!expired.contains("val"));
+  CHECK(!expired.at("ok").get<bool>());
+  CHECK_EQ(expired.at("reason").get<std::string>(), "expired");
+  result.ok = result.sidebar = result.retained = true;
+  result.reason.clear();
+  const auto success = json::parse(MakeTechActionResult(result));
+  CHECK(success.at("ok").get<bool>());
+  CHECK(success.at("sidebar").get<bool>());
+  CHECK(success.at("retained").get<bool>());
+}
+}  // namespace
 
 int main() {
   using namespace yrtr;
   using namespace yrtr::backend::hook;
 
+  CheckTechProtocol();
   CHECK_EQ(static_cast<int>(FnLabel::kLocalMapBoundary), 9);
   CHECK_EQ(static_cast<int>(FnLabel::kBuildEveryWhere), 19);
   CHECK_EQ(static_cast<int>(FnLabel::kForceEnableInput), 31);
@@ -23,6 +128,9 @@ int main() {
   CHECK_EQ(static_cast<int>(FnLabel::kLockBuildTechnology), 40);
   CHECK_EQ(static_cast<int>(FnLabel::kRepairGarrisonedBuildings), 41);
   CHECK_EQ(static_cast<int>(FnLabel::kProxyUnitControl), 42);
+  CHECK_EQ(static_cast<int>(FnLabel::kEnemyIntentLines), 43);
+  CHECK(StrToFnLabel(StrFnLabel(FnLabel::kEnemyIntentLines)) ==
+        FnLabel::kEnemyIntentLines);
   CHECK_EQ(static_cast<int>(StrToFnLabel("ForceEnableInput")),
            static_cast<int>(FnLabel::kForceEnableInput));
   CHECK_EQ(static_cast<int>(StrToFnLabel("LocalShroudInteraction")),
@@ -33,12 +141,13 @@ int main() {
            static_cast<int>(FnLabel::kInvalid));
 
   State original = MakeDefaultState();
-  CHECK_EQ(original.ckbox_states.size(), 11);
+  CHECK_EQ(original.ckbox_states.size(), 12);
+  CHECK(!original.ckbox_states.at(FnLabel::kEnemyIntentLines).activate);
   CHECK(original.ckbox_states.at(FnLabel::kBuildEveryWhere).activate);
   CHECK(original.ckbox_states.at(FnLabel::kForceEnableInput).activate);
   CHECK(original.ckbox_states.at(FnLabel::kLocalClearShroud).activate);
   CHECK(original.ckbox_states.at(FnLabel::kSelectAllUnits).activate);
-  CHECK(!original.ckbox_states.at(FnLabel::kHiddenUnitDisplay).activate);
+  CHECK(original.ckbox_states.at(FnLabel::kHiddenUnitDisplay).activate);
   CHECK(!original.ckbox_states.at(FnLabel::kLocalMapBoundary).activate);
   CHECK(!original.ckbox_states.at(FnLabel::kUnlockPlayerFactionTech).activate);
   CHECK(!original.ckbox_states.at(FnLabel::kUnlockSelectedTech).activate);
@@ -52,6 +161,66 @@ int main() {
   const std::string serialized = json(original).dump();
   State restored = json::parse(serialized);
   CHECK_EQ(restored.ckbox_states.size(), original.ckbox_states.size());
+  CHECK_EQ(restored.inspection_version, 1);
+  json legacy = json::parse(serialized);
+  legacy.erase("inspection_version");
+  CHECK_EQ(legacy.get<State>().inspection_version, 0);
+  CHECK(ParseInspectionRequest(json::parse(
+      R"({"view":"selection","serial":1})")).has_value());
+  CHECK(ParseInspectionRequest(json::parse(
+      R"({"view":"catalog","serial":2,"refresh":true})"))->refresh);
+  CHECK(!ParseInspectionRequest(json::parse(
+      R"({"view":"production","serial":0})")));
+  CHECK(!ParseInspectionRequest(json::parse(
+      R"({"view":"status","serial":-1})")));
+  CHECK(!ParseInspectionRequest(json::parse(
+      R"({"view":"status","serial":1,"id":"a\u0000b"})")));
+  CHECK(!ParseInspectionRequest(json::parse(
+      R"({"view":"unknown","serial":1})")));
+  CHECK(!ParseInspectionRequest(json::parse(
+      R"({"view":"selection","serial":3,"refresh":true})")));
+  CHECK(!ParseInspectionRequest(json::parse(
+      R"({"view":"status","serial":4294967296})")));
+
+  InspectionReply reply{.serial = 5, .view = "selection"};
+  CHECK(json::parse(MakeInspectionReply(reply))["val"].is_null());
+  reply.epoch = 2;
+  reply.frame = 122;
+  reply.data = SelectionSnapshot{.total = 1, .damaged = 1, .total_cost = 1500,
+      .units = {{.uid = 15, .id = "DEMO", .name = "测试单位", .health = 240,
+                 .max_health = 360, .mission = 2, .x = 80, .y = 131}}};
+  auto read = json::parse(MakeInspectionReply(reply));
+  CHECK(!read.contains("present"));
+  CHECK_EQ(read.at("serial").get<int>(), 5);
+  CHECK_EQ(read.at("epoch").get<int>(), 2);
+  CHECK_EQ(read.at("val").get<SelectionSnapshot>().units.at(0).name, "测试单位");
+  reply.view = "production";
+  reply.data = ProductionSnapshot{.owner = "玩家", .power_output = 100,
+      .power_drain = 130, .factories = {{.id = "A", .progress = 27,
+          .queue = {{"B", "乙", 2}, {"C", "丙", 1}, {"B", "乙", 3}}}}};
+  auto prod = json::parse(MakeInspectionReply(reply))["val"].get<ProductionSnapshot>();
+  CHECK_EQ(prod.factories.at(0).queue.at(2).count, 3);
+  CHECK_EQ(prod.factories.at(0).progress, 27);
+  reply.view = "catalog";
+  reply.present = MapCounts{{"ABRM", 3}, {"ABRMSTORYB", 1}};
+  reply.data = std::make_shared<const TechCatalog>(TechCatalog{
+      .map_read = true, .rules_read = true, .entries = {{.id = "ABRM",
+          .cost = 4000, .map_defined = true, .rules_defined = true,
+          .rules_cost = 1500}}});
+  auto catalog_reply = json::parse(MakeInspectionReply(reply));
+  CHECK_EQ(catalog_reply.at("present").at("ABRM").get<int>(), 3);
+  auto catalog = catalog_reply.at("val").get<TechCatalog>();
+  CHECK_EQ(catalog.entries.at(0).rules_cost, 1500);
+  CHECK_EQ(catalog.entries.at(0).cost, 4000);
+  reply.view = "status";
+  reply.present = MapCounts{};
+  reply.data = TechStatus{.id = "ABRM", .found = true, .sidebar = true,
+                          .catalog_unlock = true, .locked = true, .can_build = -1};
+  auto status_reply = json::parse(MakeInspectionReply(reply));
+  CHECK(status_reply.at("present") == json::object());
+  auto status = status_reply.at("val").get<TechStatus>();
+  CHECK(status.locked && !status.queued && status.sidebar && status.catalog_unlock);
+  CHECK_EQ(status.can_build, -1);
 
   original.house_control = HouseControlState{
       .available = true,
@@ -119,6 +288,10 @@ int main() {
            kHpDisguisedUnitAresContinuation.size);
   CHECK_EQ(kHpLocalSelectAllUnits.ExpectedBytes().size(),
            kHpLocalSelectAllUnits.size);
+  CHECK_EQ(kHpLocalSelectAllUnitsSpawnedAction.ExpectedBytes().size(),
+           kHpLocalSelectAllUnitsSpawnedAction.size);
+  CHECK_EQ(kHpLocalSelectAllUnitsSpawnedSelect.ExpectedBytes().size(),
+           kHpLocalSelectAllUnitsSpawnedSelect.size);
   CHECK_EQ(kHpLocalSelectAllUnitsRectangle.ExpectedBytes().size(),
            kHpLocalSelectAllUnitsRectangle.size);
   CHECK_EQ(kHpGarrisonRepairOwner.ExpectedBytes().size(),

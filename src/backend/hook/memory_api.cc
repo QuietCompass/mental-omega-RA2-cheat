@@ -49,6 +49,10 @@ bool MemoryAPI::CheckHandle() const { return handle_ != nullptr; }
 
 bool MemoryAPI::ReadMemory(uint32_t address, std::span<uint8_t> data) const {
   CHECK_HANDLE_OR_RETURN_FALSE();
+#ifdef YRTR_INERT_HOOK_TEST
+  std::memcpy(data.data(), TestImageBytes(address, data.size()), data.size());
+  return true;
+#else
   DWORD oldprotect;
   if (!VirtualProtectEx(handle_->handle(), (void*)address, data.size(),
                         PAGE_EXECUTE_READWRITE, &oldprotect)) {
@@ -66,11 +70,16 @@ bool MemoryAPI::ReadMemory(uint32_t address, std::span<uint8_t> data) const {
     return false;
   }
   return true;
+#endif
 }
 
 bool MemoryAPI::WriteMemory(uint32_t address,
                             std::span<const uint8_t> data) const {
   CHECK_HANDLE_OR_RETURN_FALSE();
+#ifdef YRTR_INERT_HOOK_TEST
+  std::memcpy(TestImageBytes(address, data.size()), data.data(), data.size());
+  return true;
+#else
   DWORD oldprotect;
   if (!VirtualProtectEx(handle_->handle(), (void*)address, data.size(),
                         PAGE_EXECUTE_READWRITE, &oldprotect)) {
@@ -88,6 +97,7 @@ bool MemoryAPI::WriteMemory(uint32_t address,
     return false;
   }
   return true;
+#endif
 }
 
 bool MemoryAPI::HasHook(const HookPoint hook_point) const {

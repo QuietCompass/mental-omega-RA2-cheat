@@ -1,5 +1,7 @@
 #pragma once
-#include <set>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <thread>
 
 #include "backend/hook/trainer.h"
@@ -33,11 +35,19 @@ class Server {
   backend::hook::ITrainer* trainer_;
   std::thread evloop_;
   WebsocketServer svr_;
-  // Record connection to propagate state.
-  std::set<websocketpp::connection_hdl,
+  // websocketpp can retain a connection after the close callback. Only the
+  // network thread owns this token, and queued commands observe it weakly.
+  struct OpenClient {};
+  std::map<websocketpp::connection_hdl, std::shared_ptr<OpenClient>,
            std::owner_less<websocketpp::connection_hdl>>
       conns_;
   TaskQueue game_loop_ch_;
+  // Unlike commands, an unread snapshot request is superseded by the next
+  // tab or retry from that connection while the game loop is paused.
+  using InspectionQueue = std::map<websocketpp::connection_hdl, InspectionRequest,
+                                   std::owner_less<websocketpp::connection_hdl>>;
+  std::mutex inspection_mutex_;
+  InspectionQueue inspections_;
 
   void Init(uint16_t port);
   void OnOpenConn(websocketpp::connection_hdl hdl);
@@ -46,6 +56,10 @@ class Server {
                  WebsocketServer::message_ptr msg);
   void OnStateUpdated(State state);
   void OnGetStateEvent(websocketpp::connection_hdl hdl);
+  void OnTechAction(websocketpp::connection_hdl hdl, TechAction request);
+  void ReadInspection(websocketpp::connection_hdl hdl,
+                      const InspectionRequest& request);
+  void SendText(websocketpp::connection_hdl hdl, const std::string& data);
   void SendState(State&& state, websocketpp::connection_hdl hdl);
   void OnPostCheckboxEvent(Event<bool>&& event);
   void OnPostHouseControlEvent(Event<uint32_t>&& event);

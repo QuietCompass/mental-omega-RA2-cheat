@@ -1,7 +1,11 @@
 #include "backend/features/hidden_unit_display.h"
 
+#include <algorithm>
+#include <array>
+
 #include "base/macro.h"
 __YRTR_BEGIN_THIRD_PARTY_HEADERS
+#include "HouseClass.h"
 #include "InfantryClass.h"
 #include "ObjectClass.h"
 #include "ObjectTypeClass.h"
@@ -14,6 +18,31 @@ __YRTR_END_THIRD_PARTY_HEADERS
 
 namespace yrtr::backend::features {
 namespace {
+
+// YRpp's GetItem is an unchecked Items[i]. Refuse an incomplete vector
+// during loading/teardown and keep each supplemental pass bounded.
+template <typename T>
+bool ValidList(const yrpp::DynamicVectorClass<T>& list) {
+  return list.IsInitialized && list.Items && list.Count > 0 &&
+         list.Count <= list.Capacity && list.Count <= 65536;
+}
+
+template <typename T>
+bool IsCurrentType(const T* type) {
+  const auto& types = *T::Array;
+  if (!type || !ValidList(types)) return false;
+  // A stale pointer must never be dereferenced to obtain its own index.
+  return std::find(types.Items, types.Items + types.Count, type) !=
+         types.Items + types.Count;
+}
+
+bool CanSupplement(const yrpp::TechnoClass* techno) {
+  const auto& houses = *yrpp::HouseClass::Array;
+  return ValidList(houses) && techno && techno->IsAlive && techno->Health > 0 &&
+         !techno->InLimbo && !techno->IsSinking && !techno->IsCrashing && techno->Owner &&
+         std::find(houses.Items, houses.Items + houses.Count, techno->Owner) !=
+             houses.Items + houses.Count;
+}
 
 bool __cdecl ShouldDrawHiddenTechno(const yrpp::ObjectClass* object) {
   if (object == nullptr ||
@@ -34,17 +63,43 @@ bool __cdecl ShouldDrawHiddenTechno(const yrpp::ObjectClass* object) {
 // object, cell, locomotor, visibility, or pathfinding state; the renderer may
 // still maintain its ordinary local redraw and selectable caches.
 void __cdecl DrawUndergroundUnitsLocally() {
+  const auto& units = *yrpp::TechnoClass::Array;
+  if (!ValidList(units)) return;
   auto* const bounds =
       reinterpret_cast<yrpp::RectangleStruct*>(hook::kTacticalRenderBounds);
-  for (int index = 0; index < yrpp::TechnoClass::Array->Count; ++index) {
-    yrpp::TechnoClass* const techno = yrpp::TechnoClass::Array->GetItem(index);
-    if (techno == nullptr || techno->WhatAmI() != yrpp::AbstractType::Unit ||
-        techno->IsOnMap || techno->InLimbo || !techno->IsAlive ||
-        techno->Health <= 0 ||
+  const int count = units.Count;
+  for (int index = 0; index < count && index < units.Count; ++index) {
+    const auto* techno = units.Items[index];
+    if (!CanSupplement(techno) || techno->IsOnMap ||
+        techno->WhatAmI() != yrpp::AbstractType::Unit ||
+        !IsCurrentType(static_cast<const yrpp::UnitClass*>(techno)->Type) ||
         techno->InWhichLayer() != yrpp::Layer::Underground) {
       continue;
     }
     techno->DrawIfVisible(bounds, true, 0);
+  }
+}
+
+// Only the synchronous supplemental draw may substitute its SHP visual.
+// No object address is retained past DrawIfVisible, even on nested draws.
+static const yrpp::InfantryClass* volatile supplemental_infantry = nullptr;
+
+// InfantryClass::DrawIt reaches DrawObject via the +0x50C shape dispatcher.
+// DrawObject calls VisualCharacter at +0x24 and case 5 returns at 0x706602.
+// ESI=this, EAX=visual. Replay the ECX load, preserving the caller's stack.
+// No change to VisualCharacter, visibility flags or native draw submissions.
+void __declspec(naked) __cdecl DrawInfantryShapeLocally() {
+  static constexpr uint32_t kJumpBack =
+      hook::GetJumpBack(hook::kHpInfantryShapeVisual);
+  __asm {
+    cmp eax, 5
+    jne ResumeShape
+    cmp esi, dword ptr [supplemental_infantry]
+    jne ResumeShape
+    xor eax, eax
+  ResumeShape:
+    mov ecx, dword ptr [esp + 094h]
+    jmp [kJumpBack]
   }
 }
 
@@ -56,21 +111,24 @@ void __cdecl DrawUndergroundUnitsLocally() {
 // VisualCharacter is actually Hidden. This excludes cloak transitions and
 // detected/shadowy infantry, preventing a second draw of their native pass.
 void __cdecl DrawHiddenInfantryLocally() {
-  if (yrpp::InfantryClass::Array == nullptr) {
-    return;
-  }
+  const auto& infantry_list = *yrpp::InfantryClass::Array;
+  if (!ValidList(infantry_list)) return;
   auto* const bounds =
       reinterpret_cast<yrpp::RectangleStruct*>(hook::kTacticalRenderBounds);
-  for (int index = 0; index < yrpp::InfantryClass::Array->Count; ++index) {
-    yrpp::InfantryClass* const infantry =
-        yrpp::InfantryClass::Array->GetItem(index);
-    if (infantry == nullptr || !infantry->IsOnMap || infantry->InLimbo ||
-        !infantry->IsAlive || infantry->Health <= 0 ||
+  const int count = infantry_list.Count;
+  for (int index = 0; index < count && index < infantry_list.Count; ++index) {
+    const auto* infantry = infantry_list.Items[index];
+    if (!CanSupplement(infantry) || !infantry->IsOnMap ||
+        infantry->WhatAmI() != yrpp::AbstractType::Infantry ||
+        !IsCurrentType(infantry->Type) ||
         infantry->VisualCharacter(VARIANT_FALSE, nullptr) !=
             yrpp::VisualType::Hidden) {
       continue;
     }
+    const auto* outer = supplemental_infantry;
+    supplemental_infantry = infantry;
     infantry->DrawIfVisible(bounds, true, 0);
+    supplemental_infantry = outer;
   }
 }
 
@@ -172,23 +230,33 @@ void __declspec(naked) __cdecl SelectOriginalUnitDrawType() {
   }
 }
 
+// DrawVXL immediately divides by the main HVA frame count and may do
+// the same for a turret. Never pass a terrain SHP or incomplete art here.
+bool HasVoxelFrames(const yrpp::ObjectTypeClass* type) {
+  const auto& body = type->MainVoxel;
+  const auto* turret = type->TurretVoxel.HVA;
+  return body.VXL && body.HVA && body.HVA->FrameCount > 0 &&
+         (!turret || turret->FrameCount > 0);
+}
+
 yrpp::ObjectTypeClass* __cdecl ResolveAresUnitDrawType(
     const yrpp::UnitClass* unit, yrpp::ObjectTypeClass* selected_type) {
-  if (unit == nullptr || unit->Type == nullptr) {
-    return selected_type;
-  }
-  if (selected_type == nullptr) {
-    return unit->Type;
-  }
-
-  // Ares selects deployed, water and custom art after its disguise lookup.
-  // Preserve those choices. Only replace the exact synchronized disguise type
-  // that would otherwise be interpreted by the already-selected VXL renderer.
-  yrpp::ObjectTypeClass* const disguise = unit->GetDisguise(true);
+  if (!unit || !IsCurrentType(unit->Type)) return nullptr;
+  const auto* disguise = unit->Disguise;
   if (selected_type == disguise && selected_type != unit->Type) {
-    return unit->Type;
+    selected_type = unit->Type;
   }
-  return selected_type;
+  // Preserve valid deployed, water and other Ares art. Compare addresses
+  // before touching an unfamiliar type, including a just-expired disguise.
+  if (selected_type != unit->Type && selected_type) {
+    const auto& types = *yrpp::UnitTypeClass::Array;
+    if (ValidList(types) &&
+        std::find(types.Items, types.Items + types.Count, selected_type) !=
+            types.Items + types.Count && HasVoxelFrames(selected_type)) {
+      return selected_type;
+    }
+  }
+  return HasVoxelFrames(unit->Type) ? unit->Type : nullptr;
 }
 
 // Ares' hook at 0x0073B4A0 returns directly to 0x0073B4DA with UnitClass* in
@@ -198,6 +266,7 @@ yrpp::ObjectTypeClass* __cdecl ResolveAresUnitDrawType(
 void __declspec(naked) __cdecl CorrectDisguisedUnitDrawTypeAfterAres() {
   static constexpr uint32_t kJumpBack =
       hook::GetJumpBack(hook::kHpDisguisedUnitAresContinuation);
+  static constexpr uint32_t kSkipDraw = hook::kUnitVoxelDrawEpilogue;
   __asm {
     pushad
     push ebx
@@ -206,8 +275,12 @@ void __declspec(naked) __cdecl CorrectDisguisedUnitDrawTypeAfterAres() {
     add esp, 8
     mov dword ptr [esp + 0x10], eax
     popad
+    test ebx, ebx
+    jz SkipInvalidVoxel
     mov eax, dword ptr [ebp + 0x538]
     jmp [kJumpBack]
+  SkipInvalidVoxel:
+    jmp [kSkipDraw]
   }
 }
 
@@ -218,90 +291,66 @@ HiddenUnitDisplay::HiddenUnitDisplay(hook::MemoryAPI* memory)
   CHECK_NOTNULL(memory_);
 }
 
+HiddenUnitDisplay::~HiddenUnitDisplay() {
+  SetEnabled(false);
+  BindListener(false);
+}
+
 bool HiddenUnitDisplay::SetEnabled(bool enabled) {
-  const bool had_hidden = memory_->HasHook(hook::kHpHiddenUnitDisplay);
-  const bool had_concrete_draw =
-      memory_->HasHook(hook::kHpHiddenUnitConcreteDraw);
-  const bool had_underground_pass =
-      memory_->HasHook(hook::kHpUndergroundUnitRenderPass);
-  const bool had_disguise_type =
-      memory_->HasHook(hook::kHpDisguisedUnitTypeSelection);
-  const bool had_disguise_continuation =
-      memory_->HasHook(hook::kHpDisguisedUnitAresContinuation);
-  bool ok = true;
-
-  if (enabled) {
-    ok = memory_->HookJump(hook::kHpHiddenUnitDisplay,
-                           DrawHiddenTechnoLocally) &&
-         memory_->HookJump(hook::kHpHiddenUnitConcreteDraw,
-                           DrawHiddenUnitLocally) &&
-         memory_->HookJump(hook::kHpUndergroundUnitRenderPass,
-                           DrawSupplementalLayersLocally) &&
-         memory_->HookJump(hook::kHpDisguisedUnitTypeSelection,
-                           SelectOriginalUnitDrawType) &&
-         memory_->HookJump(hook::kHpDisguisedUnitAresContinuation,
-                           CorrectDisguisedUnitDrawTypeAfterAres);
-    if (!ok) {
-      if (!had_hidden) {
-        memory_->RestoreHook(hook::kHpHiddenUnitDisplay);
-      }
-      if (!had_concrete_draw) {
-        memory_->RestoreHook(hook::kHpHiddenUnitConcreteDraw);
-      }
-      if (!had_underground_pass) {
-        memory_->RestoreHook(hook::kHpUndergroundUnitRenderPass);
-      }
-      if (!had_disguise_type) {
-        memory_->RestoreHook(hook::kHpDisguisedUnitTypeSelection);
-      }
-      if (!had_disguise_continuation) {
-        memory_->RestoreHook(hook::kHpDisguisedUnitAresContinuation);
-      }
-    }
-  } else {
-    const bool hidden_ok = memory_->RestoreHook(hook::kHpHiddenUnitDisplay);
-    const bool concrete_draw_ok =
-        memory_->RestoreHook(hook::kHpHiddenUnitConcreteDraw);
-    const bool underground_pass_ok =
-        memory_->RestoreHook(hook::kHpUndergroundUnitRenderPass);
-    const bool disguise_type_ok =
-        memory_->RestoreHook(hook::kHpDisguisedUnitTypeSelection);
-    const bool disguise_continuation_ok =
-        memory_->RestoreHook(hook::kHpDisguisedUnitAresContinuation);
-    ok = hidden_ok && concrete_draw_ok && underground_pass_ok &&
-         disguise_type_ok &&
-         disguise_continuation_ok;
-    if (!ok) {
-      if (had_hidden) {
-        memory_->HookJump(hook::kHpHiddenUnitDisplay, DrawHiddenTechnoLocally);
-      }
-      if (had_concrete_draw) {
-        memory_->HookJump(hook::kHpHiddenUnitConcreteDraw,
-                          DrawHiddenUnitLocally);
-      }
-      if (had_underground_pass) {
-        memory_->HookJump(hook::kHpUndergroundUnitRenderPass,
-                          DrawSupplementalLayersLocally);
-      }
-      if (had_disguise_type) {
-        memory_->HookJump(hook::kHpDisguisedUnitTypeSelection,
-                          SelectOriginalUnitDrawType);
-      }
-      if (had_disguise_continuation) {
-        memory_->HookJump(hook::kHpDisguisedUnitAresContinuation,
-                          CorrectDisguisedUnitDrawTypeAfterAres);
-      }
-    }
+  struct Binding {
+    hook::HookPoint point;
+    void* procedure;
+    bool call = false;
+  };
+  const auto input = ClickHandlers();
+  const Binding bindings[] = {
+      {hook::kHpHiddenUnitDisplay, DrawHiddenTechnoLocally},
+      {hook::kHpHiddenUnitConcreteDraw, DrawHiddenUnitLocally},
+      {hook::kHpInfantryShapeVisual, DrawInfantryShapeLocally},
+      {hook::kHpUndergroundUnitRenderPass, DrawSupplementalLayersLocally},
+      {hook::kHpDisguisedUnitAresContinuation, CorrectDisguisedUnitDrawTypeAfterAres},
+      {hook::kHpDisguisedUnitTypeSelection, SelectOriginalUnitDrawType},
+      {hook::kHpHiddenForceKey, input.force_key, true},
+      {hook::kHpHiddenCellAction, input.cell_action, true},
+      {hook::kHpHiddenRelease, input.release, true}};
+  if (enabled && !std::ranges::equal(hook::kBytesUnitVoxelDrawEpilogue,
+#ifdef YRTR_INERT_HOOK_TEST
+          std::span(hook::TestImageBytes(hook::kUnitVoxelDrawEpilogue,
+                                          hook::kBytesUnitVoxelDrawEpilogue.size()),
+#else
+          std::span(reinterpret_cast<const uint8_t*>(hook::kUnitVoxelDrawEpilogue),
+#endif
+                    hook::kBytesUnitVoxelDrawEpilogue.size()))) {
+    LOG_F(WARNING, "Incompatible voxel draw epilogue");
+    return enabled_;
   }
-
-  if (!ok) {
-    LOG_F(WARNING, "Failed to change hidden/disguise display hooks");
+  auto change = [&](const Binding& item, bool install) {
+    if (!install) return memory_->RestoreHook(item.point);
+    return item.call ? memory_->HookCall(item.point, item.procedure)
+                     : memory_->HookJump(item.point, item.procedure);
+  };
+  // Draw first, route clicks last. Undo only the changes made by this
+  // transition, in reverse order, including a failed disable.
+  std::array<const Binding*, std::size(bindings)> changed{};
+  size_t count = 0;
+  for (size_t i = 0; i < std::size(bindings); ++i) {
+    const auto& item = bindings[enabled ? i : std::size(bindings) - 1 - i];
+    if (memory_->HasHook(item.point) == enabled) continue;
+    if (!change(item, enabled)) {
+      LOG_F(WARNING, "Hidden display and interaction failed at {:08X}", item.point.address);
+      while (count) {
+        if (!change(*changed[--count], !enabled))
+          LOG_F(WARNING, "Failed to roll back hidden display and interaction");
+      }
+      break;
+    }
+    changed[count++] = &item;
   }
-  enabled_ = memory_->HasHook(hook::kHpHiddenUnitDisplay) &&
-             memory_->HasHook(hook::kHpHiddenUnitConcreteDraw) &&
-             memory_->HasHook(hook::kHpUndergroundUnitRenderPass) &&
-             memory_->HasHook(hook::kHpDisguisedUnitTypeSelection) &&
-             memory_->HasHook(hook::kHpDisguisedUnitAresContinuation);
+  enabled_ = std::ranges::all_of(bindings, [&](const Binding& item) {
+    return memory_->HasHook(item.point);
+  });
+  BindListener(enabled_);
+  if (!enabled_) SetEpoch(0);
   return enabled_;
 }
 

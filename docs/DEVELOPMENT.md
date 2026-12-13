@@ -24,6 +24,7 @@ rustup toolchain install stable
 ```powershell
 cmake --build --preset release --parallel
 .\build\Release\test_json.exe
+.\build\Release\test_inspection_server.exe --test-menu
 .\build\Release\test_config.exe .\build\Release
 ```
 
@@ -67,7 +68,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass `
 3. 在 `backend/features` 新建独立模块，多个写入点按事务处理；
 4. 在 `FnLabel`、`kFeatureDefinitions` 和 `feature_catalog.js` 添加同一稳定 ID；
 5. 运行源码契约检查、单元测试和两个游戏目录的兼容性检查；
-6. Release 构建后部署两个目录，记录 DLL/客户端 SHA-256；
+6. Release 构建后部署两个目录，记录 DLL/配置 SHA-256；桌面调试构建不部署；
 7. 用 Git 提交并创建可回退标签。
 
 不要通过“试一个邻近函数的 `ret`”猜测调用约定。必须确认目标函数的所有真实

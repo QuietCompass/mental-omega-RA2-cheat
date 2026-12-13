@@ -68,6 +68,10 @@ bool Config::Load(const fs::path& cfg_dir) {
 
 void Config::LoadGlobal(const toml::table& global) {
   port_ = gsl::narrow_cast<uint16_t>(CheckLoad<int64_t>(global, "port"));
+  desktop_bridge_ = global["desktop_bridge"].value_or(false);
+  const auto key = global["overlay_key"].value_or(std::string("Insert"));
+  if (key == "Home" || key == "Insert" || key.empty()) overlay_key_ = key;
+  selection_shortcut_ = global["unlock_selection_shortcut"].value_or(true);
 }
 
 void Config::MergeTechFactions(const toml::table& factions_tb,

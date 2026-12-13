@@ -11,8 +11,7 @@ __YRTR_END_THIRD_PARTY_HEADERS
 namespace yrtr::backend::features {
 namespace {
 
-bool __cdecl IsUnitSelectionCandidate(
-    const yrpp::ObjectClass* candidate) {
+bool __cdecl IsUnitSelectionCandidate(const yrpp::ObjectClass* candidate) {
   return candidate != nullptr &&
          (candidate->AbstractFlags & yrpp::AbstractFlags::Foot) !=
              yrpp::AbstractFlags::None;
@@ -26,8 +25,8 @@ void __declspec(naked) __cdecl ReadSelectableForLocalSelection() {
   // all native registers while its test flags survive popad. Only FootClass
   // candidates from verified input/UI callers may override a false type flag;
   // buildings, targeting and simulation callers retain the native value.
-  static constexpr uint32_t kReturn = hook::GetJumpBack(
-      hook::kHpLocalSelectAllUnits);
+  static constexpr uint32_t kReturn =
+      hook::GetJumpBack(hook::kHpLocalSelectAllUnits);
   __asm {
     mov al, byte ptr [eax + 230h]
     test al, al
@@ -64,14 +63,66 @@ void __declspec(naked) __cdecl ReadSelectableForLocalSelection() {
   }
 }
 
+void __declspec(naked) __cdecl ReadSpawnedForLocalSelectionAction() {
+  // DisplayClass::DecideAction has already resolved ESI to the hovered object
+  // and EDI to its TechnoClass view. The covered instruction reads the
+  // instance-only Spawned byte before assigning Action::Select. Preserve the
+  // native result unless the current UI candidate is a FootClass object.
+  static constexpr uint32_t kReturn =
+      hook::GetJumpBack(hook::kHpLocalSelectAllUnitsSpawnedAction);
+  __asm {
+    mov al, byte ptr [edi + 3D4h]
+    test al, al
+    je done
+
+    pushad
+    push esi
+    call IsUnitSelectionCandidate
+    add esp, 4
+    test al, al
+    popad
+    je done
+
+    xor al, al
+  done:
+    jmp [kReturn]
+  }
+}
+
+void __declspec(naked) __cdecl ReadSpawnedForObjectSelect() {
+  // ObjectClass::Select keeps the candidate in ESI and its verified
+  // TechnoClass view in EDI. This second Spawned read only controls insertion
+  // into the local selection list. Returning false for FootClass objects does
+  // not alter Spawned, ownership, missions or native command validation.
+  static constexpr uint32_t kReturn =
+      hook::GetJumpBack(hook::kHpLocalSelectAllUnitsSpawnedSelect);
+  __asm {
+    mov al, byte ptr [edi + 3D4h]
+    test al, al
+    je done
+
+    pushad
+    push esi
+    call IsUnitSelectionCandidate
+    add esp, 4
+    test al, al
+    popad
+    je done
+
+    xor al, al
+  done:
+    jmp [kReturn]
+  }
+}
+
 void __declspec(naked) __cdecl AllowRectangleSelectionCandidate() {
   // The callback at 0x004AC2B0 has already accepted the object's owner and
   // IsSelectable result. ESI is its candidate. Skip CanBeSelectedNow only for
   // FootClass objects so campaign instance restrictions cannot exclude units
   // from a local drag box. Buildings replay the covered virtual call exactly.
   // The cdecl helper is caller-cleaned and popad preserves its test flags.
-  static constexpr uint32_t kReturn = hook::GetJumpBack(
-      hook::kHpLocalSelectAllUnitsRectangle);
+  static constexpr uint32_t kReturn =
+      hook::GetJumpBack(hook::kHpLocalSelectAllUnitsRectangle);
   __asm {
     pushad
     push esi
@@ -94,6 +145,8 @@ void __declspec(naked) __cdecl AllowRectangleSelectionCandidate() {
 
 bool AllInstalled(hook::MemoryAPI* memory) {
   return memory->HasHook(hook::kHpLocalSelectAllUnits) &&
+         memory->HasHook(hook::kHpLocalSelectAllUnitsSpawnedAction) &&
+         memory->HasHook(hook::kHpLocalSelectAllUnitsSpawnedSelect) &&
          memory->HasHook(hook::kHpLocalSelectAllUnitsRectangle);
 }
 
@@ -104,21 +157,32 @@ SelectAllUnits::SelectAllUnits(hook::MemoryAPI* memory) : memory_(memory) {
 }
 
 bool SelectAllUnits::SetEnabled(bool enabled) {
-  const bool had_selectable =
-      memory_->HasHook(hook::kHpLocalSelectAllUnits);
+  const bool had_selectable = memory_->HasHook(hook::kHpLocalSelectAllUnits);
+  const bool had_spawned_action =
+      memory_->HasHook(hook::kHpLocalSelectAllUnitsSpawnedAction);
+  const bool had_spawned_select =
+      memory_->HasHook(hook::kHpLocalSelectAllUnitsSpawnedSelect);
   const bool had_rectangle =
       memory_->HasHook(hook::kHpLocalSelectAllUnitsRectangle);
   bool ok = true;
   if (enabled) {
-    ok = memory_->HookJump(
-             hook::kHpLocalSelectAllUnits,
-             ReadSelectableForLocalSelection) &&
-         memory_->HookJump(
-             hook::kHpLocalSelectAllUnitsRectangle,
-             AllowRectangleSelectionCandidate);
+    ok = memory_->HookJump(hook::kHpLocalSelectAllUnits,
+                           ReadSelectableForLocalSelection) &&
+         memory_->HookJump(hook::kHpLocalSelectAllUnitsSpawnedAction,
+                           ReadSpawnedForLocalSelectionAction) &&
+         memory_->HookJump(hook::kHpLocalSelectAllUnitsSpawnedSelect,
+                           ReadSpawnedForObjectSelect) &&
+         memory_->HookJump(hook::kHpLocalSelectAllUnitsRectangle,
+                           AllowRectangleSelectionCandidate);
     if (!ok) {
       if (!had_selectable) {
         memory_->RestoreHook(hook::kHpLocalSelectAllUnits);
+      }
+      if (!had_spawned_action) {
+        memory_->RestoreHook(hook::kHpLocalSelectAllUnitsSpawnedAction);
+      }
+      if (!had_spawned_select) {
+        memory_->RestoreHook(hook::kHpLocalSelectAllUnitsSpawnedSelect);
       }
       if (!had_rectangle) {
         memory_->RestoreHook(hook::kHpLocalSelectAllUnitsRectangle);
@@ -127,19 +191,30 @@ bool SelectAllUnits::SetEnabled(bool enabled) {
   } else {
     const bool selectable_ok =
         memory_->RestoreHook(hook::kHpLocalSelectAllUnits);
+    const bool spawned_action_ok =
+        memory_->RestoreHook(hook::kHpLocalSelectAllUnitsSpawnedAction);
+    const bool spawned_select_ok =
+        memory_->RestoreHook(hook::kHpLocalSelectAllUnitsSpawnedSelect);
     const bool rectangle_ok =
         memory_->RestoreHook(hook::kHpLocalSelectAllUnitsRectangle);
-    ok = selectable_ok && rectangle_ok;
+    ok =
+        selectable_ok && spawned_action_ok && spawned_select_ok && rectangle_ok;
     if (!ok) {
       if (had_selectable) {
-        memory_->HookJump(
-            hook::kHpLocalSelectAllUnits,
-            ReadSelectableForLocalSelection);
+        memory_->HookJump(hook::kHpLocalSelectAllUnits,
+                          ReadSelectableForLocalSelection);
+      }
+      if (had_spawned_action) {
+        memory_->HookJump(hook::kHpLocalSelectAllUnitsSpawnedAction,
+                          ReadSpawnedForLocalSelectionAction);
+      }
+      if (had_spawned_select) {
+        memory_->HookJump(hook::kHpLocalSelectAllUnitsSpawnedSelect,
+                          ReadSpawnedForObjectSelect);
       }
       if (had_rectangle) {
-        memory_->HookJump(
-            hook::kHpLocalSelectAllUnitsRectangle,
-            AllowRectangleSelectionCandidate);
+        memory_->HookJump(hook::kHpLocalSelectAllUnitsRectangle,
+                          AllowRectangleSelectionCandidate);
       }
     }
   }

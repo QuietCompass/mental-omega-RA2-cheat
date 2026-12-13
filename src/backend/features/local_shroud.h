@@ -1,7 +1,7 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
-#include <unordered_map>
 
 namespace yrpp {
 class TechnoTypeClass;
@@ -13,13 +13,29 @@ class MemoryAPI;
 
 namespace yrtr::backend::features {
 
-// Combines the presentation-only shroud renderer patch with local click and
-// force-attack paths plus special-mover destination permission. These must
-// always be enabled or disabled as one feature.
+namespace support {
+
+// Reject out-of-range coordinates before converting to short or looking up
+// a cell. Ares can also supply the game's shared invalid-cell placeholder.
+constexpr int CellIndex(int x, int y, int capacity) noexcept {
+  constexpr int side = 512;
+  if (x < 0 || y < 0 || x >= side * 256 || y >= side * 256) return -1;
+  const int i = (y / 256) * side + x / 256;
+  return i < capacity ? i : -1;
+}
+
+constexpr bool Shrouded(bool original, bool local, bool selected,
+                       bool legal, bool live_cell) noexcept {
+  return original && !(local && selected && legal && live_cell);
+}
+
+}  // namespace support
+
+// Combines presentation, local clicks, ground fire, special movement and
+// support targeting under Alt+G. Never writes unit, power or map data.
 class LocalShroud {
  public:
   explicit LocalShroud(hook::MemoryAPI* memory);
-  ~LocalShroud();
 
   bool SetEnabled(bool enabled, bool game_active);
   void Update(bool game_active);
@@ -27,27 +43,19 @@ class LocalShroud {
 
   bool enabled() const { return enabled_; }
   const std::string& target_id() const { return target_id_; }
-  yrpp::TechnoTypeClass* target_type() const { return target_type_; }
+  yrpp::TechnoTypeClass* target_type() const;
 
  private:
-  struct OriginalMovementState {
-    std::string id;
-    bool move_to_shroud;
-  };
-
-  void ApplySpecialMovement();
-  void RestoreSpecialMovement();
-  void ResetForScenarioIfNeeded();
-
   hook::MemoryAPI* memory_;
-  std::unordered_map<yrpp::TechnoTypeClass*, OriginalMovementState>
-      movement_originals_;
-  std::string scenario_file_;
-  int scenario_unique_id_ = 0;
-  bool scenario_initialized_ = false;
   bool enabled_ = false;
+  uint32_t support_base_ = 0;
   bool left_button_down_ = false;
-  yrpp::TechnoTypeClass* target_type_ = nullptr;
+  // Keep no object pointers across updates. The scenario token is compared
+  // only; a type must still match its current array slot and ID.
+  uintptr_t scenario_identity_ = 0;
+  std::string scenario_file_;
+  int last_frame_ = 0;
+  int target_index_ = -1;
   std::string target_id_;
 };
 

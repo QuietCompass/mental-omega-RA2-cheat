@@ -52,8 +52,11 @@ static void Init(HINSTANCE hInstance) {
   // Search configuration file at the same directory with the dll.
   CHECK(Config::Load(fs::canonical(fs::path(exe_path)).parent_path()));
   trainer = std::make_unique<Trainer>(Config::instance());
-  server =
-      std::make_unique<Server>(trainer.get(), Config::instance()->port());
+  if (Config::instance()->desktop_bridge()) {
+    server = std::make_unique<Server>(trainer.get(), Config::instance()->port());
+  } else {
+    LOG_F(INFO, "In-game controls only; desktop bridge disabled");
+  }
 }
 
 static void Update() {
@@ -66,16 +69,21 @@ static void Update() {
   static std::chrono::steady_clock::time_point last_ts =
       std::chrono::steady_clock::now();
   auto ts_now = std::chrono::steady_clock::now();
+  static auto last_interface = ts_now;
   int64_t delta_us =
       std::chrono::duration_cast<std::chrono::microseconds>(ts_now - last_ts)
           .count();
   double delta_sec = static_cast<double>(delta_us) / 1e6;
-  if (delta_sec > 0.05) {
+  if (!trainer) return;
+  if (delta_sec >= 0.05) {
     last_ts = ts_now;
+    last_interface = ts_now;
     DCHECK_NOTNULL(trainer);
     trainer->Update(delta_sec);
-    DCHECK_NOTNULL(server);
-    server->Update();
+    if (server) server->Update();
+  } else if (ts_now - last_interface >= std::chrono::milliseconds(8)) {
+    last_interface = ts_now;
+    trainer->UpdateInterface();
   }
 }
 

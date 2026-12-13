@@ -17,6 +17,10 @@ namespace hook {
 
 class HandleGuard;
 
+#ifdef YRTR_INERT_HOOK_TEST
+uint8_t* TestImageBytes(uint32_t address, size_t size);
+#endif
+
 class MemoryAPI {
  public:
   static MemoryAPI* instance() { return inst_.get(); }

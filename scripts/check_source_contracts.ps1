@@ -127,6 +127,13 @@ if (-not $technologyUnlock.Contains(
 foreach ($requiredRefreshGuard in @(
     'kHpLocalTechRecheckCameos',
     'kHpLocalTechPreventUnlockedCameoRemoval',
+    'sidebar::InstallChecks',
+    'AresShouldRemoveCameo',
+    'kAresDrawItemsOperand',
+    'kAresRecheckItemsOperand',
+    'kAresRecheckCountOperand',
+    'view->Observe(sidebar_items_)',
+    'sidebar_retry_ticks_',
     'EnsureRetainedCameos',
     'CaptureBuildableSidebarTechnology',
     'locked_ids_')) {
@@ -155,19 +162,28 @@ if ($technologyUnlock.Contains('milliseconds(250)') -or
     $technologyUnlock.Contains('RestoreCameos')) {
   throw 'Technology unlock must not restore cameos with the former 250 ms polling loop.'
 }
+$sidebarSource = Get-Content -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\sidebar_cameos.h') -Raw -Encoding UTF8
+if (-not $sidebarSource.Contains('v.count != count') -or
+    -not $sidebarSource.Contains('v.capacity < count') -or
+    -not $sidebarSource.Contains('after->Find(key)') -or
+    -not $sidebarSource.Contains('memory.RestoreHook(checks[0])') -or
+    $technologyUnlock.Contains('sidebar->Tabs[tab].CameoCount >=')) {
+  throw 'Dynamic sidebar validation, native insert verification or rollback missing.'
+}
 foreach ($forbiddenFactoryMutation in @(
     'SetFactoryForObject',
     'RemoveOneFromQueue',
     'AbandonProduction',
     'DemandProduction')) {
-  if ($technologyUnlock.Contains($forbiddenFactoryMutation)) {
+  if (($technologyUnlock + $sidebarSource).Contains($forbiddenFactoryMutation)) {
     throw "Technology unlock must not mutate production factories: $forbiddenFactoryMutation"
   }
 }
 foreach ($currentFactoryAssignment in @(
     'CurrentFactory\s*=',
     'CurrentFactory\s*\+=')) {
-  if ([regex]::IsMatch($technologyUnlock, $currentFactoryAssignment)) {
+  if ([regex]::IsMatch(($technologyUnlock + $sidebarSource), $currentFactoryAssignment)) {
     throw "Technology unlock must not rebind BuildType::CurrentFactory: $currentFactoryAssignment"
   }
 }
@@ -175,14 +191,21 @@ foreach ($currentFactoryAssignment in @(
 if ([regex]::IsMatch($selectAllUnits, '->Selectable\s*=')) {
   throw 'Local selection must not mutate synchronized runtime type definitions.'
 }
+if ([regex]::IsMatch($selectAllUnits, '->Spawned\s*=')) {
+  throw 'Local selection must not mutate the runtime Spawned instance flag.'
+}
 foreach ($requiredLocalSelectionGuard in @(
     'kHpLocalSelectAllUnits',
+    'kHpLocalSelectAllUnitsSpawnedAction',
+    'kHpLocalSelectAllUnitsSpawnedSelect',
     'kHpLocalSelectAllUnitsRectangle',
     'AbstractFlags::Foot',
     'IsUnitSelectionCandidate',
     'buildings, targeting and simulation callers retain',
     'call dword ptr [eax + 13Ch]',
     'ObjectClass::Select',
+    'DisplayClass::DecideAction',
+    'instance-only Spawned byte',
     'Tactical rectangle selection',
     'CanBeSelectedNow')) {
   if (-not $selectAllUnits.Contains($requiredLocalSelectionGuard)) {
@@ -349,11 +372,18 @@ if (-not $catalog.Contains("protocolLabel: 'ProxyUnitControl'") -or
 foreach ($requiredAircraftRecallGuard in @(
     'AircraftClass::Array',
     'HouseClass::CurrentPlayer',
+    'IsActiveParadropTransport',
+    'Category::AirLift',
+    'aircraft->HasPassengers',
+    'Mission::ParadropApproach',
+    'Mission::ParadropOverfly',
     '!owner->IsNeutral()',
     '!owner->IsControlledByCurrentPlayer()',
     '!current->IsAlliedWith(owner)',
     'aircraft->IsOnMap',
     'aircraft->Owner->ArrayIndex',
+    'HasEventCapacity',
+    'EventType::IDLE',
     'EventType::DEPLOY',
     'EventClass::AddEvent')) {
   if (-not $aircraftRecall.Contains($requiredAircraftRecallGuard)) {
@@ -378,6 +408,194 @@ if (-not $backendSession.Contains("type: 'recall_enemy_aircraft'") -or
     -not $frontendMain.Contains('recallEnemyAircraft') -or
     -not $frontendIndex.Contains('id="recall-enemy-aircraft"')) {
   throw 'Desktop client is missing the one-shot enemy-aircraft recall action.'
+}
+
+$inspectionSources = foreach ($module in @(
+    'inspection', 'inspection_text', 'live_inspection', 'tech_catalog')) {
+  Get-Content -Raw -Encoding UTF8 -LiteralPath (
+    Join-Path $repoRoot "src\backend\features\$module.cc")
+}
+$inspection = $inspectionSources -join [Environment]::NewLine
+$statusReader = [regex]::Match(
+  $technologyUnlock, '(?ms)^void TechnologyUnlock::Inspect\(.*?^}').Value
+if (-not $statusReader.Contains('player->CanBuild(') -or
+    -not $inspection.Contains('frame < last_frame_') -or
+    -not $inspection.Contains('catalog_.reset()') -or
+    -not $inspection.Contains('factory->Owner != player') -or
+    -not $inspection.Contains('ObjectClass::CurrentObjects') -or
+    -not $inspection.Contains('LoadINIFile(scenario->FileName)')) {
+  throw 'Inspection must scope live data to the current match, selection and house.'
+}
+if (($inspection + $statusReader) -match (
+    'HookJump|WriteMemory|AddEvent\(|QueueMission|ForceMission|SetOwningHouse|' +
+    'DemandProduction|CompletedProduction|AbandonProduction|SetDestination|' +
+    'SetTarget|UnselectAll|(?:->|::)(?:Owner|Owners|Health|CurrentPlayer|' +
+    'Mission|PowerOutput|PowerDrain|Balance|IsSuspended)\s*=(?!=)')) {
+  throw 'Inspection cannot install hooks, enqueue commands or write gameplay state.'
+}
+foreach ($view in @('selection', 'catalog', 'production')) {
+  if (-not $frontendIndex.Contains('data-view="' + $view + '"') -or
+      -not $inspection.Contains('request.view == "' + $view + '"')) {
+    throw "Missing inspection view: $view"
+  }
+}
+if (-not $backendSession.Contains("type: 'inspect'") -or
+    -not $model.Contains('state.inspection_version = 1;') -or
+    -not $frontendMain.Contains('capture-selection')) {
+  throw 'Desktop inspection capability or snapshot handler is missing.'
+}
+
+$trainerSource = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\hook\trainer.cc')
+$techActionSource = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\protocol\tech_action.h')
+if (-not $inspection.Contains('ReadMapCounts()') -or
+    -not $trainerSource.Contains('request.epoch != inspection_.epoch()') -or
+    -not $trainerSource.Contains('inspection_.HasCatalogId(request.id)') -or
+    -not $techActionSource.Contains('TechActionExpired') -or
+    -not $technologyUnlock.Contains('ensure_source(catalog_ids_)') -or
+    -not $technologyUnlock.Contains('catalog_ids_.clear()') -or
+    -not $technologyUnlock.Contains('Relock(removed, true)') -or
+    -not $backendSession.Contains("type: 'unlock_tech'") -or
+    -not $frontendMain.Contains('onGameShortcuts')) {
+  throw 'Catalog unlock requires current-session validation and independent retirement.'
+}
+
+$shroud = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\local_shroud.cc')
+$overlay = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\game_overlay.cc')
+$menu = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\overlay_menu.cc')
+$placement = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\build_anywhere.cc')
+if (-not $placement.Contains('kHpBuildAnywhereAdjacency') -or
+    -not $placement.Contains('kHpBuildFootprintShroud') -or
+    -not $placement.Contains('kHpBuildPreviewShroud') -or
+    -not $placement.Contains('RestoreHook') -or
+    $placement -match 'kHpLocalClearShroud|kHpLocalShroudInteraction|->(Unshroud|Reveal|SetOwner)|WriteMemory|SetDestination|SetMission') {
+  throw 'Building placement needs independent UI checks with native terrain and fog data intact.'
+}
+if ($shroud -match '(?:->|\.)MoveToShroud\s*=(?!=)' -or
+    $shroud -match '->(SetDestination|QueueMission|ForceMission|MoveTo)\s*\(' -or
+    -not $shroud.Contains('AllowsShroudedClick(') -or
+    -not $shroud.Contains('action == yrpp::Action::Move') -or
+    -not $shroud.Contains('{hook::kHpShroudMoveClick, CheckSpecialMoveClick}') -or
+    -not $shroud.Contains('AllowsShroudedMove(type->MoveToShroud') -or
+    -not $shroud.Contains('{hook::kHpShroudSpecialMove, AllowSpecialShroudMove}') -or
+    -not $shroud.Contains('memory_->RestoreHook(item.point)') -or
+    -not $shroud.Contains('change(*changed[--count], !enabled)') -or
+    $forceInput.Contains('[ecx + 0x80]') -or
+    $hiddenUnitDisplay -match '->(CloakState|Disguise|Owner|Health)\s*=(?!=)' -or
+    $technologyUnlock.Contains('scenario->UniqueID')) {
+  throw 'Local visuals must not change synchronized type, unit or team state.'
+}
+if (!$shroud.Contains('hook::AresSupportContext(base)') -or
+    !$shroud.Contains('hook::AresSupportChecks(support_base_)') -or
+    !$shroud.Contains('map->IsLocationShrouded(*where)') -or
+    !$shroud.Contains('map->CoordinatesLegal(pos)') -or
+    !$shroud.Contains('support::Shrouded(native, local, active') -or
+    !$shroud.Contains('hook::kAresSupportCursorVisible') -or
+    $shroud -match '->(Launch|ClickFire|Reveal|Unshroud|SetTarget|SetOnHold|SetCharge)\(|AddEvent\(|WriteMemory|->(CurrentSWTypeIndex|IsCharged|CloakState|Health|Owner)\s*=(?!=)|FireIntoShroud\s*=') {
+  throw 'Support targeting must stay in the local Ares mouse path.'
+}
+Write-Output '[OK] Support targeting retains native cell and power checks under Alt+G.'
+$canvas = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\overlay_canvas.cc')
+$gameLoop = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\hook\game_loop.cc')
+$runtimeConfig = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'scripts\ra2_trainer_backend_mental_omega.toml')
+if (-not $gameLoop.Contains('if (Config::instance()->desktop_bridge())') -or
+    -not $gameLoop.Contains('if (server) server->Update();') -or
+    -not $runtimeConfig.Contains('desktop_bridge = false')) {
+  throw 'The in-game release must work without a desktop process or socket.'
+}
+if (-not $overlay.Contains('messages->Draw();') -or
+    -not $overlay.Contains('DSurface::Composite') -or
+    -not $overlay.Contains('RestoreHook(hook::kHpGameOverlay)') -or
+    -not $overlay.Contains('RemoveWindowSubclass') -or
+    -not $overlay.Contains('WM_IME_COMPOSITION') -or
+    -not $menu.Contains('IndexCatalog()') -or
+    -not $menu.Contains('Mission(unit.mission)') -or
+    -not $menu.Contains('unit.garrison_capacity') -or
+    -not $menu.Contains('factory.kind == "building"') -or
+    -not $technologyUnlock.Contains('yrpp::SessionClass::IsSingleplayer()') -or
+    -not $technologyUnlock.Contains('SidebarChanged()') -or
+    -not $hiddenUnitDisplay.Contains('kHpInfantryShapeVisual') -or
+    -not $hiddenUnitDisplay.Contains('body.HVA->FrameCount > 0') -or
+    -not $hiddenUnitDisplay.Contains('kBytesUnitVoxelDrawEpilogue') -or
+    -not $menu.Contains('case Control::Action:') -or
+    -not $menu.Contains('case Control::Choice:') -or
+    -not $overlay.Contains('menu.frame().Pick(') -or
+    -not $overlay.Contains('placement.Resize(') -or
+    -not $gameLoop.Contains('trainer->UpdateInterface()') -or
+    $menu.Contains('option.technology') -or
+    ($overlay + $menu + $canvas) -match 'CreateWindow|SetForegroundWindow|RegisterHotKey|AddEvent\(|WriteMemory|QueueMission|SetOwningHouse|->Owner\s*=(?!=)|CurrentPlayer\s*=(?!=)') {
+  throw 'In-game rendering, inspection or native production validation contract failed.'
+}
+$hiddenClick = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\hidden_click.cc')
+$hiddenRules = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\hidden_click.h')
+if ($enumByName['HiddenUnitDisplay'] -ne 38 -or
+    ([regex]::Matches($menu, "'H',\s*L`"[^`"]+`",\s*FnLabel::kHiddenUnitDisplay")).Count -ne 1 -or
+    !$hiddenUnitDisplay.Contains('kHpHiddenRelease') -or
+    !$hiddenUnitDisplay.Contains('kHpHiddenCellAction') -or
+    !$hiddenUnitDisplay.Contains('kHpHiddenForceKey') -or
+    !$hiddenUnitDisplay.Contains('BindListener(enabled_)') -or
+    ($hiddenClick + $hiddenRules) -match 'SetEnabled\(|HookJump\(|HookCall\(' -or
+    $overlay.Contains('SyncClicks(')) {
+  throw 'Alt+H must use one display and interaction transaction on protocol ID 38.'
+}
+Write-Output '[OK] Single Alt+H feature owns both drawing and local mouse handling.'
+if (!$hiddenClick.Contains('d.DraggingRectangle') -or
+    !$hiddenClick.Contains('yrpp::VisualType::Hidden') -or
+    !$hiddenClick.Contains('native && native != unit') -or
+    !$hiddenClick.Contains('player->IsAlliedWith(owner)') -or
+    !$hiddenClick.Contains('ForceCell scope(') -or
+    !$hiddenClick.Contains('MouseOverCell(&pos, false, false) == Action::Attack') -or
+    !$hiddenClick.Contains('release(display, &center, &pos, nullptr, Action::Attack, extra)') -or
+    !$hiddenClick.Contains('source->CellClickedAction(action, pos, alternate, flag)') -or
+    !$hiddenRules.Contains('own && selected && attack && requested == actual') -or
+    !$hiddenRules.Contains('~ForceCell() { current = prior_; }') -or
+    !$overlay.Contains('ReadHiddenPreview(*preview, epoch)') -or
+    !$inspection.Contains('unit->UniqueID != pick.unit') -or
+    !$inspection.Contains('pick.epoch') -or
+    ($hiddenClick + $hiddenRules) -match 'SetKeyboardState|SendInput|keybd_event|SetCursorPos|AddEvent\(|WriteMemory|QueueMission|SetMission|SetTarget\(|SetDestination\(|SetOwningHouse|->Select\(|->(CloakState|Disguise|Target|IsSelected|Owner|Health|CurrentMission)\s*=(?!=)') {
+  throw 'Hidden clicks must preserve native selection and only relay verified ground actions.'
+}
+Write-Output '[OK] Cloaked previews are local and converted clicks use one scoped native cell action.'
+$intent = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\intent_lines.cc')
+$painter = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\intent_painter.cc')
+$intentRules = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\intent_lines.h')
+if (($intent + $intentRules) -match '(?:->|\.)\s*(?:ID|UIName|Name)\b|\bSiegeType\b|\.ini\b|_strnicmp' -or
+    !$intent.Contains('yrpp::Category::LRFS') -or
+    !$intent.Contains('type.GetWeapon(i, elite)') -or
+    !$intent.Contains('types_.contains(form)') -or
+    !$intent.Contains('shots_.contains(shot)') -or
+    !$intent.Contains('effects_.contains(effect)') -or
+    !$intent.Contains('GroundRoles roles(valid)') -or
+    !$intent.Contains('intent::SiegeSlotMatches(') -or
+    !$intentRules.Contains('unit.range > kLongRange')) {
+  throw 'Siege classification must use current scenario data without name or ID lookups.'
+}
+if ($enumByName['EnemyIntentLines'] -ne 43 -or
+    !$defaultByName.ContainsKey('EnemyIntentLines') -or $defaultByName['EnemyIntentLines'] -or
+    !$defaultByName['HiddenUnitDisplay'] -or !$overlay.Contains('self->intents.Draw(') -or
+    !$intent.Contains('player->IsAlliedWith(house)') -or
+    !$intent.Contains('yrpp::DSurface::ViewBounds') -or
+    !$intent.Contains('unit->Target') -or !$intent.Contains('->Destination') -or
+    ($intent + $painter) -match 'HookJump|HookCall|AddEvent\(|WriteMemory|QueueMission|SetDestination\(|SetTarget\(|SetOwningHouse|PsychicDetectionRadius|->(Owner|Target|Destination|CurrentMission|Health)\s*=(?!=)') {
+  throw 'Enemy intents must stay a separate, read-only display with stable defaults.'
+}
+foreach ($key in @('G','H','M','S','B','D','R','C','F','U','J','T','L','V','A','N','Y','O')) {
+  if ($menu -notmatch ("(?m)\{'" + $key + "', [^\r\n]*\}")) {
+    throw "Missing game shortcut for Alt+$key"
+  }
 }
 
 $cmakeVersionMatch = [regex]::Match(
@@ -412,8 +630,8 @@ $productVersions = @(
 if (@($productVersions | Select-Object -Unique).Count -ne 1) {
   throw "Product versions differ: $($productVersions -join ', ')"
 }
-if ($productVersions[0] -ne '7.24.5') {
-  throw "Unexpected product version: $($productVersions[0]); expected 7.24.5"
+if ($productVersions[0] -ne '7.31.4') {
+  throw "Unexpected product version: $($productVersions[0]); expected 7.31.4"
 }
 foreach ($placeholder in @(
     '@PROJECT_VERSION_MAJOR@',
@@ -433,6 +651,9 @@ Write-Output (
   'rebinding production factories.'
 )
 Write-Output '[OK] Faction technology adds only current-map explicit Owner types.'
+Write-Output '[OK] Placement checks are independent of shroud display. Local move clicks preserve the native type.'
+Write-Output '[OK] Enemy intent lines use a separate read-only overlay. Hidden unit drawing defaults on.'
+Write-Output '[OK] Siege filtering uses verified live definitions, without a roster or map path.'
 Write-Output '[OK] Unit selection uses UI-only hooks without mutating runtime types.'
 Write-Output '[OK] Narrative input unlock covers trigger, team-script and follow camera paths.'
 Write-Output '[OK] Hidden infantry uses a filtered post-Ground native SHP pass.'
@@ -440,7 +661,8 @@ Write-Output '[OK] Disguise drawing corrects only Ares-selected disguise art aft
 Write-Output '[OK] House control switches only the validated local CurrentPlayer pointer.'
 Write-Output '[OK] Garrison repair changes only local repair-mode eligibility.'
 Write-Output '[OK] Unit proxy changes only verified selection/action and event-sender paths.'
-Write-Output '[OK] Aircraft recall queues only owner-authored native DEPLOY events.'
+Write-Output '[OK] Aircraft recall queues only owner-authored native IDLE/DEPLOY events.'
+Write-Output '[OK] Inspection reads are separate from explicit, session-scoped technology actions.'
 Write-Output (
   '[OK] CMake, backend, Cargo, Tauri and Python bootstrap use product ' +
   "version $($productVersions[0])."

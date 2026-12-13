@@ -1,5 +1,7 @@
 #include "protocol/server.h"
 
+#include <chrono>
+
 #include "base/logging.h"
 #include "base/thread.h"
 #include "nlohmann/json.hpp"
@@ -66,16 +68,26 @@ void Server::Stop() {
 void Server::Update() {
   DCHECK(IsWithinGameLoopThread());
   game_loop_ch_.ExecuteTasks();
+  InspectionQueue pending;
+  {
+    std::lock_guard lock(inspection_mutex_);
+    pending.swap(inspections_);
+  }
+  for (const auto& [hdl, request] : pending) {
+    if (!hdl.expired()) ReadInspection(hdl, request);
+  }
 }
 
 void Server::OnOpenConn(websocketpp::connection_hdl hdl) {
   DCHECK(IsWithinNetThread());
-  conns_.insert(hdl);
+  conns_.emplace(hdl, std::make_shared<OpenClient>());
 }
 
 void Server::OnCloseConn(websocketpp::connection_hdl hdl) {
   DCHECK(IsWithinNetThread());
   conns_.erase(hdl);
+  std::lock_guard lock(inspection_mutex_);
+  inspections_.erase(hdl);
 }
 
 void Server::OnMessage(WebsocketServer& /*svr*/,
@@ -89,6 +101,15 @@ void Server::OnMessage(WebsocketServer& /*svr*/,
     std::string type = raw_data.at("type");
     if (type == "get_state") {
       OnGetStateEvent(hdl);
+    } else if (type == "inspect") {
+      if (auto request = ParseInspectionRequest(raw_data)) {
+        std::lock_guard lock(inspection_mutex_);
+        inspections_.insert_or_assign(hdl, std::move(*request));
+      }
+    } else if (type == "unlock_tech") {
+      if (auto request = ParseTechAction(raw_data)) {
+        OnTechAction(hdl, std::move(*request));
+      }
     } else if (type == "checkbox") {
       OnPostCheckboxEvent(ParseCheckboxEvent(raw_data));
     } else if (type == "control_house") {
@@ -106,12 +127,14 @@ void Server::OnMessage(WebsocketServer& /*svr*/,
 
 void Server::OnStateUpdated(State state) {
   DCHECK(IsWithinGameLoopThread());
-  boost::asio::dispatch(svr_.get_io_service(), [this, state = state]() {
+  boost::asio::dispatch(svr_.get_io_service(), [this, state = std::move(state)]() mutable {
     DCHECK(IsWithinNetThread());
-    // Broadcast state to clients.
-    for (auto conn : conns_) {
-      State state_copy = state;
-      SendState(std::move(state_copy), conn);
+    if (conns_.empty()) return;
+    try {
+      const auto message = MakeGetStateEvent(std::move(state));
+      for (const auto& client : conns_) SendText(client.first, message);
+    } catch (const std::exception& e) {
+      LOG_F(ERROR, "State broadcast failed error={}", e.what());
     }
   });
 }
@@ -130,17 +153,81 @@ void Server::OnGetStateEvent(websocketpp::connection_hdl hdl) {
   });
 }
 
-void Server::SendState(State&& state, websocketpp::connection_hdl hdl) {
+void Server::OnTechAction(websocketpp::connection_hdl hdl, TechAction request) {
   DCHECK(IsWithinNetThread());
-  if (hdl.expired()) [[unlikely]] {
-    conns_.erase(hdl);
-    return;
+  const auto it = conns_.find(hdl);
+  if (it == conns_.end()) return;
+  const std::weak_ptr<OpenClient> client = it->second;
+  const auto received = std::chrono::steady_clock::now();
+  game_loop_ch_.ExecuteOrScheduleTask(
+      [this, hdl, client, received, request = std::move(request)] {
+        DCHECK(IsWithinGameLoopThread());
+        if (client.expired() || hdl.expired()) return;
+        auto result = TechActionResult::For(request);
+        if (TechActionExpired(std::chrono::steady_clock::now() - received)) {
+          result.reason = "expired";
+        } else {
+          try {
+            result = trainer_->OnTechAction(request);
+          } catch (const std::exception& e) {
+            LOG_F(ERROR, "Tech action failed serial={} error={}",
+                  request.serial, e.what());
+            result.reason = "error";
+          }
+        }
+        // Queue the private acknowledgement first. Other clients receive only
+        // the updated state, never another client's action or serial number.
+        const bool publish = result.ok;
+        boost::asio::dispatch(svr_.get_io_service(),
+            [this, hdl, client, result = std::move(result)] {
+              if (client.expired()) return;
+              try {
+                SendText(hdl, MakeTechActionResult(result));
+              } catch (const std::exception& e) {
+                LOG_F(ERROR, "Tech reply failed serial={} error={}",
+                      result.serial, e.what());
+              }
+            });
+        if (publish) OnStateUpdated(trainer_->state());
+      });
+}
+
+void Server::ReadInspection(websocketpp::connection_hdl hdl,
+                            const InspectionRequest& request) {
+  DCHECK(IsWithinGameLoopThread());
+  InspectionReply reply;
+  try {
+    reply = trainer_->Inspect(request);
+  } catch (const std::exception& e) {
+    LOG_F(ERROR, "Inspection read failed view={} serial={} error={}",
+          request.view, request.serial, e.what());
+    reply.serial = request.serial;
+    reply.view = request.view;
   }
-  std::string data = MakeGetStateEvent(std::move(state));
+  boost::asio::dispatch(svr_.get_io_service(),
+      [this, hdl, reply = std::move(reply)] {
+        if (hdl.expired()) return;
+        try {
+          SendText(hdl, MakeInspectionReply(reply));
+        } catch (const std::exception& e) {
+          LOG_F(ERROR, "Inspection reply failed view={} serial={} error={}",
+                reply.view, reply.serial, e.what());
+        }
+      });
+}
+
+void Server::SendState(State&& state, websocketpp::connection_hdl hdl) {
+  SendText(hdl, MakeGetStateEvent(std::move(state)));
+}
+
+void Server::SendText(websocketpp::connection_hdl hdl, const std::string& data) {
+  DCHECK(IsWithinNetThread());
+  // OnCloseConn owns removal. A broadcast may be iterating conns_ here.
+  if (hdl.expired()) [[unlikely]] return;
   websocketpp::lib::error_code ec;
   svr_.send(hdl, data, websocketpp::frame::opcode::value::text, ec);
   if (ec) {
-    LOG_F(ERROR, "Failed to send state data with error=[{}]{}", ec.value(),
+    LOG_F(ERROR, "Failed to send client data with error=[{}]{}", ec.value(),
           ec.message());
   }
 }

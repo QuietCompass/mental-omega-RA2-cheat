@@ -5,17 +5,65 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Mental Omega 本地辅助</title>
     <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="inspection_panels.css">
   </head>
   <body>
     <main>
       <section class="status-card" aria-live="polite">
         <span id="status-dot" class="status-dot"></span>
-        <div>
+        <div class="connection">
           <h1 id="status-title">正在检测 Mental Omega</h1>
           <p id="status-detail">游戏未启动时也可以预先选择本次会话的功能</p>
         </div>
+        <div class="window-tools" hidden>
+          <button id="compact" type="button" aria-pressed="false" title="切换小窗，保留原窗口尺寸">小窗</button>
+          <button id="pinned" type="button" aria-pressed="false" title="置顶适用于窗口化和无边框游戏">置顶</button>
+        </div>
+      </section>
+      <p id="window-feedback" role="status" hidden></p>
+
+      <nav class="sections" aria-label="功能导航">
+        <button type="button" data-view="home" aria-current="page">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h5m4 0h9M3 17h9m4 0h5"/><circle cx="10" cy="7" r="2.5"/><circle cx="14" cy="17" r="2.5"/></svg>
+          常用功能
+        </button>
+        <button type="button" data-view="selection">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8V3h5m8 0h5v5m0 8v5h-5m-8 0H3v-5"/><circle cx="12" cy="12" r="4"/></svg>
+          单位详情
+        </button>
+        <button type="button" data-view="catalog">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>
+          科技库
+        </button>
+        <button type="button" data-view="production">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4v16h18M8 15v-5m5 5V5m5 10v-3"/></svg>
+          生产监控
+        </button>
+      </nav>
+      <p id="tech-feedback" role="status" hidden></p>
+
+      <section id="inspection" hidden>
+        <header class="view-heading">
+          <div>
+            <h2 id="view-title"></h2>
+            <p id="view-context"></p>
+          </div>
+          <button id="inspect-refresh" type="button">刷新</button>
+        </header>
+        <div id="view-empty" role="status"></div>
+        <div id="view-body"></div>
       </section>
 
+      <div id="home">
+      <details class="window-help">
+        <summary>快捷键与小窗使用指南</summary>
+        <p id="overlay-help" hidden></p>
+        <p id="unlock-help" hidden></p>
+        <p id="capture-help" hidden><kbd>Ctrl + Alt + U</kbd> 在游戏中固定所选单位的快照，不切换窗口。</p>
+        <p id="summon-help" hidden><kbd>Ctrl + Alt + 空格</kbd> 呼出客户端，聚焦时再按一次收起。</p>
+        <p>独占全屏可能遮住置顶窗口。可用 Alt + Tab 切出查看。窗口化或无边框模式下，可开启小窗和置顶，拖到屏幕边缘。</p>
+        <p>在客户端按 Ctrl + 1 至 4 切换页面。换局或断开连接会清除快照。</p>
+      </details>
       <section class="feature-card">
         <header>
           <h2>本地功能</h2>
@@ -26,28 +74,26 @@
              class="proxy-control-warning"
              role="status"
              hidden>
-          <strong>单位代理控制已验证</strong>
-          <span id="proxy-control-warning-text">
-            已验证移动和其他战场命令路径，不改变 CurrentPlayer。
-          </span>
+          <strong>实验性单位代理控制 · 不保证联机同步</strong>
+          <span id="proxy-control-warning-text"></span>
         </div>
       </section>
 
       <section class="aircraft-command-card">
         <header>
           <div>
-            <h2>敌军飞机返航</h2>
-            <span>一次性原生部署命令</span>
+            <h2>飞机返航 / 运输机投送</h2>
+            <span>一次性原生停止与部署命令</span>
           </div>
         </header>
         <div class="aircraft-command-body">
           <button id="recall-enemy-aircraft" type="button" disabled>
-            让所有敌军飞机返航 / 部署
+            让敌机返航 / 运输机就地投送
           </button>
           <p id="aircraft-recall-status">进入有效对局后可用</p>
           <p class="aircraft-command-note">
-            战斗机等会尝试返航；运输机按原生行为可能就地空降。盟军、中立、
-            已销毁及不在地图中的飞机不会收到命令。
+            敌军战斗机会尝试返航；活动中的中立空降运输机会先停止既定航线，
+            再尝试就地投送。盟军、已销毁及不在地图中的飞机不会收到命令。
           </p>
         </div>
       </section>
@@ -83,8 +129,9 @@
       </section>
 
       <p class="footnote">
-        重新启动游戏后，随意建筑、剧情输入、本地隐藏迷雾和所有单位可选择默认开启。
+        重新启动游戏后，随意建筑、剧情输入、本地隐藏迷雾、隐身绘制和所有单位可选择默认开启。
       </p>
+      </div>
       <p class="version-line">
         Mental Omega Local Assist <span id="app-version">v—</span>
       </p>

@@ -11,16 +11,143 @@
 
 body {
   margin: 0;
-  min-width: 340px;
+  overflow-wrap: anywhere;
   background:
     radial-gradient(circle at 15% 0%, #26354b 0, transparent 34%),
     #101318;
 }
 
 main {
-  width: min(100%, 520px);
+  width: min(100%, 640px);
   margin: 0 auto;
   padding: 18px;
+}
+
+main.inspecting {
+  width: min(100%, 960px);
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.sections {
+  position: sticky;
+  top: 6px;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 4px;
+  margin-top: 12px;
+  background: #131923;
+  border: 1px solid #354053;
+  border-radius: 12px;
+  box-shadow: 0 5px 14px #070c1466;
+}
+
+.sections button,
+#inspect-refresh {
+  cursor: pointer;
+  min-height: 37px;
+  border-radius: 8px;
+  color: #aebccd;
+  background: transparent;
+  border: 1px solid transparent;
+  font: 600 13px "Segoe UI", "Microsoft YaHei UI", sans-serif;
+}
+
+.sections button {
+  display: flex;
+  gap: 6px;
+  padding: 4px 0;
+  align-items: center;
+  justify-content: center;
+}
+
+.sections svg {
+  stroke: currentColor;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  stroke-width: 1.75;
+  fill: none;
+  width: 17px;
+  height: 17px;
+}
+
+.sections button:hover,
+#inspect-refresh:enabled:hover {
+  background: #212d3c;
+  color: white;
+}
+
+.sections [aria-current="page"] {
+  background: #204065;
+  color: #e2f2ff;
+  border-color: #356598;
+}
+
+.view-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 18px 2px 12px;
+  gap: 8px;
+}
+
+.view-heading div { min-width: 0; }
+.view-heading h2 { margin: 0; font-size: 17px; }
+.view-heading p {
+  margin: 4px 0 0;
+  color: #a7b6c9;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+#inspect-refresh {
+  padding: 0 14px;
+  border-color: #385575;
+  color: #b7daff;
+  background: #1b2b3e;
+  flex-shrink: 0;
+}
+
+#inspect-refresh:disabled { opacity: .45; cursor: default; }
+#view-empty {
+  text-align: center;
+  padding: 36px 20px;
+  border: 1px dashed #38465a;
+  border-radius: 13px;
+  color: #b7c4d6;
+  background: #181e27;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+#view-empty .ip-unlock { margin-top: 10px; }
+
+#inspection + #home + .version-line { margin-top: 12px; }
+
+@media (max-width: 455px) {
+  main { padding: 12px; }
+  .sections button { font-size: 12px; gap: 4px; }
+  .sections svg { width: 14px; height: 14px; }
+}
+
+@media (max-width: 370px) {
+  .sections svg { display: none; }
+}
+
+@media (min-width: 680px) {
+  main.inspecting .status-card { padding-block: 12px; }
+  main.inspecting .connection {
+    display: flex;
+    gap: 16px;
+    align-items: center;
+  }
+  main.inspecting .status-card h1 { margin: 0; }
 }
 
 .status-card,
@@ -263,9 +390,9 @@ main {
 .proxy-control-warning {
   margin: 0;
   padding: 12px 16px;
-  border-top: 1px solid rgba(63, 114, 151, 0.45);
-  background: rgba(40, 91, 128, 0.12);
-  color: #a9cbe3;
+  border-top: 1px solid #7d6039;
+  background: #382b1f;
+  color: #ffda97;
   font-size: 11px;
   line-height: 1.55;
 }
@@ -281,7 +408,7 @@ main {
 
 .proxy-control-warning strong {
   margin-bottom: 3px;
-  color: #bfe2ff;
+  color: #ffe7bd;
   font-size: 12px;
 }
 
@@ -324,6 +451,8 @@ main {
 input:checked + .switch {
   background: #2587ed;
 }
+
+.feature-row:has(input:disabled) { cursor: default; opacity: .6; }
 
 input:checked + .switch::after {
   transform: translateX(16px);
@@ -374,4 +503,86 @@ input:checked + .switch::after {
 
 #app-version {
   font-variant-numeric: tabular-nums;
+}
+
+.window-tools {
+  flex: none;
+  margin-left: auto;
+  display: flex;
+  gap: 5px;
+}
+
+.window-tools button {
+  padding: 6px 9px;
+  border: 1px solid #3c4e64;
+  border-radius: 7px;
+  color: #bed1e4;
+  background: #1d2a39;
+  font: 12px "Microsoft YaHei UI", sans-serif;
+  cursor: pointer;
+}
+
+.window-tools button:hover,
+.window-tools [aria-pressed=true] {
+  border-color: #5484b5;
+  background: #22486d;
+  color: white;
+}
+
+.window-help {
+  color: #a7b6c9;
+  font-size: 12px;
+  line-height: 1.65;
+  margin: 12px 2px 0;
+}
+
+.window-help summary { cursor: pointer; color: #afcdf0; }
+.window-help p { margin: 6px 0; }
+.window-help kbd { color: #def; font-family: inherit; }
+#tech-feedback {
+  position: fixed;
+  z-index: 4;
+  inset: 9px 12px auto;
+  max-width: 440px;
+  margin: auto;
+  padding: 8px 12px;
+  font-size: 12px;
+  color: #bcffed;
+  border: 1px solid #336f62;
+  border-radius: 9px;
+  background: #173531;
+  box-shadow: 0 2px 14px #070c14aa;
+  pointer-events: none;
+}
+#tech-feedback.error { color: #ffda97; border-color: #785932; background: #382b1f; }
+.compact #tech-feedback { top: 7px; padding: 6px 10px; }
+#view-empty.stale,
+#window-feedback {
+  font-size: 12px;
+  padding: 6px;
+  margin-bottom: 8px;
+  color: #ffd496;
+  border-color: #73603e;
+}
+
+.compact main { padding: 7px; }
+.compact .status-card { padding: 5px 9px; gap: 8px; }
+.compact .status-card h1 { font-size: 12px; margin: 0; }
+.compact .status-dot { width: 8px; height: 8px; }
+.compact .sections { margin-top: 6px; padding: 2px; }
+.compact .sections button, .compact #inspect-refresh { min-height: 29px; }
+.compact .view-heading { margin: 6px 2px; }
+.compact .view-heading p { margin: 0; }
+.compact #status-detail, .compact #view-title, .compact .version-line { display: none; }
+.compact .window-tools button { padding: 4px 7px; }
+.compact .feature-row { padding: 7px 10px; min-height: 52px; }
+.compact .feature-title { font-size: 13px; }
+
+@media (max-width: 400px) {
+  .status-card { padding: 12px; gap: 9px; }
+  .status-card h1 { font-size: 13px; margin: 0; }
+  .status-dot { width: 8px; height: 8px; }
+  .window-tools button { padding-inline: 6px; font-size: 11px; }
+  .status-card p { display: none; }
+  .window-help { font-size: 11px; }
 }

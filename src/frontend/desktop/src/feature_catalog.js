@@ -17,15 +17,15 @@ export const FEATURES = Object.freeze([
     id: 32,
     protocolLabel: 'LocalClearShroud',
     name: '本地隐藏迷雾',
-    description: '隐藏迷雾，开放黑幕交互、特殊移动及对地强制攻击',
+    description: '隐藏迷雾，开放黑幕交互及对地强制攻击',
     defaultValue: true,
   },
   {
     id: 38,
     protocolLabel: 'HiddenUnitDisplay',
-    name: '隐身/钻地/伪装单位显示（测试）',
-    description: '绘制隐身和地下单位，并让幻影坦克等伪装载具显示真实原型',
-    defaultValue: false,
+    name: '隐身显示与交互',
+    description: '显示隐身、钻地和伪装单位。点击隐身敌军查看详情，选中己方单位后点击强攻所在格',
+    defaultValue: true,
   },
   {
     id: 9,
@@ -45,7 +45,7 @@ export const FEATURES = Object.freeze([
     id: 35,
     protocolLabel: 'UnlockSelectedTech',
     name: '解锁所选单位建造权限',
-    description: '添加所选类型建造权限；单机可用于 AI 替身类型',
+    description: '按首个所选单位的类型解锁，关闭统一撤销；科技库解锁独立保留',
     defaultValue: false,
   },
   {
@@ -72,8 +72,15 @@ export const FEATURES = Object.freeze([
   {
     id: 42,
     protocolLabel: 'ProxyUnitControl',
-    name: '单位代理控制',
-    description: '已验证：不切换阵营，以单位 Owner 发送移动、攻击等原生战场命令',
+    name: '实验性单位代理控制',
+    description: '不切换阵营，尝试以单位所属方发送移动、攻击等命令；联机可能不同步',
+    defaultValue: false,
+  },
+  {
+    id: 43,
+    protocolLabel: 'EnemyIntentLines',
+    name: '心灵意图线',
+    description: '显示敌方攻城、空军、海军及射程超过 10 格单位的攻击目标和移动目的地',
     defaultValue: false,
   },
 ]);

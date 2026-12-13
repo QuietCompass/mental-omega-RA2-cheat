@@ -1,5 +1,6 @@
 #include "backend/hook/trainer.h"
 
+#include <algorithm>
 #include <thread>
 
 #include "base/macro.h"
@@ -30,12 +31,14 @@ Trainer::Trainer(Config* config)
       build_anywhere_(memory_.get()),
       force_input_(memory_.get()),
       garrisoned_building_repair_(memory_.get()),
+      inspection_(config),
       local_shroud_(memory_.get()),
       hidden_unit_display_(memory_.get()),
       map_boundary_(memory_.get()),
       select_all_units_(memory_.get()),
       technology_unlock_(config, memory_.get()),
-      unit_proxy_control_(memory_.get()) {
+      unit_proxy_control_(memory_.get()),
+      overlay_(*memory_, *config, hidden_unit_display_) {
   CHECK_NOTNULL(config);
 
   // Defaults are installed silently. A failed installation updates the public
@@ -53,16 +56,31 @@ void Trainer::Update(double /*delta_seconds*/) {
   DCHECK(IsWithinGameLoopThread());
   const bool game_active = yrpp::Game::IsActive;
   force_input_.Update(game_active);
-  technology_unlock_.Update(game_active);
   local_shroud_.Update(game_active);
   if (house_control_.Update(game_active)) {
     SyncHouseControl();
   }
+  SyncTechnologySession();
+  technology_unlock_.Update(game_active && state_.tech_epoch != 0);
   SyncAircraftRecallAvailability(game_active);
-  if (local_shroud_.enabled() && game_active &&
-      local_shroud_.UpdateTarget()) {
-    SyncShroudTarget();
+  if (local_shroud_.enabled() && game_active && !overlay_.CapturesMouse()) {
+    local_shroud_.UpdateTarget();
   }
+  SyncShroudTarget();
+  if (overlay_.Update(*this, state_)) state_dirty_ = true;
+  PropagateStateIfDirty();
+}
+
+void Trainer::UpdateInterface() {
+  DCHECK(IsWithinGameLoopThread());
+  if (!overlay_.WantsFrame()) return;
+  // Validate a pending mouse/key action against the current match. The
+  // regular update remains responsible for production and world features.
+  if (overlay_.HasInput()) {
+    if (house_control_.Update(yrpp::Game::IsActive)) SyncHouseControl();
+    SyncTechnologySession();
+  }
+  if (overlay_.Update(*this, state_)) state_dirty_ = true;
   PropagateStateIfDirty();
 }
 
@@ -79,7 +97,48 @@ void Trainer::OnHouseControlEvent(uint32_t unique_id) {
   LOG_F(INFO, "House control event id={}", unique_id);
   house_control_.SetControlledHouse(unique_id, yrpp::Game::IsActive);
   SyncHouseControl();
+  SyncTechnologySession();
   PropagateStateIfDirty();
+}
+
+void Trainer::SyncTechnologySession() {
+  inspection_.Observe(house_control_.state().available);
+  if (state_.tech_epoch == inspection_.epoch()) return;
+  technology_unlock_.ResetSessionSources();
+  state_.tech_epoch = inspection_.epoch();
+  state_.catalog_unlocks.clear();
+  state_.ckbox_states.at(FnLabel::kUnlockSelectedTech).activate = false;
+  state_dirty_ = true;
+}
+
+TechActionResult Trainer::OnTechAction(const TechAction& request) {
+  DCHECK(IsWithinGameLoopThread());
+  auto result = TechActionResult::For(request);
+  if (!yrpp::Game::IsActive || !inspection_.epoch() ||
+      request.epoch != inspection_.epoch()) {
+    result.reason = "stale";
+    return result;
+  }
+  if (request.source == "catalog" && !inspection_.HasCatalogId(request.id)) {
+    result.reason = "not_found";
+    return result;
+  }
+  technology_unlock_.ApplyAction(result);
+  if (!result.ok) return result;
+  // The server publishes the updated state only after acknowledging the action.
+  if (request.source == "selection") {
+    state_.ckbox_states.at(FnLabel::kUnlockSelectedTech).activate = true;
+  } else {
+    auto& ids = state_.catalog_unlocks;
+    if (!request.enabled) std::erase(ids, result.id);
+    else if (!std::ranges::contains(ids, result.id)) ids.push_back(result.id);
+  }
+  return result;
+}
+
+InspectionReply Trainer::Inspect(const InspectionRequest& request) {
+  DCHECK(IsWithinGameLoopThread());
+  return inspection_.Read(request, technology_unlock_);
 }
 
 void Trainer::OnRecallEnemyAircraftEvent() {
@@ -119,6 +178,10 @@ void Trainer::ApplyFeatureState(FnLabel label, bool enabled) {
       break;
     case FnLabel::kProxyUnitControl:
       actual = unit_proxy_control_.SetEnabled(enabled);
+      break;
+    case FnLabel::kEnemyIntentLines:
+      // The in-game overlay samples this flag on the game thread.
+      actual = enabled;
       break;
     case FnLabel::kLocalClearShroud:
       actual = local_shroud_.SetEnabled(enabled, game_active);

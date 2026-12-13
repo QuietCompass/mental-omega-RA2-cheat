@@ -35,6 +35,10 @@ $lines.Add(
 $lines.Add('')
 $lines.Add('[ra2_trainer]')
 $lines.Add('port = 35271')
+$lines.Add('desktop_bridge = false')
+$lines.Add('# In-game UI only. Set overlay_key to "Home" or "" to change/disable it.')
+$lines.Add('overlay_key = "Insert"')
+$lines.Add('unlock_selection_shortcut = true')
 $lines.Add('')
 foreach ($line in Get-Content -LiteralPath $officialTechPath -Encoding UTF8) {
   $lines.Add($line)
