@@ -105,7 +105,8 @@ struct Painter {
 }  // namespace
 
 void Paint(std::span<uint16_t> surface, int stride, View v, Point camera,
-           bool rgb565, std::span<const Line> lines) noexcept {
+           bool rgb565, std::span<const Line> lines,
+           std::span<const Point> markers) noexcept {
   if (v.x < 0 || v.y < 0 || v.width <= 0 || v.height <= 0 ||
       stride <= 0 || stride > 32768 || v.width > stride - v.x ||
       v.height > 16384 - v.y ||
@@ -118,6 +119,22 @@ void Paint(std::span<uint16_t> surface, int stride, View v, Point camera,
                         v.y + v.height - 1, rgb(18, 30, 39),
                         rgb(56, 237, 229), rgb(255, 88, 74)};
   for (const auto& line : lines) painter.Draw(line, camera);
+  const auto green = rgb(92, 255, 126);
+  for (const auto& marker : markers) {
+    const int64_t cx = int64_t(marker.x) - camera.x + v.x;
+    const int64_t cy = int64_t(marker.y) - camera.y + v.y;
+    if (cx < v.x - 26 || cx >= v.x + v.width + 26 ||
+        cy < v.y - 14 || cy >= v.y + v.height + 14) continue;
+    const int x = static_cast<int>(cx), y = static_cast<int>(cy);
+    for (int dx = -24; dx <= 24; ++dx) {
+      const int dy = (24 - std::abs(dx)) / 2;
+      for (int side : {-1, 1}) {
+        painter.Dot(x + dx, y + side * (dy + 1), painter.shadow);
+        painter.Dot(x + dx, y + side * dy, green);
+        if (dy > 0) painter.Dot(x + dx, y + side * (dy - 1), green);
+      }
+    }
+  }
 }
 
 }  // namespace yrtr::backend::features::intent

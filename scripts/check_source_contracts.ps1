@@ -599,7 +599,7 @@ if ($enumByName['EnemyIntentLines'] -ne 43 -or
     ($intent + $painter) -match 'HookJump|HookCall|AddEvent\(|WriteMemory|QueueMission|SetDestination\(|SetTarget\(|SetOwningHouse|PsychicDetectionRadius|->(Owner|Target|Destination|CurrentMission|Health)\s*=(?!=)') {
   throw 'Enemy intents must stay a separate, read-only display with stable defaults.'
 }
-foreach ($key in @('G','H','M','S','B','D','R','C','F','U','J','V','A','N','Y','O')) {
+foreach ($key in @('G','H','M','S','B','D','R','C','F','U','J','V','A','E','N','Y','O')) {
   if ($menu -notmatch ("(?m)\{'" + $key + "', [^\r\n]*\}")) {
     throw "Missing game shortcut for Alt+$key"
   }
@@ -608,7 +608,27 @@ foreach ($key in @('G','H','M','S','B','D','R','C','F','U','J','V','A','N','Y','
 if ($menu -match "\{\s*'[LT]'\s*,") {
   throw 'Alt+L and Alt+T must stay unbound in the in-game menu.'
 }
-Write-Output '[OK] 16 in-game actions, retired shortcuts absent and automatic sidebar recovery intact.'
+$coast = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\coast_deployment.cc')
+$planner = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\coast_plan.cc')
+if (!$coast.Contains('unit->Owner != player') -or
+    !$coast.Contains('current.ids != selection_') -or
+    !$coast.Contains('Live(*InfantryClass::Array)') -or
+    !$coast.Contains('Live(*yrpp::InfantryTypeClass::Array)') -or
+    !$coast.Contains('unit->Type->Crushable') -or
+    !$planner.Contains('board.FrontRank(') -or
+    $coast -match '->(Crushable|Uncrushable|DeployedCrushable)\s*=(?!=)' -or
+    !$coast.Contains('IsClearToMove(') -or
+    !$coast.Contains('IsInSameZoneAsCoords(') -or
+    !$coast.Contains('yrpp::Mission::Move') -or
+    !$coast.Contains('yrpp::EventClass::AddEvent(event)') -or
+    !$coast.Contains('if (pending_)') -or !$overlay.Contains('coast.Release(') -or
+    ($coast + $planner) -match 'HookJump|HookCall|SetDestination\(|QueueMission|SetTarget\(|WriteMemory|SetOwningHouse|->(Owner|Location|Destination|Target|CurrentMission|Health)\s*=(?!=)' -or
+    $planner -match 'yrpp::|EventClass|\.ini\b') {
+  throw 'Coast deployment must be local selection planning and native move events only.'
+}
+Write-Output '[OK] 17 in-game actions, vehicle and infantry coast selection and native move events, retired shortcuts absent.'
 
 $cmakeVersionMatch = [regex]::Match(
   $cmake,
@@ -642,8 +662,8 @@ $productVersions = @(
 if (@($productVersions | Select-Object -Unique).Count -ne 1) {
   throw "Product versions differ: $($productVersions -join ', ')"
 }
-if ($productVersions[0] -ne '7.31.5') {
-  throw "Unexpected product version: $($productVersions[0]); expected 7.31.5"
+if ($productVersions[0] -ne '7.32.2') {
+  throw "Unexpected product version: $($productVersions[0]); expected 7.32.2"
 }
 foreach ($placeholder in @(
     '@PROJECT_VERSION_MAJOR@',

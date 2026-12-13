@@ -130,7 +130,7 @@ struct Panel {
     Box(12, 9, 44, 27, kTeal);
     Text(L"MO", 12, 9, 44, 27, title, kInk, DT_CENTER);
     Text(L"战术面板", 67, 0, 88, 45, title, kText);
-    if (w >= 525) Text(L"7.31.5", 155, 1, 68, 44, small_font, kMuted);
+    if (w >= 525) Text(L"7.32.2", 155, 1, 68, 44, small_font, kMuted);
     if (w >= 670) {
       for (int i = -1; i <= 1; ++i)
         Box(w / 2 - 48, 22 + i * 4, 38, 1,
@@ -320,6 +320,10 @@ struct Panel {
         focused >= 0 && focused < std::ssize(f.rows) &&
         f.rows[focused].shortcut == L"Alt+M")
       hint = L"攻城、海空或射程 > 10 格   ·   红实线攻击，青虚线移动";
+    if (!f.tab && (hot == Control::Row || hot == Control::None) &&
+        focused >= 0 && focused < std::ssize(f.rows) &&
+        f.rows[focused].shortcut == L"Alt+E")
+      hint = L"单击或拖选岸段  ·  载具优先，步兵补位";
     if (!f.notice.empty()) hint = f.notice;
     Text(hint, 12, h - 30, w - 40, 28, small_font,
          f.notice.empty() ? kMuted : kGold, DT_CENTER);

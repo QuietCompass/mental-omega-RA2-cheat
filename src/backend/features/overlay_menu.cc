@@ -29,6 +29,7 @@ constexpr Option kOptions[] = {
     {'C', L"解除剧情输入限制", FnLabel::kForceEnableInput},
     {'V', L"单位代理控制", FnLabel::kProxyUnitControl},
     {'A', L"飞机返航 / 投送", FnLabel::kInvalid},
+    {'E', L"沿岸布阵", FnLabel::kInvalid},
     {'U', L"追加所选单位科技", FnLabel::kUnlockSelectedTech},
     {'F', L"解锁本阵营科技", FnLabel::kUnlockPlayerFactionTech},
     {'J', L"清空所选解锁", FnLabel::kUnlockSelectedTech},
@@ -262,6 +263,10 @@ bool OverlayMenu::Shortcut(hook::ITrainer& trainer, const State& state, int key,
                            Clock::time_point now) {
   const auto* option = FindOption(key);
   if (!option) return false;
+  if (key == 'E') {
+    coast_requested_ = true;
+    return false;
+  }
   if (key == 'U') return Activate(trainer, state, true);
   if (option->label != FnLabel::kInvalid) {
     const auto label = option->label;
@@ -652,6 +657,8 @@ void OverlayMenu::Compose(const State& state) {
     count_ = static_cast<int>(std::size(kOptions));
     const int base = ViewStart();
     frame_.subtitle = L"点击任意一项切换或执行，隐藏面板后快捷键仍有效";
+    if (position_ >= 0 && position_ < count_ && kOptions[position_].key == 'E')
+      frame_.subtitle = L"先排载具，再用步兵补位   ·   右键或 Esc 取消";
     if (position_ >= 0 && position_ < count_ && kOptions[position_].key == 'M')
       frame_.subtitle = L"敌方攻城、空军、海军或射程 > 10 格   ·   红实线攻击，青虚线移动";
     if (position_ >= 0 && position_ < count_ && kOptions[position_].key == 'H')

@@ -67,6 +67,11 @@ class OverlayMenu {
   int tab() const {
     return tab_;
   }
+  bool TakeCoastRequest() {
+    const bool requested = coast_requested_;
+    coast_requested_ = false;
+    return requested;
+  }
   void Resample() {
     next_sample_ = {};
   }
@@ -113,6 +118,7 @@ class OverlayMenu {
   std::set<std::string> grants_;
   SelectionSnapshot selection_;
   bool preview_ = false;
+  bool coast_requested_ = false;
   ProductionSnapshot production_;
   OverlayFrame frame_;
   Clock::time_point next_sample_{}, notice_until_{}, clicked_at_{};

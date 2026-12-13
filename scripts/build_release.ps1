@@ -64,6 +64,8 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'test_config failed.' }
   & .\build\Release\test_inspection_server.exe --test-menu
   if ($LASTEXITCODE -ne 0) { throw 'In-game menu test failed.' }
+  & .\build\Release\test_coast.exe
+  if ($LASTEXITCODE -ne 0) { throw 'Coast deployment planner test failed.' }
   & .\build\Release\test_local_hooks.exe
   if ($LASTEXITCODE -ne 0) { throw 'Local hook transaction test failed.' }
 

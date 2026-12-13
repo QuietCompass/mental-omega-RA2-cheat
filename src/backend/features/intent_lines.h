@@ -89,7 +89,8 @@ constexpr bool SiegeSlotMatches(SiegeSlot slot, bool deploy_to_fire,
 void Append(std::vector<Line>& lines, Point from, const Point* attack,
             const Point* move);
 void Paint(std::span<uint16_t> surface, int stride, View bounds, Point camera,
-           bool rgb565, std::span<const Line> lines) noexcept;
+           bool rgb565, std::span<const Line> lines,
+           std::span<const Point> markers = {}) noexcept;
 
 }  // namespace intent
 
@@ -97,7 +98,8 @@ class IntentLines {
  public:
   void Update(bool enabled, uint64_t epoch);
   void Clear() noexcept;
-  void Draw(yrpp::DSurface* surface) const noexcept;
+  void Draw(yrpp::DSurface* surface,
+            std::span<const intent::Point> markers = {}) const noexcept;
 
  private:
   uint64_t epoch_ = 0;
