@@ -135,11 +135,18 @@ foreach ($requiredRefreshGuard in @(
     'view->Observe(sidebar_items_)',
     'sidebar_retry_ticks_',
     'EnsureRetainedCameos',
-    'CaptureBuildableSidebarTechnology',
-    'locked_ids_')) {
+    'ensure_source(faction_ids_)',
+    'ensure_source(scenario_faction_ids_)',
+    'ensure_source(selected_ids_)',
+    'ensure_source(catalog_ids_)',
+    'ensure_source(retiring_ids_)')) {
   if (-not $technologyUnlock.Contains($requiredRefreshGuard)) {
     throw "Technology unlock is missing its event-driven refresh guard: $requiredRefreshGuard"
   }
+}
+if ($technologyUnlock -match 'CaptureBuildableSidebarTechnology|locked_ids_|build_technology_lock_enabled_|shroud_target' -or
+    $enumByName.Values -contains 40) {
+  throw 'The retired build lock and shroud selection path must stay removed.'
 }
 foreach ($requiredScenarioOwnerGuard in @(
     'CCINIClass::LoadINIFile',
@@ -592,11 +599,16 @@ if ($enumByName['EnemyIntentLines'] -ne 43 -or
     ($intent + $painter) -match 'HookJump|HookCall|AddEvent\(|WriteMemory|QueueMission|SetDestination\(|SetTarget\(|SetOwningHouse|PsychicDetectionRadius|->(Owner|Target|Destination|CurrentMission|Health)\s*=(?!=)') {
   throw 'Enemy intents must stay a separate, read-only display with stable defaults.'
 }
-foreach ($key in @('G','H','M','S','B','D','R','C','F','U','J','T','L','V','A','N','Y','O')) {
+foreach ($key in @('G','H','M','S','B','D','R','C','F','U','J','V','A','N','Y','O')) {
   if ($menu -notmatch ("(?m)\{'" + $key + "', [^\r\n]*\}")) {
     throw "Missing game shortcut for Alt+$key"
   }
 }
+
+if ($menu -match "\{\s*'[LT]'\s*,") {
+  throw 'Alt+L and Alt+T must stay unbound in the in-game menu.'
+}
+Write-Output '[OK] 16 in-game actions, retired shortcuts absent and automatic sidebar recovery intact.'
 
 $cmakeVersionMatch = [regex]::Match(
   $cmake,
@@ -630,8 +642,8 @@ $productVersions = @(
 if (@($productVersions | Select-Object -Unique).Count -ne 1) {
   throw "Product versions differ: $($productVersions -join ', ')"
 }
-if ($productVersions[0] -ne '7.31.4') {
-  throw "Unexpected product version: $($productVersions[0]); expected 7.31.4"
+if ($productVersions[0] -ne '7.31.5') {
+  throw "Unexpected product version: $($productVersions[0]); expected 7.31.5"
 }
 foreach ($placeholder in @(
     '@PROJECT_VERSION_MAJOR@',

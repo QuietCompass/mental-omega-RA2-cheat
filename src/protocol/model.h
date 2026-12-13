@@ -31,7 +31,7 @@ enum class FnLabel : int {
   kHiddenUnitDisplay = 38,
   // Retired public switch. Older clients are routed to LocalClearShroud.
   kShroudForceAttack = 39,
-  kLockBuildTechnology = 40,
+  // ID 40 is retired. Keep the other published IDs stable.
   kRepairGarrisonedBuildings = 41,
   kProxyUnitControl = 42,
   kEnemyIntentLines = 43,
@@ -42,7 +42,7 @@ struct FeatureDefinition {
   bool default_active;
 };
 
-inline constexpr std::array<FeatureDefinition, 12> kFeatureDefinitions = {{
+inline constexpr std::array<FeatureDefinition, 11> kFeatureDefinitions = {{
     {FnLabel::kBuildEveryWhere, true},
     {FnLabel::kForceEnableInput, true},
     {FnLabel::kLocalClearShroud, true},
@@ -51,7 +51,6 @@ inline constexpr std::array<FeatureDefinition, 12> kFeatureDefinitions = {{
     {FnLabel::kLocalMapBoundary, false},
     {FnLabel::kUnlockPlayerFactionTech, false},
     {FnLabel::kUnlockSelectedTech, false},
-    {FnLabel::kLockBuildTechnology, false},
     {FnLabel::kRepairGarrisonedBuildings, false},
     {FnLabel::kProxyUnitControl, false},
     {FnLabel::kEnemyIntentLines, false},
@@ -68,8 +67,6 @@ constexpr std::string_view StrFnLabel(FnLabel label) {
       return "UnlockPlayerFactionTech";
     case FnLabel::kUnlockSelectedTech: return "UnlockSelectedTech";
     case FnLabel::kSelectAllUnits: return "SelectAllUnits";
-    case FnLabel::kLockBuildTechnology:
-      return "LockBuildTechnology";
     case FnLabel::kRepairGarrisonedBuildings:
       return "RepairGarrisonedBuildings";
     case FnLabel::kProxyUnitControl:
@@ -93,8 +90,6 @@ inline FnLabel StrToFnLabel(std::string_view str) {
     return FnLabel::kUnlockPlayerFactionTech;
   if (str == "UnlockSelectedTech") return FnLabel::kUnlockSelectedTech;
   if (str == "SelectAllUnits") return FnLabel::kSelectAllUnits;
-  if (str == "LockBuildTechnology")
-    return FnLabel::kLockBuildTechnology;
   if (str == "RepairGarrisonedBuildings")
     return FnLabel::kRepairGarrisonedBuildings;
   if (str == "ProxyUnitControl")

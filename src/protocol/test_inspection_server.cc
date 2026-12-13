@@ -213,7 +213,6 @@ class DemoTrainer final : public backend::hook::ITrainer {
     if (!original && !HasType(id)) return status;
     status.found = true;
     status.configured_unlock = original;
-    status.locked = original;
     status.selected_unlock =
         original &&
         state_.ckbox_states.at(FnLabel::kUnlockSelectedTech).activate;
@@ -447,12 +446,19 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK_EQ(f.tab, 3);
   update({MenuInput::Cycle, 1});
   CHECK_EQ(f.tab, 0);
-  CHECK_EQ(f.rows.size(), 18u);
+  CHECK_EQ(f.rows.size(), 16u);
+  CHECK_EQ(layout.Lines(0), 8);
+  for (const auto key : {'L', 'T'}) {
+    CHECK(!MenuInput::AltKey(key, true));
+    CHECK(!MenuInput::AltKey(key, false));
+    const auto shortcut = std::wstring(L"Alt+") + static_cast<wchar_t>(key);
+    CHECK(!std::ranges::contains(f.rows, shortcut, &OverlayRow::shortcut));
+  }
   CHECK(!f.Scrolls());
   CHECK(f.rows[1].shortcut == L"Alt+H");
   CHECK(f.rows[1].label == L"隐身显示与交互");
   CHECK_EQ(std::ranges::count(f.rows, L"Alt+H", &OverlayRow::shortcut), 1);
-  for (int i = 0; i < 18; ++i) {
+  for (int i = 0; i < std::ssize(f.rows); ++i) {
     auto b = layout.Row(0, i, false);
     CHECK((hit(b) == Hit{Control::Row, i}));
     int x = (b.x + b.width / 2) * layout.width / layout.W();
@@ -476,7 +482,15 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK(demo.state().ckbox_states.at(FnLabel::kHiddenUnitDisplay).activate);
   CHECK(f.rows[1].active);
   update({MenuInput::Navigate, 1});
-  CHECK_EQ(f.cursor, 10);
+  CHECK_EQ(f.cursor, 9);
+  CHECK(f.rows[10].shortcut == L"Alt+U");
+  CHECK(f.rows[12].shortcut == L"Alt+J");
+  CHECK(click(layout.Row(0, 10, false)));
+  CHECK(click(layout.Row(0, 10, false)));
+  CHECK(demo.state().ckbox_states.at(FnLabel::kUnlockSelectedTech).activate);
+  click(layout.Row(0, 12, false));
+  CHECK(!demo.state().ckbox_states.at(FnLabel::kUnlockSelectedTech).activate);
+  std::cout << "[OK] 16 home actions, retired keys unbound, append and clear by mouse.\n";
   menu.Layout({464, 420});
   update({MenuInput::Tab, 0});
   CHECK(f.Scrolls());
@@ -589,7 +603,10 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK(click(layout.Action()));
   CHECK(menu.frame().action.starts_with(L"撤销列表解锁"));
   CHECK(shortcut('U'));
+  CHECK(shortcut('U'));
+  CHECK(demo.state().ckbox_states.at(FnLabel::kUnlockSelectedTech).activate);
   shortcut('J');
+  CHECK(demo.state().ckbox_states.at(FnLabel::kUnlockPlayerFactionTech).activate);
   CHECK(!demo.state().ckbox_states.at(FnLabel::kUnlockSelectedTech).activate);
   CHECK_EQ(demo.state().catalog_unlocks.at(0), "ABRMSTORYB");
   update({MenuInput::Scope});

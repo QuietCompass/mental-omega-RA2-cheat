@@ -297,8 +297,7 @@ bool TechnologyUnlock::IsExplicitlyUnlocked(
 bool TechnologyUnlock::Granted(std::string_view type_id) const {
   const std::string id = NormalizeId(type_id);
   return faction_ids_.contains(id) || scenario_faction_ids_.contains(id) ||
-         selected_ids_.contains(id) || catalog_ids_.contains(id) ||
-         locked_ids_.contains(id);
+         selected_ids_.contains(id) || catalog_ids_.contains(id);
 }
 
 bool TechnologyUnlock::ShouldRetain(const yrpp::TechnoTypeClass* tech) const {
@@ -310,8 +309,8 @@ bool TechnologyUnlock::ShouldRetain(const yrpp::TechnoTypeClass* tech) const {
 
 bool TechnologyUnlock::HasRetainedTech() const {
   return !faction_ids_.empty() || !scenario_faction_ids_.empty() ||
-         !selected_ids_.empty() || !catalog_ids_.empty() || !locked_ids_.empty() ||
-         !retiring_ids_.empty() || build_technology_lock_enabled_;
+         !selected_ids_.empty() || !catalog_ids_.empty() ||
+         !retiring_ids_.empty();
 }
 
 bool TechnologyUnlock::HasProductionQueued(const yrpp::TechnoTypeClass* tech) {
@@ -350,7 +349,6 @@ void TechnologyUnlock::Inspect(const yrpp::TechnoTypeClass* type,
   status.scenario_unlock = scenario_faction_ids_.contains(id);
   status.selected_unlock = selected_ids_.contains(id);
   status.catalog_unlock = catalog_ids_.contains(id);
-  status.locked = locked_ids_.contains(id);
   status.retiring = retiring_ids_.contains(id);
   status.sidebar = SidebarContains(kind, index);
   status.queued = HasProductionQueued(type);
@@ -411,42 +409,9 @@ bool TechnologyUnlock::Unlock(yrpp::TechnoTypeClass* tech, TechList& source) {
   const std::string id = NormalizeId(tech->ID);
   retiring_ids_.erase(id);
   source.emplace(id);
-  if (build_technology_lock_enabled_) {
-    locked_ids_.emplace(id);
-  }
   if (AddMissingCameo(type, index) == sidebar::AddResult::Deferred)
     sidebar_recheck_pending_ = true;
   return true;
-}
-
-bool TechnologyUnlock::CaptureBuildableSidebarTechnology() {
-  yrpp::HouseClass* player = yrpp::HouseClass::CurrentPlayer;
-  if (player == nullptr) {
-    return false;
-  }
-
-  const auto view = ReadSidebar();
-  if (!view) return false;
-  bool captured = false;
-  for (const auto rows : view->tabs) {
-    for (const auto& row : rows) {
-      auto* tech = FindBuildType(row.ItemType, row.ItemIndex);
-      if (!tech || !tech->ID[0] || !std::memchr(tech->ID, 0, sizeof(tech->ID))) {
-        continue;
-      }
-      const std::string id = NormalizeId(tech->ID);
-      const bool unlocked_by_existing_source =
-          faction_ids_.contains(id) || scenario_faction_ids_.contains(id) ||
-          selected_ids_.contains(id) || catalog_ids_.contains(id);
-      if (!unlocked_by_existing_source && player->CanBuild(tech, false, true) !=
-                                              yrpp::CanBuildResult::Buildable) {
-        continue;
-      }
-      retiring_ids_.erase(id);
-      captured = locked_ids_.emplace(id).second || captured;
-    }
-  }
-  return captured;
 }
 
 bool TechnologyUnlock::SidebarChanged() {
@@ -490,7 +455,6 @@ bool TechnologyUnlock::EnsureRetainedCameos() {
   ensure_source(scenario_faction_ids_);
   ensure_source(selected_ids_);
   ensure_source(catalog_ids_);
-  ensure_source(locked_ids_);
   ensure_source(retiring_ids_);
   sidebar_retry_ticks_ = deferred ? sidebar_retry_delay_ : 0;
   sidebar_retry_delay_ = deferred ? std::min(20, sidebar_retry_delay_ * 2) : 1;
@@ -766,9 +730,6 @@ void TechnologyUnlock::Update(bool game_active) {
   const bool retry = sidebar_retry_ticks_ > 0 && --sidebar_retry_ticks_ == 0;
   if (HasRetainedTech() && (SidebarChanged() || sidebar_recheck_pending_ || retry)) {
     sidebar_recheck_pending_ = false;
-    if (build_technology_lock_enabled_) {
-      CaptureBuildableSidebarTechnology();
-    }
     added_cameo = EnsureRetainedCameos();
     if (added_cameo) SidebarChanged();
   }
@@ -800,12 +761,11 @@ void TechnologyUnlock::ResetSessionSources() {
   ClearFactionSourcesForUnloadedScenario();
   selected_ids_.clear();
   catalog_ids_.clear();
-  locked_ids_.clear();
   retiring_ids_.clear();
   for (auto& tab : sidebar_items_) tab.clear();
   sidebar_retry_ticks_ = 0;
   sidebar_retry_delay_ = 1;
-  sidebar_recheck_pending_ = build_technology_lock_enabled_;
+  sidebar_recheck_pending_ = false;
   DisableHooksIfUnused();
 }
 
@@ -839,11 +799,9 @@ void TechnologyUnlock::ApplyAction(TechActionResult& result) {
     }
     TechList& source = catalog ? catalog_ids_ : selected_ids_;
     const bool already = source.contains(key);
-    const bool locked = locked_ids_.contains(key);
     const bool retiring = retiring_ids_.contains(key);
     if (!EnsureHooks() || !Unlock(tech, source) || !SidebarContains(kind, index)) {
       if (!already) source.erase(key);
-      if (!locked) locked_ids_.erase(key);
       if (retiring) retiring_ids_.emplace(key);
       DisableHooksIfUnused();
       result.reason = "unavailable";
@@ -909,8 +867,7 @@ bool TechnologyUnlock::SetFactionEnabled(bool enabled, bool game_active) {
   return true;
 }
 
-bool TechnologyUnlock::SetSelectedEnabled(
-    bool enabled, bool game_active, yrpp::TechnoTypeClass* shroud_target) {
+bool TechnologyUnlock::SetSelectedEnabled(bool enabled, bool game_active) {
   if (!enabled) {
     Relock(selected_ids_, game_active);
     return false;
@@ -918,37 +875,13 @@ bool TechnologyUnlock::SetSelectedEnabled(
   if (!game_active || !SidebarReady()) {
     return false;
   }
-  yrpp::TechnoTypeClass* selected =
-      shroud_target != nullptr ? shroud_target : FirstSelectedType();
+  auto* selected = FirstSelectedType();
   if (selected == nullptr || !EnsureHooks() ||
       !Unlock(selected, selected_ids_)) {
     DisableHooksIfUnused();
     return !selected_ids_.empty();
   }
   yrpp::SidebarClass::Instance->SidebarNeedsRepaint();
-  return true;
-}
-
-bool TechnologyUnlock::SetBuildTechnologyLockEnabled(bool enabled,
-                                                     bool game_active) {
-  if (!enabled) {
-    build_technology_lock_enabled_ = false;
-    Relock(locked_ids_, game_active);
-    return false;
-  }
-  if (!game_active || !SidebarReady()) {
-    LOG_F(WARNING, "Build technology lock requires an active scenario");
-    return false;
-  }
-  if (!EnsureHooks()) {
-    return false;
-  }
-
-  build_technology_lock_enabled_ = true;
-  const bool captured = CaptureBuildableSidebarTechnology();
-  if (captured) {
-    yrpp::SidebarClass::Instance->SidebarNeedsRepaint();
-  }
   return true;
 }
 

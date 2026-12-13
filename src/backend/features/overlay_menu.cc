@@ -31,13 +31,12 @@ constexpr Option kOptions[] = {
     {'A', L"飞机返航 / 投送", FnLabel::kInvalid},
     {'U', L"追加所选单位科技", FnLabel::kUnlockSelectedTech},
     {'F', L"解锁本阵营科技", FnLabel::kUnlockPlayerFactionTech},
-    {'L', L"锁定当前建造科技", FnLabel::kLockBuildTechnology},
     {'J', L"清空所选解锁", FnLabel::kUnlockSelectedTech},
-    {'T', L"黑幕 / 所选科技开关", FnLabel::kUnlockSelectedTech},
     {'N', L"预选下一阵营", FnLabel::kInvalid},
     {'Y', L"确认切换预选阵营", FnLabel::kInvalid},
     {'O', L"恢复原阵营", FnLabel::kInvalid},
 };
+static_assert(std::size(kOptions) == kHomeOptions);
 
 const Option* FindOption(int key) {
   auto it = std::ranges::find(kOptions, key, &Option::key);

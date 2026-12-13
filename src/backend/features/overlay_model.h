@@ -10,6 +10,7 @@ inline constexpr int kPanelWidth = 1000, kPanelHeight = 750;
 inline constexpr int kMinWidth = 464, kMinHeight = 420;
 inline constexpr int kMaxWidth = 1600, kMaxHeight = 1200;
 inline constexpr int kToastHeight = 38;
+inline constexpr int kHomeOptions = 16;
 
 struct OverlayBox {
   int x, y, width, height;
@@ -85,7 +86,10 @@ struct OverlayLayout {
   int Lines(int tab) const {
     int space = ListEnd(tab) - ListY(tab);
     if (tab == 2) return 9;
-    if (tab == 0) return std::min(Columns(tab) == 2 ? 9 : 18, space / 25);
+    if (tab == 0) {
+      const int cols = Columns(tab);
+      return std::min((kHomeOptions + cols - 1) / cols, space / 25);
+    }
     return std::max(1, space / 28);
   }
   int Capacity(int tab) const {
