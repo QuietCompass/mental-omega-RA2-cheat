@@ -63,7 +63,9 @@ void Trainer::Update(double /*delta_seconds*/) {
   SyncTechnologySession();
   technology_unlock_.Update(game_active && state_.tech_epoch != 0);
   SyncAircraftRecallAvailability(game_active);
-  if (local_shroud_.enabled() && game_active && !overlay_.CapturesMouse()) {
+  // Only the optional desktop status display consumes the picked ID.
+  if (on_state_updated_ && local_shroud_.enabled() && game_active &&
+      !overlay_.CapturesMouse()) {
     local_shroud_.UpdateTarget();
   }
   SyncShroudTarget();
@@ -201,12 +203,7 @@ void Trainer::ApplyFeatureState(FnLabel label, bool enabled) {
           enabled, game_active);
       break;
     case FnLabel::kUnlockSelectedTech:
-      actual = technology_unlock_.SetSelectedEnabled(
-          enabled, game_active, local_shroud_.target_type());
-      break;
-    case FnLabel::kLockBuildTechnology:
-      actual = technology_unlock_.SetBuildTechnologyLockEnabled(
-          enabled, game_active);
+      actual = technology_unlock_.SetSelectedEnabled(enabled, game_active);
       break;
     default:
       LOG_F(WARNING, "Rejected unsupported checkbox label={}",

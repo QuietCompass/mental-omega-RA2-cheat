@@ -49,13 +49,6 @@ export const FEATURES = Object.freeze([
     defaultValue: false,
   },
   {
-    id: 40,
-    protocolLabel: 'LockBuildTechnology',
-    name: '锁定当前建造科技',
-    description: '保留当前及随后解锁的建造权限，不让侧栏刷新移除；取消后安全恢复',
-    defaultValue: false,
-  },
-  {
     id: 36,
     protocolLabel: 'SelectAllUnits',
     name: '所有单位可选择',

@@ -298,7 +298,6 @@ function techStatus(data) {
   if (data.scenario_unlock) sources.push('地图归属');
   if (data.selected_unlock) sources.push('选中解锁');
   if (data.catalog_unlock) sources.push('科技库');
-  if (data.locked) sources.push('科技锁定');
   const tags = el('div', 'ip-tags',
     badge('原生判定 · ' + (native.get(data.can_build) || '未知'),
       data.can_build === 1 ? 'ip-good' : data.can_build === -2 ? '' : 'ip-warn'),
@@ -400,7 +399,7 @@ function catalogPanel(root, onTechSelect, onUnlock, access) {
     toggle.textContent = granted ? '撤销列表解锁' : '解锁建造';
     toggle.classList.toggle('granted', granted);
     toggle.title = !access.epoch ? '请完全重启游戏以加载新版 DLL' :
-      granted ? '只撤销列表来源，其他解锁、锁定和生产队列保留' :
+      granted ? '只撤销列表来源，其他解锁和生产队列保留' :
       '加入当前阵营的本地侧栏，不自动生产。特殊类型可能缺少可用工厂。';
     population.hidden = !present;
     population.textContent = '当前场上 × ' + format(present?.get(selected?.id) || 0);

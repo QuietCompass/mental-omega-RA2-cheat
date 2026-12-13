@@ -40,9 +40,7 @@ class TechnologyUnlock {
   void ResetSessionSources();
   void ApplyAction(TechActionResult& result);
   bool SetFactionEnabled(bool enabled, bool game_active);
-  bool SetSelectedEnabled(bool enabled, bool game_active,
-                          yrpp::TechnoTypeClass* shroud_target);
-  bool SetBuildTechnologyLockEnabled(bool enabled, bool game_active);
+  bool SetSelectedEnabled(bool enabled, bool game_active);
 
   static bool IsConfigured(const Config& config, int side, std::string_view id);
   void Inspect(const yrpp::TechnoTypeClass* type, TechStatus& status) const;
@@ -63,7 +61,6 @@ class TechnologyUnlock {
   static bool HasProductionQueued(const yrpp::TechnoTypeClass* tech);
   bool EnsureHooks();
   bool Unlock(yrpp::TechnoTypeClass* tech, TechList& source);
-  bool CaptureBuildableSidebarTechnology();
   bool EnsureRetainedCameos();
   bool SidebarChanged();
   bool LoadFactionSourcesForCurrentScenario();
@@ -86,11 +83,7 @@ class TechnologyUnlock {
   TechList scenario_faction_ids_;
   TechList selected_ids_;
   TechList catalog_ids_;
-  // Snapshot of native/build-unlocked sidebar technology protected by the
-  // independent lock toggle. It is another permission source, not a copy of
-  // BuildType and never owns factory or queue state.
-  TechList locked_ids_;
-  // IDs removed from both public unlock sources but still present in a real
+  // IDs removed from all unlock sources but still present in a real
   // FactoryClass queue. They retain only their existing cameo until the
   // native queue drains; build-permission hooks deliberately ignore them.
   TechList retiring_ids_;
@@ -100,7 +93,6 @@ class TechnologyUnlock {
   int sidebar_retry_ticks_ = 0;
   int sidebar_retry_delay_ = 1;
   bool sidebar_recheck_pending_ = false;
-  bool build_technology_lock_enabled_ = false;
   bool faction_unlock_enabled_ = false;
   bool faction_sources_loaded_ = false;
   int faction_side_index_ = -1;

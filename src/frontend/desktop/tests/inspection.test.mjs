@@ -264,6 +264,7 @@ test('catalog grant/revoke and repeated selection over Win32 loopback', {
   const { epoch } = await next('inspection');
   send({ type: 'get_state' });
   const defaults = new Map((await next('get_state')).val.ckbox_states);
+  assert.equal(defaults.has(40), false);
   assert.equal(defaults.get(38).activate, true);
   assert.equal(defaults.get(43).activate, false);
   for (const enabled of [true, false]) {
@@ -288,7 +289,9 @@ test('catalog grant/revoke and repeated selection over Win32 loopback', {
     assert.equal(state.catalog_unlocks.filter(value => value === id).length, 1);
   }
   send({ type: 'inspect', view: 'status', serial: ++serial, id: 'ABRM' });
-  assert.equal((await next('inspection')).val.catalog_unlock, true);
+  const status = (await next('inspection')).val;
+  assert.equal(status.catalog_unlock, true);
+  assert.equal(Object.hasOwn(status, 'locked'), false);
   assert.equal((await act('ABRMSTORYB', false)).retained, false);
   assert.deepEqual((await next('get_state')).val.catalog_unlocks, ['ABRM']);
   assert.equal((await act('ABRM', false)).retained, true);

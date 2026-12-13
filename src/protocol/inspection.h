@@ -88,11 +88,11 @@ struct TechStatus {
   bool found = false, sidebar = false;
   bool configured_unlock = false, scenario_unlock = false;
   bool selected_unlock = false, catalog_unlock = false;
-  bool locked = false, retiring = false, queued = false;
+  bool retiring = false, queued = false;
   int can_build = -2;
   NLOHMANN_DEFINE_TYPE_INTRUSIVE(TechStatus, id, found, sidebar,
       configured_unlock, scenario_unlock, selected_unlock, catalog_unlock,
-      locked, retiring, queued, can_build);
+      retiring, queued, can_build);
 };
 
 struct InspectionRequest {

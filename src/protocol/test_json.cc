@@ -125,7 +125,7 @@ int main() {
   CHECK_EQ(static_cast<int>(FnLabel::kSpecialShroudMovement), 37);
   CHECK_EQ(static_cast<int>(FnLabel::kHiddenUnitDisplay), 38);
   CHECK_EQ(static_cast<int>(FnLabel::kShroudForceAttack), 39);
-  CHECK_EQ(static_cast<int>(FnLabel::kLockBuildTechnology), 40);
+  CHECK(StrToFnLabel("LockBuildTechnology") == FnLabel::kInvalid);
   CHECK_EQ(static_cast<int>(FnLabel::kRepairGarrisonedBuildings), 41);
   CHECK_EQ(static_cast<int>(FnLabel::kProxyUnitControl), 42);
   CHECK_EQ(static_cast<int>(FnLabel::kEnemyIntentLines), 43);
@@ -141,7 +141,7 @@ int main() {
            static_cast<int>(FnLabel::kInvalid));
 
   State original = MakeDefaultState();
-  CHECK_EQ(original.ckbox_states.size(), 12);
+  CHECK_EQ(original.ckbox_states.size(), 11);
   CHECK(!original.ckbox_states.at(FnLabel::kEnemyIntentLines).activate);
   CHECK(original.ckbox_states.at(FnLabel::kBuildEveryWhere).activate);
   CHECK(original.ckbox_states.at(FnLabel::kForceEnableInput).activate);
@@ -151,7 +151,7 @@ int main() {
   CHECK(!original.ckbox_states.at(FnLabel::kLocalMapBoundary).activate);
   CHECK(!original.ckbox_states.at(FnLabel::kUnlockPlayerFactionTech).activate);
   CHECK(!original.ckbox_states.at(FnLabel::kUnlockSelectedTech).activate);
-  CHECK(!original.ckbox_states.at(FnLabel::kLockBuildTechnology).activate);
+  CHECK(!original.ckbox_states.contains(static_cast<FnLabel>(40)));
   CHECK(
       !original.ckbox_states.at(FnLabel::kRepairGarrisonedBuildings).activate);
   CHECK(!original.ckbox_states.at(FnLabel::kProxyUnitControl).activate);
@@ -215,11 +215,12 @@ int main() {
   reply.view = "status";
   reply.present = MapCounts{};
   reply.data = TechStatus{.id = "ABRM", .found = true, .sidebar = true,
-                          .catalog_unlock = true, .locked = true, .can_build = -1};
+                          .catalog_unlock = true, .can_build = -1};
   auto status_reply = json::parse(MakeInspectionReply(reply));
   CHECK(status_reply.at("present") == json::object());
   auto status = status_reply.at("val").get<TechStatus>();
-  CHECK(status.locked && !status.queued && status.sidebar && status.catalog_unlock);
+  CHECK(!status_reply.at("val").contains("locked"));
+  CHECK(!status.queued && status.sidebar && status.catalog_unlock);
   CHECK_EQ(status.can_build, -1);
 
   original.house_control = HouseControlState{

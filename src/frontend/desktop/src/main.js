@@ -320,7 +320,7 @@ function actionMessage(result) {
   if (result.ok) {
     if (result.enabled) return result.id + ' 已解锁建造权限';
     return result.id + ' 已撤销列表解锁' +
-      (result.retained ? '，其他解锁、锁定或队列仍保留此项' : '');
+      (result.retained ? '，其他解锁或队列仍保留此项' : '');
   }
   const errors = {
     no_selection: '请先在游戏中选中一个单位。',
