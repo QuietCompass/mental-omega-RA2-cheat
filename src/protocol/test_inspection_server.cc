@@ -7,6 +7,7 @@
 #include <iostream>
 #include <thread>
 #include "backend/features/coast_plan.h"
+#include "backend/features/fake_buildings.h"
 #include "backend/features/square_plan.h"
 #include "backend/features/overlay_canvas.h"
 #include "backend/features/intent_lines.h"
@@ -516,7 +517,87 @@ void TestSquarePreview(bool save) {
   }
 }
 
+void TestFakeBuildings(bool save) {
+  using namespace backend::features;
+  using namespace intent;
+  const decoy::Definition buildings[] = {
+      {"YACNST"}, {"YATECH"}, {"YAPPET"},
+      {"YACXST", "YACNST"}, {"YATXCH", "YATECH"}, {"YAPPXT", "YAPPET"},
+      {}, {"CUSTOM", {}, "  yAcNsT\t"}, {"CLEARED", "YATECH", ""},
+      {"OVERRIDE", "missing", "yappet"}, {"NOT_BUILDING", "XPCV"},
+      {"REMOVED", "YACNST", "<none>"}, {"SELF", "self"}, {"FAKE_DUMMY"},
+      {"INVALID", "YACNST", "missing"}, {"RESET", "YAPPET", "none"}};
+  const std::vector<size_t> expected{3, 4, 5, 7, 9};
+  CHECK(decoy::FindTypes(buildings) == expected);
+  CHECK(decoy::FindTypes(std::span(buildings).first(3)).empty());
+  CHECK(decoy::FindTypes(std::span(buildings).subspan(3)).empty());
+
+  constexpr View v{8, 4, 96, 64};
+  constexpr int stride = 116, height = 76;
+  constexpr Point camera{120, 45};
+  constexpr Point roof[] = {{160, 94}};
+  for (bool rgb565 : {false, true}) {
+    std::vector<uint16_t> pixels(stride * height);
+    const auto at = [&](int x, int y) { return pixels[(v.y + y) * stride + v.x + x]; };
+    Paint(pixels, stride, v, camera, rgb565, {});
+    CHECK(std::ranges::all_of(pixels, [](auto p) { return !p; }));
+    Paint(pixels, stride, v, camera, rgb565, {}, {}, roof);
+    CHECK_EQ(at(34, 21), rgb565 ? 0xFFFD : 0x7FFD);  // first stroke
+    CHECK_EQ(at(40, 19), rgb565 ? 0xB8A5 : 0x5C45);  // red face
+    CHECK_EQ(at(40, 46), rgb565 ? 0xFE8C : 0x7F4C);  // gold pointer
+    CHECK_EQ(at(40, 49), 0);
+    const auto first = pixels;
+    Paint(pixels, stride, v, camera, rgb565, {}, {}, roof);
+    CHECK(pixels == first);
+    std::ranges::fill(pixels, 0);
+    Paint(pixels, stride, v, {128, 50}, rgb565, {}, {}, roof);
+    CHECK_EQ(at(26, 16), rgb565 ? 0xFFFD : 0x7FFD);
+    CHECK_EQ(at(40, 46), 0);
+
+    std::ranges::fill(pixels, 0);
+    const Point outside[] = {{119, 54}, {216, 90}, {165, 44}, {150, 109}};
+    Paint(pixels, stride, v, camera, rgb565, {}, {}, outside);
+    Paint(std::span(pixels).first(10), stride, v, camera, rgb565, {}, {}, roof);
+    CHECK(std::ranges::all_of(pixels, [](auto p) { return !p; }));
+    const Point edges[] = {{120, 45}, {215, 108}};
+    Paint(pixels, stride, v, camera, rgb565, {}, {}, edges);
+    CHECK_NE(at(0, 0), 0);
+    CHECK_NE(at(95, 62), 0);
+    for (int y = 0; y < height; ++y)
+      for (int x = 0; x < stride; ++x)
+        if (x < v.x || x >= v.x + v.width || y < v.y || y >= v.y + v.height)
+          CHECK_EQ(pixels[y * stride + x], 0);
+  }
+  if (save) {
+    // Matched pairs of plain isometric stand-ins. Only the right side is fake.
+    constexpr int w = 464, h = 420;
+    std::vector<uint16_t> pixels(w * h, 0x1926);
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < w; ++x)
+        if ((x + 2 * y) % 60 == 0 || (x - 2 * y) % 60 == 0)
+          pixels[y * w + x] = 0x2188;
+    const Point roofs[] = {{342, 62}, {342, 245}};
+    for (auto p : roofs) {
+      for (int x : {122, p.x}) {
+        for (int dx = -80; dx <= 80; ++dx) {
+          const int dy = std::abs(dx) / 2;
+          for (int y = dy; y <= 126 - dy; ++y)
+            pixels[(p.y + 6 + y) * w + x + dx] =
+                y == dy || y == 80 - dy ? 0xA63A :
+                y < 80 - dy ? 0x6352 : dx < 0 ? 0x424E : 0x31AB;
+        }
+      }
+    }
+    Paint(pixels, w, {0, 0, w, h}, {}, true, {}, {}, roofs);
+    std::ofstream out("fake-buildings.rgb565", std::ios::binary);
+    out.write(reinterpret_cast<const char*>(pixels.data()), pixels.size() * 2);
+    CHECK(out.good());
+  }
+  std::cout << "[OK] FakeOf, map overrides, independent badges, clipping, camera and RGB565/555.\n";
+}
+
 void TestMenu(DemoTrainer& demo, bool save) {
+  TestFakeBuildings(save);
   TestSquarePreview(save);
   TestCoastPreview(save);
   TestIntentLines(save);

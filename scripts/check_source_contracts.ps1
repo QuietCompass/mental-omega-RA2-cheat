@@ -582,6 +582,21 @@ $painter = Get-Content -Raw -Encoding UTF8 -LiteralPath (
   Join-Path $repoRoot 'src\backend\features\intent_painter.cc')
 $intentRules = Get-Content -Raw -Encoding UTF8 -LiteralPath (
   Join-Path $repoRoot 'src\backend\features\intent_lines.h')
+$fakeBuildings = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\fake_buildings.cc')
+if (!$overlay.Contains('fake_buildings.Update(visible && impl_->hidden_units.enabled()') -or
+    !$overlay.Contains('self->fake_buildings.Badges()') -or
+    !$inspection.Contains('ini->Exists(id, "FakeOf")') -or
+    !$fakeBuildings.Contains('Live(*yrpp::BuildingClass::Array)') -or
+    !$fakeBuildings.Contains('Live(*yrpp::BuildingTypeClass::Array)') -or
+    !$fakeBuildings.Contains('if (epoch_ != epoch) Clear();') -or
+    !$intent.Contains('markers.empty() && badges.empty()') -or
+    !$painter.Contains('for (const auto& roof : badges)') -or
+    $fakeBuildings -match 'HookJump|HookCall|WriteMemory|AddEvent\(|SetTarget\(|SetDestination\(|SetOwningHouse|->Select\(|->(Disguise|Owner|Type|IsAlive|Health|Location|CloakState)\s*=(?!=)') {
+  throw 'Fake-building badges must follow hidden display and only paint local pixels.'
+}
+Write-Output '[OK] FakeOf building markers share hidden display and the existing battlefield layer.'
+
 if (($intent + $intentRules) -match '(?:->|\.)\s*(?:ID|UIName|Name)\b|\bSiegeType\b|\.ini\b|_strnicmp' -or
     !$intent.Contains('yrpp::Category::LRFS') -or
     !$intent.Contains('type.GetWeapon(i, elite)') -or
@@ -745,8 +760,8 @@ $productVersions = @(
 if (@($productVersions | Select-Object -Unique).Count -ne 1) {
   throw "Product versions differ: $($productVersions -join ', ')"
 }
-if ($productVersions[0] -ne '7.37.1') {
-  throw "Unexpected product version: $($productVersions[0]); expected 7.37.1"
+if ($productVersions[0] -ne '7.38.0') {
+  throw "Unexpected product version: $($productVersions[0]); expected 7.38.0"
 }
 foreach ($placeholder in @(
     '@PROJECT_VERSION_MAJOR@',

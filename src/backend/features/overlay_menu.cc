@@ -45,7 +45,7 @@ constexpr Option kOptions[] = {
      L"攻城、海空或射程 > 10 格   ·   红实线攻击，青虚线移动"},
     {0, L"隐藏迷雾", FnLabel::kLocalClearShroud},
     {0, L"隐身显示与交互", FnLabel::kHiddenUnitDisplay, Action::Toggle, {},
-     L"点隐身敌军查看详情   ·   已选己方单位时强攻所在格"},
+     L"假建筑标「假」 · 点隐身敌军查看，选中己方后强攻"},
     {0, L"选择所有非建筑单位", FnLabel::kSelectAllUnits},
     {0, L"解除镜头边界", FnLabel::kLocalMapBoundary},
     {0, L"随意建筑", FnLabel::kBuildEveryWhere},

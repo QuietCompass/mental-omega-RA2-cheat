@@ -106,7 +106,8 @@ struct Painter {
 
 void Paint(std::span<uint16_t> surface, int stride, View v, Point camera,
            bool rgb565, std::span<const Line> lines,
-           std::span<const Marker> markers) noexcept {
+           std::span<const Marker> markers,
+           std::span<const Point> badges) noexcept {
   if (v.x < 0 || v.y < 0 || v.width <= 0 || v.height <= 0 ||
       stride <= 0 || stride > 32768 || v.width > stride - v.x ||
       v.height > 16384 - v.y ||
@@ -148,6 +149,56 @@ void Paint(std::span<uint16_t> surface, int stride, View v, Point camera,
         painter.Dot(x, y + i, rgb(255, 247, 200));
       }
     }
+  }
+
+  // A fixed 19 x 18 假 mask keeps the small strokes crisp in both 16-bit
+  // formats. No GDI, font lookup or allocation while the surface is locked.
+  static constexpr const char* glyph[] = {
+      "...##..............",
+      "...##.######.######",
+      "..##..######.######",
+      "..##..##..##.....##",
+      ".###..##..##.....##",
+      ".###..######.######",
+      "####..######.######",
+      "####..##...........",
+      "#.##..##.....######",
+      "..##..#####..######",
+      "..##..#####..##..##",
+      "..##..##.....##..##",
+      "..##..##......####.",
+      "..##..######..####.",
+      "..##..######...##..",
+      "..##..##......####.",
+      "..##..##.....######",
+      "..##..##....###..##",
+  };
+  const auto rim = rgb(255, 210, 96), ink = rgb(255, 255, 235);
+  const auto face = rgb(190, 21, 47), base = rgb(146, 12, 42);
+  for (const auto& roof : badges) {
+    const int64_t cx = int64_t(roof.x) - camera.x + v.x;
+    const int64_t cy = int64_t(roof.y) - camera.y + v.y;
+    if (cx < v.x || cx > painter.right || cy < v.y || cy > painter.bottom)
+      continue;
+    const int x = static_cast<int>(cx);
+    const int top = std::max(v.y, static_cast<int>(cy) - 32);
+    for (int row = 0; row < 26; ++row) {
+      const int edge = std::min(row, 25 - row);
+      const int half = 14 - std::max(0, 3 - edge);
+      for (int dx = -half; dx <= half; ++dx) {
+        const int depth = std::min(edge, half - std::abs(dx));
+        painter.Dot(x + dx, top + row, depth == 0 ? painter.shadow :
+                    depth == 1 ? rim : row >= 22 ? base : face);
+      }
+    }
+    for (int row = 0; row < 18; ++row)
+      for (int col = 0; col < 19; ++col)
+        if (glyph[row][col] == '#')
+          painter.Dot(x - 9 + col, top + 4 + row, ink);
+    for (int i = 0; i <= 6; ++i)
+      for (int dx = i - 6; dx <= 6 - i; ++dx)
+        painter.Dot(x + dx, top + 25 + i,
+                    std::abs(dx) == 6 - i ? painter.shadow : rim);
   }
 }
 
