@@ -556,7 +556,10 @@ if ($enumByName['HiddenUnitDisplay'] -ne 38 -or
   throw 'Hidden unit display must use one display and interaction transaction on protocol ID 38.'
 }
 Write-Output '[OK] One panel action owns both drawing and local mouse handling.'
-if (!$hiddenClick.Contains('d.DraggingRectangle') -or
+$nativeMove = $hiddenClick.IndexOf('listener->ForwardNativeMove(original == Action::Move, cell && !object')
+if ($nativeMove -lt 0 -or $nativeMove -ge $hiddenClick.IndexOf('auto click = PickAt(*display, object)') -or
+    !$trainerSource.Contains('hidden_unit_display_.SetProxyControl(actual)') -or
+    !$hiddenClick.Contains('d.DraggingRectangle') -or
     !$hiddenClick.Contains('yrpp::VisualType::Hidden') -or
     !$hiddenClick.Contains('native && native != unit') -or
     !$hiddenClick.Contains('player->IsAlliedWith(owner)') -or
@@ -742,8 +745,8 @@ $productVersions = @(
 if (@($productVersions | Select-Object -Unique).Count -ne 1) {
   throw "Product versions differ: $($productVersions -join ', ')"
 }
-if ($productVersions[0] -ne '7.37.0') {
-  throw "Unexpected product version: $($productVersions[0]); expected 7.37.0"
+if ($productVersions[0] -ne '7.37.1') {
+  throw "Unexpected product version: $($productVersions[0]); expected 7.37.1"
 }
 foreach ($placeholder in @(
     '@PROJECT_VERSION_MAJOR@',

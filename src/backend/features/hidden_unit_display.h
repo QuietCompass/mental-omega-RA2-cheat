@@ -26,6 +26,7 @@ class HiddenUnitDisplay {
     if (!enabled_) epoch = 0;
     if (!epoch || epoch_ != epoch) {
       epoch_ = epoch;
+      move_samples_ = 0;
       pending_.reset();
       preview_ = false;
     }
@@ -40,6 +41,25 @@ class HiddenUnitDisplay {
   }
   void Previewing(bool active) { preview_ = active && epoch_; }
 
+  void SetProxyControl(bool active) {
+    proxy_control_ = active;
+    move_samples_ = 0;
+  }
+
+  // The original game had no secondary hidden-object hit test on release.
+  // Keep an already resolved empty-cell move intact while proxy control is
+  // active. Never turn a different cursor action into a move.
+  template <class Forward>
+  bool ForwardNativeMove(bool move, bool empty_cell, bool selected, Forward forward) {
+    if (!proxy_control_ || !epoch_ || !move || !empty_cell || !selected ||
+        hidden::ForceCell::current) return false;
+    Publish({});
+    const bool sample = move_samples_ < 4;
+    if (sample) ++move_samples_;
+    forward(sample);
+    return true;
+  }
+
  private:
   struct Handlers { void* force_key; void* cell_action; void* release; };
   static Handlers ClickHandlers();
@@ -49,6 +69,8 @@ class HiddenUnitDisplay {
   bool enabled_ = false;
   uint32_t epoch_ = 0;
   bool preview_ = false;
+  bool proxy_control_ = false;
+  unsigned move_samples_ = 0;
   std::optional<hidden::Click> pending_;
 };
 

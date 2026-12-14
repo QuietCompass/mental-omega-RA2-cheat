@@ -146,10 +146,36 @@ void VerifyHiddenFeature(Fixture& fixture) {
   CHECK(clicks.Pending());
   CHECK(clicks.Take()->result == Result::Native);
   clicks.Previewing(false);
+  for (unsigned bits = 0; bits < 32; ++bits) {
+    clicks.SetProxyControl((bits & 1) != 0);
+    clicks.SetEpoch(bits & 2 ? 17 : 0);
+    int releases = 0;
+    const bool passed = clicks.ForwardNativeMove(
+        bits & 4, bits & 8, bits & 16, [&](bool) { ++releases; });
+    CHECK_EQ(passed, bits == 31);
+    CHECK_EQ(releases, passed ? 1 : 0);
+  }
+  clicks.SetProxyControl(true);
+  clicks.SetEpoch(17);
+  clicks.Publish({Result::Inspect, {17, 42, 33, 6, 7}});
+  int samples = 0, releases = 0;
+  auto native = [&](bool sample) { ++releases; samples += sample; };
+  for (int n = 0; n < 9; ++n)
+    CHECK(clicks.ForwardNativeMove(true, true, true, native));
+  CHECK_EQ(releases, 9);
+  CHECK_EQ(samples, 4);
+  CHECK(clicks.Take()->result == Result::Native);
+  CHECK(!clicks.Pending());
+  clicks.SetEpoch(18);
+  CHECK(clicks.ForwardNativeMove(true, true, true, native));
+  CHECK_EQ(samples, 5);
+  clicks.SetEpoch(17);
   CHECK(!ForceCell::current);
   {
     ForceCell one({17, 24});
     CHECK(ForceCell::current == &one);
+    CHECK(!clicks.ForwardNativeMove(true, true, true, native));
+    CHECK_EQ(releases, 10);
     {
       ForceCell nested({32, 13});
       CHECK(ForceCell::current == &nested);
@@ -160,6 +186,11 @@ void VerifyHiddenFeature(Fixture& fixture) {
   clicks.Publish({Result::Inspect, {17, 42, 33, 6, 7}});
   clicks.SetEpoch(18);
   CHECK(!clicks.Pending());
+  clicks.SetProxyControl(false);
+  CHECK(!clicks.ForwardNativeMove(true, true, true, native));
+  CHECK_EQ(releases, 10);
+  std::cout << "[OK] Native ground moves: 32 contexts, one release per click, "
+               "preview cleanup, bounded sampling and session reset.\n";
   clicks.Publish({Result::Ground, {18, 32, 11, 9, 7}, 10, 120});
   CHECK(!clicks.SetEnabled(false));
   CHECK(!clicks.Pending());
