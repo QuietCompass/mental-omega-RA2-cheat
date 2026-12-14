@@ -58,14 +58,22 @@ std::optional<Cell> Pick(int x, int y) {
   return Lookup(p) ? std::optional{p} : std::nullopt;
 }
 
-bool Mobile(const FootClass& unit, const yrpp::TechnoTypeClass& type) {
+bool Mobile(const FootClass& unit, const yrpp::TechnoTypeClass& type, Formation mode) {
   if (!unit.IsSelected || !unit.IsAlive || unit.InLimbo || !unit.IsOnMap ||
       unit.Health <= 0 || unit.IsSinking || unit.IsCrashing || unit.Deactivated ||
       unit.IsImmobilized || unit.BeingWarpedOut || unit.WarpingOut ||
-      type.Naval || type.IsTrain || type.Speed <= 0 || type.ConsideredAircraft ||
+      type.IsTrain || type.Speed <= 0 || type.ConsideredAircraft ||
       type.MovementZone == MovementZone::Fly ||
       type.MovementZone < MovementZone::Normal ||
       type.MovementZone > MovementZone::CrusherAll) return false;
+  if (mode == Formation::Square) {
+    if (unit.InAir || unit.IsFallingDown || unit.Transporter || unit.Spawned ||
+        unit.SpawnOwner || type.JumpJet || type.BalloonHover) return false;
+    if (type.SpeedType == SpeedType::Float || type.SpeedType == SpeedType::FloatBeach)
+      return true;
+  } else if (type.Naval) {
+    return false;
+  }
   return type.SpeedType == SpeedType::Foot || type.SpeedType == SpeedType::Track ||
          type.SpeedType == SpeedType::Wheel || type.SpeedType == SpeedType::Amphibious ||
          type.SpeedType == SpeedType::Hover;
@@ -84,7 +92,7 @@ struct Selection {
   std::vector<Cell> locations;
 };
 
-Selection ReadSelection(uint32_t house) {
+Selection ReadSelection(uint32_t house, Formation mode) {
   Selection result;
   auto* player = yrpp::HouseClass::CurrentPlayer.get();
   const auto houses = Live(*yrpp::HouseClass::Array);
@@ -105,14 +113,17 @@ Selection ReadSelection(uint32_t house) {
     std::unordered_set<const Type*> valid(types.begin(), types.end());
     for (auto* unit : objects) {
       if (!unit || !wanted.erase(unit) || unit->Owner != player || !unit->Type ||
-          !valid.contains(unit->Type) || !Mobile(*unit, *unit->Type)) continue;
+          !valid.contains(unit->Type) || !Mobile(*unit, *unit->Type, mode)) continue;
       auto rank = coast::Rank::Vehicle;
       if constexpr (std::is_same_v<Object, InfantryClass>) {
         if (unit->IsFallingDown || unit->InAir) continue;
         rank = unit->Type->Crushable ? coast::Rank::Infantry
                                      : coast::Rank::UncrushableInfantry;
-      } else if (unit->Type->SpeedType == SpeedType::Foot) {
-        continue;
+      } else {
+        if (mode == Formation::Coast && unit->Type->SpeedType == SpeedType::Foot)
+          continue;
+        if (mode == Formation::Square &&
+            (unit->Deployed || unit->Deploying || unit->Undeploying)) continue;
       }
       const auto pos = CellClass::Coord2Cell(unit->Location);
       Cell p{pos.X, pos.Y};
@@ -175,6 +186,18 @@ bool PostMove(const Selection& selected, const coast::Order& order) {
          movement::PostMove(unit, selected.player, order.to);
 }
 
+square::Outcome PostSquare(const Selection& selected, const LiveBoard& board,
+                           const coast::Order& order) {
+  const int i = order.unit;
+  if (i < 0 || i >= std::ssize(selected.units) || !board.CanPark(i, order.to))
+    return square::Outcome::Skip;
+  if (selected.locations[i] == order.to && !selected.units[i].unit->Destination)
+    return square::Outcome::Accepted;
+  const auto& out = yrpp::EventClass::OutList.get();
+  if (out.Count == 128) return square::Outcome::Full;
+  return PostMove(selected, order) ? square::Outcome::Accepted : square::Outcome::Skip;
+}
+
 std::wstring Submit(const Selection& selected, const coast::Plan& plan) {
   if (plan.result == coast::Result::NoShore) return L"附近没有可登陆岸线";
   if (plan.result == coast::Result::Disconnected) return L"请在同一段岸线上拖动";
@@ -194,56 +217,96 @@ std::wstring Submit(const Selection& selected, const coast::Plan& plan) {
 
 }  // namespace
 
-std::wstring CoastDeployment::Begin(uint32_t epoch, uint32_t original_house) {
+std::wstring FormationDeployment::CancelMessage() {
+  const bool square = mode_ == Formation::Square;
+  Cancel();
+  return square ? L"快速方阵已取消" : L"沿岸布阵已取消";
+}
+
+std::wstring FormationDeployment::Begin(Formation mode, uint32_t epoch,
+                                        uint32_t original_house) {
   Cancel();
   if (!epoch || !PlainMap()) return L"请先退出当前指令模式";
-  auto selected = ReadSelection(original_house);
-  if (selected.units.empty()) return L"请先选中己方地面载具或步兵";
+  auto selected = ReadSelection(original_house, mode);
+  if (selected.units.empty())
+    return mode == Formation::Square ? L"请先选中己方地面单位或舰船"
+                                     : L"请先选中己方地面载具或步兵";
+  mode_ = mode;
   epoch_ = epoch;
   house_ = selected.player->UniqueID;
   selection_ = std::move(selected.ids);
+  if (mode_ == Formation::Square)
+    return L"快速方阵  ·  移动鼠标预览，单击中心确认  ·  右键取消";
   return L"沿岸布阵  ·  载具优先，步兵补位  ·  单击或拖选，右键取消";
 }
 
-void CoastDeployment::Press(int x, int y) {
+void FormationDeployment::Press(int x, int y) {
   if (!Active() || pressed_ || pending_) return;
   pressed_ = true;
   start_ = Pick(x, y);
   next_ = {};
 }
 
-void CoastDeployment::Release(int x, int y) {
+void FormationDeployment::Release(int x, int y) {
   if (!pressed_) return;
   pressed_ = false;
   pending_ = true;
   finish_ = Pick(x, y);
 }
 
-std::wstring CoastDeployment::Tick(uint32_t epoch, Clock::time_point now) {
+std::wstring FormationDeployment::Tick(uint32_t epoch, Clock::time_point now) {
   if (!Active()) return {};
-  if (!epoch || epoch != epoch_ || !PlainMap()) {
-    Cancel();
-    return L"沿岸布阵已取消";
-  }
+  if (!epoch || epoch != epoch_ || !PlainMap()) return CancelMessage();
   if (!pending_ && now < next_) return {};
   next_ = now + std::chrono::milliseconds(45);
   markers_.clear();
-  const auto current = ReadSelection(house_);
-  if (current.ids != selection_) {
-    Cancel();
-    return L"选区已变化，沿岸布阵已取消";
-  }
+  const auto current = ReadSelection(house_, mode_);
+  if (current.ids != selection_) return L"选区已变化，" + CancelMessage();
   const auto* view = yrpp::TacticalClass::Instance.get();
   auto* mouse = yrpp::WWMouseClass::Instance.get();
   auto cursor = pending_ ? finish_ : mouse ? Pick(mouse->GetX(), mouse->GetY())
                                           : std::nullopt;
   auto anchor = pressed_ || pending_ ? start_ : cursor;
   if (!view || !anchor || !cursor) {
-    if (!pending_) return Hint(L"沿岸布阵  ·  移到岸边预览  ·  右键或 Esc 取消");
+    const bool grid = mode_ == Formation::Square;
+    if (!pending_) return Hint(grid ? L"快速方阵  ·  移到战场预览  ·  右键或 Esc 取消"
+                                   : L"沿岸布阵  ·  移到岸边预览  ·  右键或 Esc 取消");
     Cancel();
-    return L"请在战场内指定岸线";
+    return grid ? L"请在战场内指定方阵中心" : L"请在战场内指定岸线";
   }
   const LiveBoard board(current);
+  auto mark = [&](Cell at, intent::Mark color, bool center) {
+    if (const auto* cell = Lookup(at)) {
+      yrpp::Point2D pixel{};
+      view->CoordsToClient(cell->GetCoords(), &pixel);
+      markers_.push_back({pixel.X + view->TacticalPos.X,
+                          pixel.Y + view->TacticalPos.Y, color, center});
+    }
+  };
+  if (mode_ == Formation::Square) {
+    if (!Sending()) {
+      auto plan = square::Arrange(board, current.locations, *cursor);
+      if (!pending_) {
+        for (const auto& slot : plan.slots) {
+          const auto color = slot.unit >= 0 ? intent::Mark::Assigned :
+                             slot.available ? intent::Mark::Open : intent::Mark::Blocked;
+          mark(slot.at, color, slot.at == *cursor);
+        }
+        return Hint(std::format(L"{}×{}  ·  可排 {}/{}  ·  左键确认，右键取消",
+                                plan.side, plan.side, plan.orders.size(), selection_.size()));
+      }
+      batch_.side = plan.side;
+      batch_.orders = std::move(plan.orders);
+    }
+    if (!batch_.Drain([&](const auto& order) { return PostSquare(current, board, order); }))
+      return Hint(std::format(L"方阵分批下令中  ·  {}/{}  ·  Esc 停止",
+                              batch_.accepted, batch_.orders.size()));
+    auto message = std::format(L"{}×{} 方阵  ·  已分配 {}/{}",
+                               batch_.side, batch_.side, batch_.accepted, selection_.size());
+    if (batch_.accepted < std::ssize(selection_)) message += L"  ·  其余保持原指令";
+    Cancel();
+    return message;
+  }
   const auto plan = coast::Arrange(board, current.locations, *anchor,
                                   cursor != anchor ? cursor : std::nullopt);
   if (pending_) {
@@ -251,14 +314,8 @@ std::wstring CoastDeployment::Tick(uint32_t epoch, Clock::time_point now) {
     Cancel();
     return Submit(current, plan);
   }
-  for (const auto& order : plan.orders) {
-    if (const auto* cell = Lookup(order.to)) {
-      yrpp::Point2D pixel{};
-      view->CoordsToClient(cell->GetCoords(), &pixel);
-      markers_.push_back({pixel.X + view->TacticalPos.X,
-                          pixel.Y + view->TacticalPos.Y});
-    }
-  }
+  for (const auto& order : plan.orders)
+    mark(order.to, intent::Mark::Assigned, false);
   if (plan.result == coast::Result::Disconnected)
     return Hint(L"岸段不连通  ·  请拖回同一段岸线  ·  右键取消");
   if (plan.result == coast::Result::NoSpace)
@@ -271,7 +328,7 @@ std::wstring CoastDeployment::Tick(uint32_t epoch, Clock::time_point now) {
                           pressed_ ? L"松开左键确认" : L"单击或拖选岸段"));
 }
 
-std::wstring CoastDeployment::Hint(std::wstring text) {
+std::wstring FormationDeployment::Hint(std::wstring text) {
   if (text == hint_) return {};
   hint_ = text;
   return text;

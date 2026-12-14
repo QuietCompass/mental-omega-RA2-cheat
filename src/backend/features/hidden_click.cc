@@ -8,6 +8,7 @@
 __YRTR_BEGIN_THIRD_PARTY_HEADERS
 #include <objbase.h>
 #include "DisplayClass.h"
+#include "EventClass.h"
 #include "HouseClass.h"
 #include "InputManagerClass.h"
 #include "MessageListClass.h"
@@ -17,6 +18,7 @@ __YRTR_BEGIN_THIRD_PARTY_HEADERS
 #include "Unsorted.h"
 __YRTR_END_THIRD_PARTY_HEADERS
 #include "backend/hook/hook_point.h"
+#include "base/logging.h"
 
 namespace yrtr::backend::features {
 namespace {
@@ -162,6 +164,18 @@ void __fastcall Release(DisplayClass* display, void*, const CoordStruct* world,
   const auto release = reinterpret_cast<Native>(hook::kNativeLeftRelease);
   if (ForceCell::current || !display || !PlainClick(*display))
     return release(display, world, cell, object, original, extra);
+  // Forward the unmodified native release before looking for a nearby
+  // cloaked sprite. Its screen hit box can overlap a valid ground move.
+  // Observe only local queue activity, which is not a multiplayer receipt.
+  if (listener->ForwardNativeMove(original == Action::Move, cell && !object,
+          !Live(ObjectClass::CurrentObjects.get()).empty(), [&](bool sample) {
+            if (!sample) return release(display, world, cell, object, original, extra);
+            const auto& out = yrpp::EventClass::OutList.get();
+            const int tail = out.Tail, count = out.Count;
+            release(display, world, cell, object, original, extra);
+            LOG_F(INFO, "Proxy move: native release, local queue changed={}",
+                  out.Tail != tail || out.Count != count);
+          })) return;
   auto click = PickAt(*display, object);
   if (click.result == Result::Native) {
     listener->Publish(click);

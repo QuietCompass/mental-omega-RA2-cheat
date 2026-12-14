@@ -10,6 +10,7 @@
 #include <string_view>
 #include <unordered_set>
 
+#include "backend/features/fake_buildings.h"
 #include "backend/features/inspection_text.h"
 #include "backend/features/technology_unlock.h"
 #include "base/macro.h"
@@ -190,6 +191,28 @@ bool HasId(const yrpp::TechnoTypeClass* type) {
 }
 
 }  // namespace
+
+std::vector<size_t> decoy::ReadTypes() {
+  const auto& types = *yrpp::BuildingTypeClass::Array;
+  if (!ValidList(types)) return {};
+  const ScopedIni map = ReadMap();
+  const ScopedIni rules(yrpp::CCINIClass::LoadINIFile("rulesmo.ini"));
+  const auto read = [](yrpp::CCINIClass* ini, const char* id)
+      -> std::optional<std::string> {
+    if (!ini || !ini->Exists(id, "FakeOf")) return std::nullopt;
+    return ReadIds(*ini, id, "FakeOf");
+  };
+
+  // Keep slot numbers aligned even when the loader leaves holes in the list.
+  std::vector<Definition> definitions(types.Count);
+  for (int i = 0; i < types.Count; ++i) {
+    const auto* type = types.Items[i];
+    if (!HasId(type)) continue;
+    definitions[i] = {type->ID, read(rules.get(), type->ID),
+                      read(map.get(), type->ID)};
+  }
+  return FindTypes(definitions);
+}
 
 // YRpp's FindByOwnerAndProduct assumes every element is a live factory.
 // During a list rebuild defer the status query rather than walking partial

@@ -151,7 +151,7 @@ int main() {
     CHECK(StrToFnLabel(StrFnLabel(label)) == label);
     CHECK(!original.ckbox_states.at(label).activate);
   }
-  CHECK(!original.ckbox_states.at(FnLabel::kEnemyIntentLines).activate);
+  CHECK(original.ckbox_states.at(FnLabel::kEnemyIntentLines).activate);
   CHECK(original.ckbox_states.at(FnLabel::kBuildEveryWhere).activate);
   CHECK(original.ckbox_states.at(FnLabel::kForceEnableInput).activate);
   CHECK(original.ckbox_states.at(FnLabel::kLocalClearShroud).activate);

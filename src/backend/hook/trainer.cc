@@ -219,6 +219,7 @@ void Trainer::ApplyFeatureState(FnLabel label, bool enabled) {
       break;
     case FnLabel::kProxyUnitControl:
       actual = unit_proxy_control_.SetEnabled(enabled);
+      hidden_unit_display_.SetProxyControl(actual);
       break;
     case FnLabel::kAutoClear:
       state_.clearing_count = auto_clear_.Toggle(enabled, game_active ? state_.tech_epoch : 0,

@@ -70,6 +70,8 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Automatic clearing test failed.' }
   & .\build\Release\test_retreat.exe
   if ($LASTEXITCODE -ne 0) { throw 'Retreat planner test failed.' }
+  & .\build\Release\test_square.exe
+  if ($LASTEXITCODE -ne 0) { throw 'Square formation test failed.' }
   & .\build\Release\test_coast.exe
   if ($LASTEXITCODE -ne 0) { throw 'Coast deployment planner test failed.' }
   & .\build\Release\test_local_hooks.exe

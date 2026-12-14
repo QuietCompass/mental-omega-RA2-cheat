@@ -1,6 +1,6 @@
 [project]
 name = "mental-omega-local-assist-build"
-version = "7.36.1"
+version = "7.38.0"
 description = "Dependency bootstrap tools for Mental Omega Local Assist"
 readme = "README.md"
 requires-python = ">=3.12"

@@ -17,6 +17,7 @@ __YRTR_BEGIN_THIRD_PARTY_HEADERS
 __YRTR_END_THIRD_PARTY_HEADERS
 #include "backend/config.h"
 #include "backend/features/coast_deployment.h"
+#include "backend/features/fake_buildings.h"
 #include "backend/features/hidden_unit_display.h"
 #include "backend/features/intent_lines.h"
 #include "backend/features/live_inspection.h"
@@ -46,7 +47,8 @@ struct GameOverlay::Impl {
   OverlayMenu menu;
   OverlayCanvas canvas;
   IntentLines intents;
-  CoastDeployment coast;
+  FakeBuildings fake_buildings;
+  FormationDeployment deployment;
   HiddenUnitDisplay& hidden_units;
   std::optional<hidden::Pick> preview;
   OverlayMenu::Clock::time_point next_preview{};
@@ -95,7 +97,10 @@ struct GameOverlay::Impl {
                          yrpp::Game::IsActive && !messages->IsEdit &&
                          GetForegroundWindow() == self->window;
     // Keep native notifications and the panel above the battlefield layer.
-    if (visible) self->intents.Draw(yrpp::DSurface::Composite, self->coast.Markers());
+    if (visible) {
+      self->intents.Draw(yrpp::DSurface::Composite, self->deployment.Markers(),
+                         self->fake_buildings.Badges());
+    }
     messages->Draw();
     if (!visible || !self->prepared) return;
     self->drawn = self->canvas.Draw(yrpp::DSurface::Composite,
@@ -128,7 +133,7 @@ struct GameOverlay::Impl {
   }
 
   void Close() {
-    coast.Cancel();
+    deployment.Cancel();
     ClearPreview();
     hidden_units.Take();
     open = prepared = drawn = docked = pointer_dirty = false;
@@ -144,13 +149,15 @@ struct GameOverlay::Impl {
   }
 
   bool Key(UINT key, bool alt, bool repeat) {
-    if (coast.Active() && (key == VK_ESCAPE || (alt && key == 'E'))) {
+    if (deployment.Active() && (key == VK_ESCAPE ||
+        (alt && key == 'S' && deployment.IsSquare() &&
+         !((GetKeyState(VK_SHIFT) | GetKeyState(VK_CONTROL)) & 0x8000)))) {
       if (!repeat) {
-        coast.Cancel();
-        Toast(L"沿岸布阵已取消", OverlayMenu::Clock::now());
+        Toast(deployment.CancelMessage(), OverlayMenu::Clock::now());
       }
       return true;
     }
+    if (deployment.Sending() && !repeat) deployment.Cancel();
     const bool shift = GetKeyState(VK_SHIFT) & 0x8000;
     if ((GetKeyState(VK_CONTROL) | GetKeyState(VK_LWIN) |
          GetKeyState(VK_RWIN)) &
@@ -164,7 +171,7 @@ struct GameOverlay::Impl {
       if (command->kind == MenuInput::Tab && config.overlay_key().empty())
         return false;
       if (!repeat) {
-        coast.Cancel();
+        deployment.Cancel();
         if (command->kind == MenuInput::Tab) Open();
         Queue(command->kind, command->value);
       }
@@ -175,7 +182,7 @@ struct GameOverlay::Impl {
         !config.overlay_key().empty()) {
       if (!repeat && !toggle_down) {
         toggle_down = true;
-        coast.Cancel();
+        deployment.Cancel();
         if (open)
           Close();
         else
@@ -297,11 +304,14 @@ struct GameOverlay::Impl {
       return true;
     }
     auto* mouse = yrpp::WWMouseClass::Instance.get();
-    if (coast.Active()) {
+    // A new click after confirmation belongs to the player, even if a
+    // large formation is still waiting for space in the outgoing ring.
+    if (deployment.Sending() && (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN ||
+        msg == WM_LBUTTONDBLCLK || msg == WM_RBUTTONDBLCLK)) deployment.Cancel();
+    if (deployment.Active()) {
       if (msg == WM_RBUTTONDOWN || msg == WM_RBUTTONDBLCLK) {
         right_down = true;
-        coast.Cancel();
-        Toast(L"沿岸布阵已取消", OverlayMenu::Clock::now());
+        Toast(deployment.CancelMessage(), OverlayMenu::Clock::now());
         return true;
       }
       if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) {
@@ -309,15 +319,15 @@ struct GameOverlay::Impl {
         const int x = mouse->GetX(), y = mouse->GetY();
         const yrpp::RectangleStruct& v = yrpp::DSurface::ViewBounds;
         if (!OverlayBox{v.X, v.Y, v.Width, v.Height}.Contains(x, y)) {
-          coast.Cancel();
+          deployment.Cancel();
           return false;
         }
         mouse_down = ignore_pick = true;
-        coast.Press(x, y);
+        deployment.Press(x, y);
         return true;
       }
-      if (msg == WM_LBUTTONUP && coast.Dragging()) {
-        coast.Release(mouse ? mouse->GetX() : -1, mouse ? mouse->GetY() : -1);
+      if (msg == WM_LBUTTONUP && deployment.Dragging()) {
+        deployment.Release(mouse ? mouse->GetX() : -1, mouse ? mouse->GetY() : -1);
         mouse_down = false;
         return true;
       }
@@ -519,8 +529,8 @@ struct GameOverlay::Impl {
     }
     const auto now = OverlayMenu::Clock::now();
     if (open || docked || !hinted || !inputs.empty() || hidden_units.Pending()) FitSurface();
-    if (coast.Active()) {
-      if (auto outcome = coast.Tick(epoch, now); !outcome.empty()) Toast(outcome, now);
+    if (deployment.Active()) {
+      if (auto outcome = deployment.Tick(epoch, now); !outcome.empty()) Toast(outcome, now);
     }
     HandleBattlefieldClick(now);
     // A fullscreen wrapper can consume Insert before dispatching to the HWND.
@@ -548,7 +558,7 @@ struct GameOverlay::Impl {
       check_draw_at = {};
     }
     if (!open && inputs.empty()) {
-      if (!coast.Active() && now >= toast_until_) {
+      if (!deployment.Active() && now >= toast_until_) {
         if (docked) {
           canvas.Prepare(
               OverlayFrame{.layout = placement.size, .docked = true});
@@ -576,9 +586,9 @@ struct GameOverlay::Impl {
         inputs.pop_front();
       }
       changed |= menu.Update(trainer, state, input, now, open);
-      if (menu.TakeCoastRequest()) {
+      if (auto request = menu.TakeFormationRequest()) {
         Close();
-        Toast(coast.Begin(epoch, state.house_control.original_house_id), now);
+        Toast(deployment.Begin(*request, epoch, state.house_control.original_house_id), now);
         return changed;
       }
       if (epoch != state.tech_epoch) {
@@ -619,14 +629,18 @@ bool GameOverlay::Update(hook::ITrainer& trainer, State& state) {
     const bool changed = impl_->Tick(trainer, state);
     impl_->hidden_units.SetEpoch(state.tech_epoch);
     if (!impl_->hidden_units.enabled()) impl_->ClearPreview();
+    const bool visible = yrpp::Game::IsActive &&
+                         GetForegroundWindow() == impl_->window &&
+                         !yrpp::MessageListClass::Instance->IsEdit;
     const bool enabled = state.ckbox_states.at(FnLabel::kEnemyIntentLines).activate;
-    impl_->intents.Update(enabled && yrpp::Game::IsActive &&
-                          GetForegroundWindow() == impl_->window &&
-                          !yrpp::MessageListClass::Instance->IsEdit,
-                          state.tech_epoch);
+    impl_->intents.Update(visible && enabled, state.tech_epoch);
+    impl_->fake_buildings.Update(visible && impl_->hidden_units.enabled(),
+                                 state.tech_epoch,
+                                 state.ckbox_states.at(FnLabel::kLocalClearShroud).activate);
     return changed;
   } catch (const std::exception& error) {
     impl_->intents.Clear();
+    impl_->fake_buildings.Clear();
     impl_->Close();
     LOG_F(WARNING, "Game overlay closed: {}", error.what());
     return false;
@@ -635,7 +649,7 @@ bool GameOverlay::Update(hook::ITrainer& trainer, State& state) {
 
 bool GameOverlay::HasInput() const {
   return !impl_->inputs.empty() || impl_->hidden_units.Pending() ||
-         impl_->coast.Pending();
+         impl_->deployment.Pending();
 }
 
 bool GameOverlay::WantsFrame() const {

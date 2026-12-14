@@ -3,6 +3,7 @@
 #include <array>
 #include <chrono>
 #include <optional>
+#include <string_view>
 
 #include "backend/features/overlay_model.h"
 #include "protocol/inspection.h"
@@ -42,6 +43,8 @@ struct MenuInput {
     Cycle
   } kind;
   int value = 0;
+  static std::wstring_view HomeWord(int index);
+  static std::wstring_view HomeHint(int index);
   static std::optional<MenuInput> AltKey(int key, bool selection_shortcut);
   static std::optional<MenuInput> Mouse(Hit hit, const OverlayFrame& frame);
 };
@@ -67,9 +70,9 @@ class OverlayMenu {
   int tab() const {
     return tab_;
   }
-  bool TakeCoastRequest() {
-    const bool requested = coast_requested_;
-    coast_requested_ = false;
+  std::optional<Formation> TakeFormationRequest() {
+    auto requested = formation_;
+    formation_.reset();
     return requested;
   }
   void Resample() {
@@ -91,8 +94,8 @@ class OverlayMenu {
   int ViewStart();
   void ComposeDropdown();
   void Choose(int index);
-  bool Shortcut(hook::ITrainer& trainer, const State& state, int key,
-                Clock::time_point now);
+  bool RunOption(hook::ITrainer& trainer, const State& state, int index,
+                 Clock::time_point now);
   bool Activate(hook::ITrainer& trainer, const State& state, bool selection);
   uint32_t epoch_ = 0;
   uint32_t serial_ = 0;
@@ -118,7 +121,7 @@ class OverlayMenu {
   std::set<std::string> grants_;
   SelectionSnapshot selection_;
   bool preview_ = false;
-  bool coast_requested_ = false;
+  std::optional<Formation> formation_;
   ProductionSnapshot production_;
   OverlayFrame frame_;
   Clock::time_point next_sample_{}, notice_until_{}, clicked_at_{};

@@ -4,7 +4,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-project(MentalOmegaLocalAssist VERSION 7.36.1 LANGUAGES CXX)
+project(MentalOmegaLocalAssist VERSION 7.38.0 LANGUAGES CXX)
 
 if(NOT MSVC)
   message(FATAL_ERROR "The injected backend requires the MSVC x86 toolchain.")
@@ -109,12 +109,14 @@ add_library(yrtr_backend STATIC
   ${YRTR_SOURCE_DIR}/backend/features/tank_spin.cc
   ${YRTR_SOURCE_DIR}/backend/features/spin_plan.cc
   ${YRTR_SOURCE_DIR}/backend/features/coast_plan.cc
+  ${YRTR_SOURCE_DIR}/backend/features/square_plan.cc
   ${YRTR_SOURCE_DIR}/backend/features/coast_deployment.cc
   ${YRTR_SOURCE_DIR}/backend/features/game_overlay.cc
   ${YRTR_SOURCE_DIR}/backend/features/overlay_canvas.cc
   ${YRTR_SOURCE_DIR}/backend/features/overlay_menu.cc
   ${YRTR_SOURCE_DIR}/backend/features/inspection.cc
   ${YRTR_SOURCE_DIR}/backend/features/inspection_text.cc
+  ${YRTR_SOURCE_DIR}/backend/features/fake_buildings.cc
   ${YRTR_SOURCE_DIR}/backend/features/intent_lines.cc
   ${YRTR_SOURCE_DIR}/backend/features/intent_painter.cc
   ${YRTR_SOURCE_DIR}/backend/features/live_inspection.cc
@@ -193,6 +195,11 @@ if (YRTR_BUILD_TEST)
     ${YRTR_SOURCE_DIR}/backend/bin/test_retreat.cc
     ${YRTR_SOURCE_DIR}/backend/features/retreat_plan.cc)
   target_include_directories(test_retreat PRIVATE ${YRTR_SOURCE_DIR})
+
+  add_executable(test_square
+    ${YRTR_SOURCE_DIR}/backend/bin/test_square.cc
+    ${YRTR_SOURCE_DIR}/backend/features/square_plan.cc)
+  target_include_directories(test_square PRIVATE ${YRTR_SOURCE_DIR})
 
   add_executable(test_coast
     ${YRTR_SOURCE_DIR}/backend/bin/test_coast.cc

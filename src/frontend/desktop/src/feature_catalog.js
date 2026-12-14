@@ -24,7 +24,7 @@ export const FEATURES = Object.freeze([
     id: 38,
     protocolLabel: 'HiddenUnitDisplay',
     name: '隐身显示与交互',
-    description: '显示隐身、钻地和伪装单位。点击隐身敌军查看详情，选中己方单位后点击强攻所在格',
+    description: '显示隐身、钻地和伪装单位，在假建筑上方标「假」。点击隐身敌军查看详情，选中己方单位后点击强攻所在格',
     defaultValue: true,
   },
   {
@@ -74,7 +74,7 @@ export const FEATURES = Object.freeze([
     protocolLabel: 'EnemyIntentLines',
     name: '心灵意图线',
     description: '显示敌方攻城、空军、海军及射程超过 10 格单位的攻击目标和移动目的地',
-    defaultValue: false,
+    defaultValue: true,
   },
   {
     id: 44,
