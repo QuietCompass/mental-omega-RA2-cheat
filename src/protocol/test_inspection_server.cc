@@ -7,6 +7,7 @@
 #include <iostream>
 #include <thread>
 #include "backend/features/coast_plan.h"
+#include "backend/features/square_plan.h"
 #include "backend/features/overlay_canvas.h"
 #include "backend/features/intent_lines.h"
 #include "backend/features/local_movement.h"
@@ -330,7 +331,7 @@ void TestIntentLines(bool save) {
     CHECK_EQ(at(0, 35), at(83, 35));
     CHECK_NE(at(15, 20), at(12, 22));
     CHECK_EQ(at(12, 30), empty);
-    const Point markers[] = {{30, 33}, {3, 10}, {2000, 1000}};
+    const Marker markers[] = {{30, 33}, {3, 10}, {2000, 1000}};
     Paint(pixels, stride, view, {5, 2}, rgb565, {}, markers);
     CHECK_NE(at(25, 19), empty);
     CHECK_NE(at(49, 31), empty);
@@ -420,7 +421,7 @@ void TestCoastBend(bool save) {
       pixels[y * w + x] = u % 60 < 2 || v % 60 < 2 ? color + 0x0841 : color;
     }
   }
-  std::vector<paint::Point> markers;
+  std::vector<paint::Marker> markers;
   for (const auto& order : plan.orders) {
     if (order.row != 1) continue;
     const auto p = order.to - coast::Cell{13, 11};
@@ -462,7 +463,7 @@ void TestCoastPreview(bool save) {
       pixels[y * w + x] = line ? base + 0x0841 : base;
     }
   }
-  std::vector<paint::Point> markers;
+  std::vector<paint::Marker> markers;
   for (const auto& order : plan.orders) {
     const auto p = order.to - coast::Cell{10, 9};
     markers.push_back({370 + 30 * (p.x - p.y), 250 + 15 * (p.x + p.y)});
@@ -473,7 +474,50 @@ void TestCoastPreview(bool save) {
   CHECK(out.good());
 }
 
+void TestSquarePreview(bool save) {
+  using namespace backend::features;
+  struct Field final : coast::Board {
+    coast::Tile Read(coast::Cell) const override { return {}; }
+    bool CanPark(int, coast::Cell p) const override { return p != coast::Cell{51, 49}; }
+  } board;
+  constexpr int w = 740, h = 524;
+  std::vector<intent::Marker> markers;
+  int col = 0;
+  for (const int count : {6, 13, 24}) {
+    const coast::Cell center{50, 50};
+    const auto plan = square::Arrange(board, std::vector<coast::Cell>(count, {35, 32}), center);
+    CHECK_EQ(plan.side, col + 3);
+    CHECK_EQ(std::ssize(plan.orders), count);
+    for (const auto& s : plan.slots) {
+      const auto p = s.at - center;
+      constexpr int centers[] = {92, 309, 587};
+      markers.push_back({centers[col] + 30 * (p.x - p.y),
+          (col == 1 ? 245 : 260) + 15 * (p.x + p.y),
+          s.unit >= 0 ? intent::Mark::Assigned :
+          s.available ? intent::Mark::Open : intent::Mark::Blocked, s.at == center});
+    }
+    ++col;
+  }
+  for (bool rgb565 : {true, false}) {
+    std::vector<uint16_t> pixels(w * h, 0x1105);
+    intent::Paint(pixels, w, {0, 0, w, h}, {}, rgb565, {}, markers);
+    for (const auto& m : markers) {
+      const auto edge = pixels[m.y * w + m.x + 24];
+      if (m.state == intent::Mark::Assigned) CHECK_EQ(edge, rgb565 ? 0x5FEF : 0x2FEF);
+      if (m.state == intent::Mark::Blocked) CHECK_EQ(edge, rgb565 ? 0xFAC9 : 0x7D69);
+      if (m.state == intent::Mark::Open) CHECK_EQ(edge, rgb565 ? 0x3F7C : 0x1FBC);
+      if (m.anchor) CHECK_NE(pixels[m.y * w + m.x], 0x1105);
+    }
+    if (save && rgb565) {
+      std::ofstream out("square.rgb565", std::ios::binary);
+      out.write(reinterpret_cast<const char*>(pixels.data()), pixels.size() * 2);
+      CHECK(out.good());
+    }
+  }
+}
+
 void TestMenu(DemoTrainer& demo, bool save) {
+  TestSquarePreview(save);
   TestCoastPreview(save);
   TestIntentLines(save);
   using namespace backend::features;
@@ -557,18 +601,32 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK_EQ(f.tab, 3);
   update({MenuInput::Cycle, 1});
   CHECK_EQ(f.tab, 0);
-  CHECK_EQ(f.rows.size(), 20u);
-  CHECK_EQ(layout.Lines(0), 10);
-  for (const auto key : {'L', 'T'}) {
-    CHECK(!MenuInput::AltKey(key, true));
-    CHECK(!MenuInput::AltKey(key, false));
-    const auto shortcut = std::wstring(L"Alt+") + static_cast<wchar_t>(key);
-    CHECK(!std::ranges::contains(f.rows, shortcut, &OverlayRow::shortcut));
+  CHECK_EQ(f.rows.size(), 21u);
+  CHECK_EQ(layout.Lines(0), 11);
+  constexpr std::string_view common = "PUFCSR";
+  for (int key = 'A'; key <= 'Z'; ++key) {
+    const auto event = MenuInput::AltKey(key, true);
+    if (key == 'I' || key == 'K' || key == 'Q') {
+      CHECK(event && event->kind == MenuInput::Tab);
+      continue;
+    }
+    const auto slot = common.find(static_cast<char>(key));
+    if (slot == common.npos) {
+      CHECK(!event);
+      CHECK(!MenuInput::AltKey(key, false));
+      continue;
+    }
+    CHECK(event && event->kind == MenuInput::Shortcut && event->value == slot);
+    CHECK(f.rows[slot].shortcut == std::wstring(L"Alt+") + wchar_t(key));
+    const auto word = MenuInput::HomeWord(static_cast<int>(slot));
+    CHECK(!word.empty() && word.front() == key);
   }
+  CHECK(!MenuInput::AltKey(0, true));
   CHECK(!f.Scrolls());
-  CHECK(f.rows[1].shortcut == L"Alt+H");
-  CHECK(f.rows[1].label == L"隐身显示与交互");
-  CHECK_EQ(std::ranges::count(f.rows, L"Alt+H", &OverlayRow::shortcut), 1);
+  for (size_t i = common.size(); i < f.rows.size(); ++i)
+    CHECK(f.rows[i].shortcut.empty());
+  CHECK(f.rows[10].label == L"心灵意图线" && f.rows[10].active);
+  CHECK(f.rows[12].label == L"隐身显示与交互" && f.rows[12].active);
   for (int i = 0; i < std::ssize(f.rows); ++i) {
     auto b = layout.Row(0, i, false);
     CHECK((hit(b) == Hit{Control::Row, i}));
@@ -581,56 +639,58 @@ void TestMenu(DemoTrainer& demo, bool save) {
     CHECK(hit(layout.Top(c)).kind == c);
   CHECK(hit(layout.Grip()).kind == Control::Grip);
   preview("menu-home.rgb565");
-  CHECK(f.rows[2].shortcut == L"Alt+M");
-  click(layout.Row(0, 2, false));
-  CHECK(demo.state().ckbox_states.at(FnLabel::kEnemyIntentLines).activate);
+  auto home = [&](int row) { return click(layout.Row(0, row, false)); };
+  home(10);
+  CHECK(!demo.state().ckbox_states.at(FnLabel::kEnemyIntentLines).activate);
   update({MenuInput::Confirm});
   CHECK(!demo.state().ckbox_states.at(FnLabel::kEnemyIntentLines).activate);
-  click(layout.Row(0, 1, false));
+  home(10);
+  CHECK(demo.state().ckbox_states.at(FnLabel::kEnemyIntentLines).activate);
+  home(12);
   CHECK(!demo.state().ckbox_states.at(FnLabel::kHiddenUnitDisplay).activate);
-  CHECK(!f.rows[1].active);
-  update({MenuInput::Confirm});
+  CHECK(!f.rows[12].active);
+  home(12);
   CHECK(demo.state().ckbox_states.at(FnLabel::kHiddenUnitDisplay).activate);
-  CHECK(f.rows[1].active);
-  update({MenuInput::Navigate, 1});
-  CHECK_EQ(f.cursor, 11);
-  CHECK(f.rows[10].shortcut == L"Alt+E");
-  CHECK(f.rows[10].label == L"沿岸布阵");
-  CHECK(f.rows[11].shortcut == L"Alt+U");
-  CHECK(f.rows[13].shortcut == L"Alt+J");
-  click(layout.Row(0, 10, false));
-  CHECK(menu.TakeCoastRequest());
-  CHECK(!menu.TakeCoastRequest());
+  CHECK(f.rows[12].active);
+  update({MenuInput::Navigate, -1});
+  CHECK_EQ(f.cursor, 1);
+  CHECK(f.rows[7].label == L"沿岸布阵");
+  home(7);
+  CHECK(menu.TakeFormationRequest() == Formation::Coast);
+  CHECK(!menu.TakeFormationRequest());
   update({MenuInput::Confirm});
-  CHECK(menu.TakeCoastRequest());
-  CHECK(click(layout.Row(0, 11, false)));
-  CHECK(click(layout.Row(0, 11, false)));
+  CHECK(!menu.TakeFormationRequest());
+  CHECK(home(1));
+  CHECK(home(1));
   CHECK(demo.state().ckbox_states.at(FnLabel::kUnlockSelectedTech).activate);
-  click(layout.Row(0, 13, false));
+  home(6);
   CHECK(!demo.state().ckbox_states.at(FnLabel::kUnlockSelectedTech).activate);
-  CHECK(f.rows[17].shortcut == L"Alt+W");
-  CHECK(f.rows[18].shortcut == L"Alt+Q");
-  for (int index : {17, 18}) {
-    const auto label = index == 17 ? FnLabel::kAutoRetreat : FnLabel::kTankSpin;
-    CHECK(!f.rows[index].active);
-    click(layout.Row(0, index, false));
-    CHECK(demo.state().ckbox_states.at(label).activate && f.rows[index].active);
-    if (index == 18) {
-      CHECK(f.rows[index].label == L"坦克旋转 · 4 辆");
-      CHECK_EQ(demo.state().spinning_count, 4u);
-    }
-    update({MenuInput::Confirm});
-    CHECK(!demo.state().ckbox_states.at(label).activate && !f.rows[index].active);
-  }
-  CHECK(f.rows[19].shortcut == L"Alt+X");
-  CHECK(f.rows[19].label == L"自动清场");
-  click(layout.Row(0, 19, false));
+  home(8);
+  CHECK(demo.state().ckbox_states.at(FnLabel::kAutoRetreat).activate);
+  home(8);
+  CHECK(!demo.state().ckbox_states.at(FnLabel::kAutoRetreat).activate);
+  home(5);
+  CHECK(f.rows[5].label == L"坦克旋转 · 4 辆");
+  CHECK_EQ(demo.state().spinning_count, 4u);
+  update({MenuInput::Confirm});
+  CHECK(!demo.state().ckbox_states.at(FnLabel::kTankSpin).activate);
+  home(3);
   CHECK(demo.state().ckbox_states.at(FnLabel::kAutoClear).activate);
   CHECK_EQ(demo.state().clearing_count, 3u);
-  CHECK(f.rows[19].label == L"自动清场 · 3 个单位");
+  CHECK(f.rows[3].label == L"自动清场 · 3 个单位");
   update({MenuInput::Confirm});
-  CHECK(!f.rows[19].active);
-  std::cout << "[OK] 20 home actions, coast button and confirm, retired keys unbound, append and clear by mouse.\n";
+  CHECK(!f.rows[3].active);
+  CHECK(f.rows[4].label == L"快速方阵");
+  home(4);
+  CHECK(menu.TakeFormationRequest() == Formation::Square);
+  CHECK(!menu.TakeFormationRequest());
+  update({MenuInput::Confirm});
+  CHECK(menu.TakeFormationRequest() == Formation::Square);
+  home(0);
+  CHECK(demo.state().ckbox_states.at(FnLabel::kProxyUnitControl).activate);
+  home(0);
+  CHECK(!demo.state().ckbox_states.at(FnLabel::kProxyUnitControl).activate);
+  std::cout << "[OK] Six mnemonic actions, three tab keys, 15 click-only rows, intent on, coast and square.\n";
   menu.Layout({464, 420});
   update({MenuInput::Tab, 0});
   CHECK(f.Scrolls());
@@ -645,60 +705,56 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK(!MenuInput::AltKey('0', true));
   CHECK(MenuInput::AltKey('K', true)->value == 1);
   CHECK(MenuInput::AltKey('I', true)->value == 2);
-  CHECK(MenuInput::AltKey('P', true)->value == 3);
+  CHECK(MenuInput::AltKey('Q', true)->value == 3);
   auto shortcut = [&](int key) {
     auto event = MenuInput::AltKey(key, true);
     CHECK(event.has_value());
     return menu.Update(demo, demo.state(), event, now, false);
   };
-  shortcut('X');
+  shortcut('C');
   CHECK(demo.state().ckbox_states.at(FnLabel::kAutoClear).activate);
-  CHECK(menu.frame().notice.find(L"3 个单位") != std::wstring::npos);
-  shortcut('X');
+  CHECK(menu.frame().notice.find(L"Alt+C") != std::wstring::npos);
+  shortcut('C');
   CHECK(!demo.state().ckbox_states.at(FnLabel::kAutoClear).activate);
-  shortcut('W');
-  shortcut('Q');
-  CHECK(demo.state().ckbox_states.at(FnLabel::kAutoRetreat).activate);
+  CHECK(demo.state().ckbox_states.at(FnLabel::kForceEnableInput).activate);
+  shortcut('R');
   CHECK(demo.state().ckbox_states.at(FnLabel::kTankSpin).activate);
-  shortcut('W');
-  shortcut('Q');
-  CHECK(!demo.state().ckbox_states.at(FnLabel::kAutoRetreat).activate);
+  CHECK(menu.frame().notice.find(L"Alt+R") != std::wstring::npos);
+  CHECK(!demo.state().ckbox_states.at(FnLabel::kRepairGarrisonedBuildings).activate);
+  shortcut('R');
   CHECK(!demo.state().ckbox_states.at(FnLabel::kTankSpin).activate);
-  shortcut('E');
-  CHECK(menu.TakeCoastRequest());
-  CHECK(!menu.TakeCoastRequest());
-  shortcut('H');
-  CHECK(!demo.state().ckbox_states.at(FnLabel::kHiddenUnitDisplay).activate);
-  shortcut('H');
-  CHECK(demo.state().ckbox_states.at(FnLabel::kHiddenUnitDisplay).activate);
-  shortcut('M');
-  CHECK(demo.state().ckbox_states.at(FnLabel::kEnemyIntentLines).activate);
-  shortcut('M');
-  CHECK(!demo.state().ckbox_states.at(FnLabel::kEnemyIntentLines).activate);
+  shortcut('S');
+  CHECK(menu.TakeFormationRequest() == Formation::Square);
+  CHECK(!menu.TakeFormationRequest());
+  CHECK(demo.state().ckbox_states.at(FnLabel::kSelectAllUnits).activate);
+  shortcut('F');
+  CHECK(demo.state().ckbox_states.at(FnLabel::kUnlockPlayerFactionTech).activate);
+  shortcut('F');
+  CHECK(!demo.state().ckbox_states.at(FnLabel::kUnlockPlayerFactionTech).activate);
   const auto toast =
       OverlayCanvas::Rasterize({.notice = menu.frame().notice, .toast = true});
   CHECK_EQ(toast.size(), static_cast<size_t>(560 * kToastHeight));
   const auto chip = OverlayCanvas::Rasterize({.docked = true});
   CHECK_EQ(chip.size(), static_cast<size_t>(72 * kToastHeight));
   CHECK(OverlayCanvas::Rasterize({.layout = {465, 420}}).empty());
-  shortcut('V');
+  shortcut('P');
   CHECK(demo.state().ckbox_states.at(FnLabel::kProxyUnitControl).activate);
-  shortcut('V');
+  shortcut('P');
   CHECK_EQ(demo.state().aircraft_recall.request_serial, 0u);
   CHECK_EQ(demo.state().house_control.current_house_id, 1u);
   CHECK(!demo.state().ckbox_states.at(FnLabel::kProxyUnitControl).activate);
-  shortcut('N');
+  home(18);
   now += std::chrono::seconds(6);
-  shortcut('Y');
+  home(19);
   CHECK_EQ(demo.state().house_control.current_house_id, 1u);
-  shortcut('N');
-  shortcut('Y');
+  home(18);
+  home(19);
   CHECK_EQ(demo.state().house_control.current_house_id, 2u);
-  shortcut('O');
+  home(20);
   CHECK_EQ(demo.state().house_control.current_house_id, 1u);
-  shortcut('A');
+  home(9);
   CHECK_EQ(demo.state().aircraft_recall.request_serial, 1u);
-  click(layout.Row(0, 12, false));
+  home(2);
   CHECK(
       demo.state().ckbox_states.at(FnLabel::kUnlockPlayerFactionTech).activate);
   click(layout.Tab(1));
@@ -761,7 +817,9 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK(shortcut('U'));
   CHECK(shortcut('U'));
   CHECK(demo.state().ckbox_states.at(FnLabel::kUnlockSelectedTech).activate);
-  shortcut('J');
+  click(layout.Tab(0));
+  home(6);
+  click(layout.Tab(1));
   CHECK(demo.state().ckbox_states.at(FnLabel::kUnlockPlayerFactionTech).activate);
   CHECK(!demo.state().ckbox_states.at(FnLabel::kUnlockSelectedTech).activate);
   CHECK_EQ(demo.state().catalog_unlocks.at(0), "ABRMSTORYB");

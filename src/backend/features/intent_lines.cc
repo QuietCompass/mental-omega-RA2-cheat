@@ -276,7 +276,7 @@ void IntentLines::Update(bool enabled, uint64_t epoch) {
 }
 
 void IntentLines::Draw(yrpp::DSurface* surface,
-                       std::span<const intent::Point> markers) const noexcept {
+                       std::span<const intent::Marker> markers) const noexcept {
   if ((lines_.empty() && markers.empty()) || !surface || !surface->IsDSurface() ||
       !surface->VideoSurfacePtr || !surface->VideoSurfaceDescription) return;
   const auto* camera = yrpp::TacticalClass::Instance.get();

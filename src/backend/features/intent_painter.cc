@@ -106,7 +106,7 @@ struct Painter {
 
 void Paint(std::span<uint16_t> surface, int stride, View v, Point camera,
            bool rgb565, std::span<const Line> lines,
-           std::span<const Point> markers) noexcept {
+           std::span<const Marker> markers) noexcept {
   if (v.x < 0 || v.y < 0 || v.width <= 0 || v.height <= 0 ||
       stride <= 0 || stride > 32768 || v.width > stride - v.x ||
       v.height > 16384 - v.y ||
@@ -126,12 +126,26 @@ void Paint(std::span<uint16_t> surface, int stride, View v, Point camera,
     if (cx < v.x - 26 || cx >= v.x + v.width + 26 ||
         cy < v.y - 14 || cy >= v.y + v.height + 14) continue;
     const int x = static_cast<int>(cx), y = static_cast<int>(cy);
+    const auto color = marker.state == Mark::Blocked ? painter.red :
+                       marker.state == Mark::Open ? painter.cyan : green;
     for (int dx = -24; dx <= 24; ++dx) {
       const int dy = (24 - std::abs(dx)) / 2;
       for (int side : {-1, 1}) {
         painter.Dot(x + dx, y + side * (dy + 1), painter.shadow);
-        painter.Dot(x + dx, y + side * dy, green);
-        if (dy > 0) painter.Dot(x + dx, y + side * (dy - 1), green);
+        painter.Dot(x + dx, y + side * dy, color);
+        if (dy > 0) painter.Dot(x + dx, y + side * (dy - 1), color);
+      }
+    }
+    if (marker.state == Mark::Blocked) {
+      for (int i = -4; i <= 4; ++i) {
+        painter.Dot(x + i, y + i, color);
+        painter.Dot(x + i, y - i, color);
+      }
+    }
+    if (marker.anchor) {
+      for (int i = -5; i <= 5; ++i) {
+        painter.Dot(x + i, y, rgb(255, 247, 200));
+        painter.Dot(x, y + i, rgb(255, 247, 200));
       }
     }
   }

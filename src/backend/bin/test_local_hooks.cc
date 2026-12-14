@@ -169,7 +169,7 @@ void VerifyHiddenFeature(Fixture& fixture) {
   CHECK(!clicks.Pending());
   CHECK(!clicks.SetEnabled(false));
   for (const auto& point : points) CHECK(!fixture.memory.HasHook(point));
-  std::cout << "[OK] Single Alt+H transaction: all nine sites, rollback at each, "
+  std::cout << "[OK] Single hidden-unit transaction: all nine sites, rollback at each, "
                "disable and clean re-enable.\n";
   for (unsigned bits = 0; bits < 16; ++bits) {
     const bool own = bits & 1, other = bits & 2, enemy = bits & 4, ground = bits & 8;

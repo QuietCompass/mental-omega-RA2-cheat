@@ -11,7 +11,7 @@ class MemoryAPI;
 
 namespace yrtr::backend::features {
 
-// Alt+H owns the complete display and mouse transaction. Preview events
+// One panel control owns the complete display and mouse transaction. Preview events
 // carry values only and never become a game selection.
 class HiddenUnitDisplay {
  public:

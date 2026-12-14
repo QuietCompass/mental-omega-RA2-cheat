@@ -56,7 +56,7 @@ inline constexpr std::array<FeatureDefinition, 14> kFeatureDefinitions = {{
     {FnLabel::kUnlockSelectedTech, false},
     {FnLabel::kRepairGarrisonedBuildings, false},
     {FnLabel::kProxyUnitControl, false},
-    {FnLabel::kEnemyIntentLines, false},
+    {FnLabel::kEnemyIntentLines, true},
     {FnLabel::kAutoRetreat, false},
     {FnLabel::kTankSpin, false},
     {FnLabel::kAutoClear, false},

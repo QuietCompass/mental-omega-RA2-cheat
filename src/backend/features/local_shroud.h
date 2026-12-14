@@ -32,7 +32,7 @@ constexpr bool Shrouded(bool original, bool local, bool selected,
 }  // namespace support
 
 // Combines presentation, local clicks, ground fire, special movement and
-// support targeting under Alt+G. Never writes unit, power or map data.
+// support targeting with the shroud display toggle. Never writes unit, power or map data.
 class LocalShroud {
  public:
   explicit LocalShroud(hook::MemoryAPI* memory);

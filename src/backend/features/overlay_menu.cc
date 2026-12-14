@@ -11,41 +11,51 @@ namespace yrtr::backend::features {
 namespace {
 using namespace std::chrono_literals;
 
+enum class Action {
+  Toggle, Unit, ClearUnits, Square, Coast, Recall, Next, Confirm, Restore
+};
+
 struct Option {
   int key;
   const wchar_t* name;
-  FnLabel label = FnLabel::kInvalid;
+  FnLabel label;
+  Action action = Action::Toggle;
+  std::wstring_view word{};
+  std::wstring_view hint{};
 };
 
-// This table is the only mapping used by both the legend and the input path.
+// A zero key is a mouse-only row. Keep action identity independent of bindings.
 constexpr Option kOptions[] = {
-    {'G', L"隐藏迷雾", FnLabel::kLocalClearShroud},
-    {'H', L"隐身显示与交互", FnLabel::kHiddenUnitDisplay},
-    {'M', L"心灵意图线", FnLabel::kEnemyIntentLines},
-    {'S', L"选择所有非建筑单位", FnLabel::kSelectAllUnits},
-    {'B', L"解除镜头边界", FnLabel::kLocalMapBoundary},
-    {'D', L"随意建筑", FnLabel::kBuildEveryWhere},
-    {'R', L"驻军中立建筑可维修", FnLabel::kRepairGarrisonedBuildings},
-    {'C', L"解除剧情输入限制", FnLabel::kForceEnableInput},
-    {'V', L"单位代理控制", FnLabel::kProxyUnitControl},
-    {'A', L"飞机返航 / 投送", FnLabel::kInvalid},
-    {'E', L"沿岸布阵", FnLabel::kInvalid},
-    {'U', L"追加所选单位科技", FnLabel::kUnlockSelectedTech},
-    {'F', L"解锁本阵营科技", FnLabel::kUnlockPlayerFactionTech},
-    {'J', L"清空所选解锁", FnLabel::kUnlockSelectedTech},
-    {'N', L"预选下一阵营", FnLabel::kInvalid},
-    {'Y', L"确认切换预选阵营", FnLabel::kInvalid},
-    {'O', L"恢复原阵营", FnLabel::kInvalid},
-    {'W', L"残血自动回撤", FnLabel::kAutoRetreat},
-    {'Q', L"坦克旋转", FnLabel::kTankSpin},
-    {'X', L"自动清场", FnLabel::kAutoClear},
+    {'P', L"单位代理控制", FnLabel::kProxyUnitControl, Action::Toggle, L"Proxy"},
+    {'U', L"追加所选单位科技", FnLabel::kUnlockSelectedTech, Action::Unit, L"Unit"},
+    {'F', L"解锁本阵营科技", FnLabel::kUnlockPlayerFactionTech, Action::Toggle, L"Faction"},
+    {'C', L"自动清场", FnLabel::kAutoClear, Action::Toggle, L"Clear",
+     L"保留可驻军建筑  ·  跳过爆炸物  ·  再按全停"},
+    {'S', L"快速方阵", FnLabel::kInvalid, Action::Square, L"Square",
+     L"3×3 起自动扩展  ·  左键确认中心  ·  右键取消"},
+    {'R', L"坦克旋转", FnLabel::kTankSpin, Action::Toggle, L"Rotate",
+     L"转向后自动停止  ·  可能挪动  ·  单独下令退出，再按全停"},
+    {0, L"清空所选解锁", FnLabel::kUnlockSelectedTech, Action::ClearUnits},
+    {0, L"沿岸布阵", FnLabel::kInvalid, Action::Coast, {},
+     L"单击或拖选岸段  ·  载具优先，步兵补位"},
+    {0, L"残血自动回撤", FnLabel::kAutoRetreat, Action::Toggle, {},
+     L"红血时优先回起点  ·  危险时改选落点  ·  每次只下令一次"},
+    {0, L"飞机返航 / 投送", FnLabel::kInvalid, Action::Recall},
+    {0, L"心灵意图线", FnLabel::kEnemyIntentLines, Action::Toggle, {},
+     L"攻城、海空或射程 > 10 格   ·   红实线攻击，青虚线移动"},
+    {0, L"隐藏迷雾", FnLabel::kLocalClearShroud},
+    {0, L"隐身显示与交互", FnLabel::kHiddenUnitDisplay, Action::Toggle, {},
+     L"点隐身敌军查看详情   ·   已选己方单位时强攻所在格"},
+    {0, L"选择所有非建筑单位", FnLabel::kSelectAllUnits},
+    {0, L"解除镜头边界", FnLabel::kLocalMapBoundary},
+    {0, L"随意建筑", FnLabel::kBuildEveryWhere},
+    {0, L"驻军中立建筑可维修", FnLabel::kRepairGarrisonedBuildings},
+    {0, L"解除剧情输入限制", FnLabel::kForceEnableInput},
+    {0, L"预选下一阵营", FnLabel::kInvalid, Action::Next},
+    {0, L"确认切换预选阵营", FnLabel::kInvalid, Action::Confirm},
+    {0, L"恢复原阵营", FnLabel::kInvalid, Action::Restore},
 };
 static_assert(std::size(kOptions) == kHomeOptions);
-
-const Option* FindOption(int key) {
-  auto it = std::ranges::find(kOptions, key, &Option::key);
-  return it == std::end(kOptions) ? nullptr : it;
-}
 
 std::wstring Wide(std::string_view value) {
   if (value.empty()) return L"—";
@@ -122,12 +132,23 @@ std::wstring Feedback(const TechActionResult& result) {
 }
 }  // namespace
 
+std::wstring_view MenuInput::HomeWord(int index) {
+  if (index < 0 || index >= kHomeOptions) return {};
+  return kOptions[index].word;
+}
+
+std::wstring_view MenuInput::HomeHint(int index) {
+  if (index < 0 || index >= kHomeOptions) return {};
+  return kOptions[index].hint;
+}
+
 std::optional<MenuInput> MenuInput::AltKey(int key, bool selection_shortcut) {
   if (key == 'K') return MenuInput{Tab, 1};
   if (key == 'I') return MenuInput{Tab, 2};
-  if (key == 'P') return MenuInput{Tab, 3};
-  if (key == 'U' && !selection_shortcut) return std::nullopt;
-  if (FindOption(key)) return MenuInput{Shortcut, key};
+  if (key == 'Q') return MenuInput{Tab, 3};
+  if (!key || (key == 'U' && !selection_shortcut)) return std::nullopt;
+  for (int i = 0; i < kHomeOptions; ++i)
+    if (kOptions[i].key == key) return MenuInput{Shortcut, i};
   return std::nullopt;
 }
 
@@ -262,38 +283,39 @@ void OverlayMenu::Sample(hook::ITrainer& trainer, bool refresh) {
   }
 }
 
-bool OverlayMenu::Shortcut(hook::ITrainer& trainer, const State& state, int key,
-                           Clock::time_point now) {
-  const auto* option = FindOption(key);
-  if (!option) return false;
-  if (key == 'E') {
-    coast_requested_ = true;
+bool OverlayMenu::RunOption(hook::ITrainer& trainer, const State& state, int index,
+                            Clock::time_point now) {
+  if (index < 0 || index >= kHomeOptions) return false;
+  const auto& option = kOptions[index];
+  const auto action = option.action;
+  if (action == Action::Coast || action == Action::Square) {
+    formation_ = action == Action::Square ? Formation::Square : Formation::Coast;
     return false;
   }
-  if (key == 'U') return Activate(trainer, state, true);
-  if (option->label != FnLabel::kInvalid) {
-    const auto label = option->label;
+  if (action == Action::Unit) return Activate(trainer, state, true);
+  if (option.label != FnLabel::kInvalid) {
+    const auto label = option.label;
     const bool active = state.ckbox_states.at(label).activate;
-    const bool desired = key != 'J' && !active;
+    const bool desired = action != Action::ClearUnits && !active;
     if (active != desired) trainer.OnCheckboxEvent(label, desired);
     const auto after = trainer.state();
     const bool actual = after.ckbox_states.at(label).activate;
     if (label == FnLabel::kAutoClear) {
       frame_.notice = !desired ? L"自动清场已关闭"
                   : !actual ? L"请先选中己方可攻击地面的单位"
-                  : std::format(L"自动清场 · 已记住 {} 个单位，再按 Alt+X 停止",
+                  : std::format(L"自动清场 · 已记住 {} 个单位，再按 Alt+C 停止",
                                 after.clearing_count);
       return false;
     }
     frame_.notice = actual != desired ? L"未能切换，请检查当前对局"
-                    : key == 'J' ? L"已清空所选解锁，列表解锁不受影响"
-                                 : std::wstring(option->name) +
+                    : action == Action::ClearUnits ? L"已清空所选解锁，列表解锁不受影响"
+                                 : std::wstring(option.name) +
                                        (actual ? L" · 已开启" : L" · 已关闭");
     if (label == FnLabel::kAutoRetreat && desired && actual)
       frame_.notice = L"回撤已开启 · 红血优先回起点，危险时另选落点";
     if (label == FnLabel::kTankSpin && desired)
       frame_.notice = actual
-          ? std::format(L"旋转 · 已记住 {} 辆，可能挪动，再按 Alt+Q 停止",
+          ? std::format(L"旋转 · 已记住 {} 辆，可能挪动，再按 Alt+R 停止",
                         after.spinning_count)
           : L"请先选中可移动的己方坦克";
     if (label == FnLabel::kEnemyIntentLines && desired && actual)
@@ -302,7 +324,7 @@ bool OverlayMenu::Shortcut(hook::ITrainer& trainer, const State& state, int key,
       frame_.notice = L"隐身显示与交互已开启 · 点击查看，选中己方后点击强攻";
     return false;
   }
-  if (key == 'A') {
+  if (action == Action::Recall) {
     if (!state.aircraft_recall.available) {
       frame_.notice = L"当前无法执行飞机返航";
       return false;
@@ -323,21 +345,21 @@ bool OverlayMenu::Shortcut(hook::ITrainer& trainer, const State& state, int key,
   auto it =
       std::ranges::find(list, pending ? candidate_ : houses.current_house_id,
                         &HouseDescription::unique_id);
-  if (key == 'N') {
+  if (action == Action::Next) {
     if (it == list.end() || ++it == list.end()) it = list.begin();
     candidate_ = it->unique_id;
     candidate_until_ = now + 5s;
-    frame_.notice = L"Alt+Y 确认切换 · " + Wide(it->display_name);
-  } else if (key == 'O' || (key == 'Y' && pending && it != list.end())) {
-    const auto target = key == 'O' ? houses.original_house_id : candidate_;
+    frame_.notice = L"5 秒内点击「确认切换预选阵营」 · " + Wide(it->display_name);
+  } else if (action == Action::Restore || (action == Action::Confirm && pending && it != list.end())) {
+    const auto target = action == Action::Restore ? houses.original_house_id : candidate_;
     candidate_ = 0;
-    trainer.OnHouseControlEvent(key == 'O' ? 0 : target);
+    trainer.OnHouseControlEvent(action == Action::Restore ? 0 : target);
     frame_.notice = trainer.state().house_control.current_house_id != target
                         ? L"阵营切换失败"
-                    : key == 'O' ? L"已恢复原阵营"
-                                 : L"已切换阵营 · Alt+O 恢复";
+                    : action == Action::Restore ? L"已恢复原阵营"
+                                 : L"已切换阵营 · 点击「恢复原阵营」可返回";
   } else {
-    frame_.notice = L"先按 Alt+N 预选阵营，5 秒内按 Alt+Y 确认";
+    frame_.notice = L"请先点击「预选下一阵营」，5 秒内确认";
   }
   return false;
 }
@@ -430,8 +452,9 @@ bool OverlayMenu::Update(hook::ITrainer& trainer, const State& state,
         if (frame_.dropdown >= 0) Choose(value);
         break;
       case MenuInput::Shortcut:
-        changed = Shortcut(trainer, state, value, now);
-        notice_until_ = now + (value == 'N' ? 5s : 2500ms);
+        if (value < 0 || value >= kHomeOptions || !kOptions[value].key) break;
+        changed = RunOption(trainer, state, value, now);
+        notice_until_ = now + 2500ms;
         break;
       case MenuInput::Cycle:
         value += tab_;
@@ -491,9 +514,8 @@ bool OverlayMenu::Update(hook::ITrainer& trainer, const State& state,
         position_ = frame_.first + value;
         if (tab_ == 3) break;
         if (tab_ == 0) {
-          const auto& option = kOptions[position_];
-          changed = Shortcut(trainer, state, option.key, now);
-          notice_until_ = now + (option.key == 'N' ? 5s : 2500ms);
+          changed = RunOption(trainer, state, position_, now);
+          notice_until_ = now + (kOptions[position_].action == Action::Next ? 5s : 2500ms);
           break;
         }
         if (current_id_ != ids_[value]) detail_page_ = 0;
@@ -510,8 +532,8 @@ bool OverlayMenu::Update(hook::ITrainer& trainer, const State& state,
       case MenuInput::Confirm:
       case MenuInput::ActionButton:
         if (kind == MenuInput::Confirm && tab_ == 0) {
-          const auto& option = kOptions[position_];
-          changed = Shortcut(trainer, state, option.key, now);
+          if (!kOptions[position_].key) break;
+          changed = RunOption(trainer, state, position_, now);
         } else {
           if (kind == MenuInput::ActionButton &&
               (tab_ != 1 || frame_.action.empty()))
@@ -674,24 +696,19 @@ void OverlayMenu::Compose(const State& state) {
   if (tab_ == 0) {
     count_ = static_cast<int>(std::size(kOptions));
     const int base = ViewStart();
-    frame_.subtitle = L"点击任意一项切换或执行，隐藏面板后快捷键仍有效";
-    if (position_ >= 0 && position_ < count_ && kOptions[position_].key == 'E')
-      frame_.subtitle = L"先排载具，再用步兵补位   ·   右键或 Esc 取消";
-    if (position_ >= 0 && position_ < count_ && kOptions[position_].key == 'M')
-      frame_.subtitle = L"敌方攻城、空军、海军或射程 > 10 格   ·   红实线攻击，青虚线移动";
-    if (position_ >= 0 && position_ < count_ && kOptions[position_].key == 'H')
-      frame_.subtitle = L"点隐身敌军查看详情   ·   已选己方单位时强攻所在格";
+    frame_.subtitle = L"点击整行操作，有快捷键的功能也可在面板隐藏时使用";
     frame_.footer = L"拖动标题栏移动   ·   拖右下角调整大小   ·   Tab 切页";
     for (int i = base;
          i < std::min(base + frame_.layout.Capacity(tab_), count_); ++i) {
       const auto& option = kOptions[i];
-      const bool toggle = option.label != FnLabel::kInvalid &&
-                          option.key != 'J' && option.key != 'U';
-      const bool active =
-          toggle && state.ckbox_states.at(option.label).activate;
-      const auto shortcut = option.key == 'U' && !state.selection_shortcut
-                                ? L"点击"
-                                : std::wstring(L"Alt+") + wchar_t(option.key);
+      const bool toggle = option.action == Action::Toggle;
+      const bool active = toggle && state.ckbox_states.at(option.label).activate;
+      const bool bound = option.key && (option.action != Action::Unit || state.selection_shortcut);
+      std::wstring shortcut;
+      if (bound) {
+        shortcut = L"Alt+";
+        shortcut += static_cast<wchar_t>(option.key);
+      }
       auto name = active && option.label == FnLabel::kAutoClear
           ? std::format(L"自动清场 · {} 个单位", state.clearing_count)
           : std::wstring(option.name);

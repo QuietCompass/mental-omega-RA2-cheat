@@ -3,10 +3,6 @@ port = 35271
 # Ctrl+Alt+Space: show/minimize. Ctrl+Alt+U: snapshot without changing focus.
 window_shortcuts = true
 
-# Get key names at:
-# https://w3c.github.io/uievents-code/#key-alphanumeric-section
+# In-game actions are handled by the overlay. Leave desktop bindings empty
+# so a separate debug client cannot intercept game commands.
 [hotkeys]
-BuildEveryWhere  = "KeyD"   # Alt+D
-ForceEnableInput = "KeyC"   # Alt+C
-LocalClearShroud = "KeyG"   # Alt+G
-LocalMapBoundary = "Digit0" # Alt+0

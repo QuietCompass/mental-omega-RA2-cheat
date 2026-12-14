@@ -74,7 +74,7 @@ export const FEATURES = Object.freeze([
     protocolLabel: 'EnemyIntentLines',
     name: '心灵意图线',
     description: '显示敌方攻城、空军、海军及射程超过 10 格单位的攻击目标和移动目的地',
-    defaultValue: false,
+    defaultValue: true,
   },
   {
     id: 44,

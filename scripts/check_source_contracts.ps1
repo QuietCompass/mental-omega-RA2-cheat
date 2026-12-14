@@ -506,7 +506,7 @@ if (!$shroud.Contains('hook::AresSupportContext(base)') -or
     $shroud -match '->(Launch|ClickFire|Reveal|Unshroud|SetTarget|SetOnHold|SetCharge)\(|AddEvent\(|WriteMemory|->(CurrentSWTypeIndex|IsCharged|CloakState|Health|Owner)\s*=(?!=)|FireIntoShroud\s*=') {
   throw 'Support targeting must stay in the local Ares mouse path.'
 }
-Write-Output '[OK] Support targeting retains native cell and power checks under Alt+G.'
+Write-Output '[OK] Support targeting retains native cell and power checks when hidden shroud is enabled.'
 $canvas = Get-Content -Raw -Encoding UTF8 -LiteralPath (
   Join-Path $repoRoot 'src\backend\features\overlay_canvas.cc')
 $gameLoop = Get-Content -Raw -Encoding UTF8 -LiteralPath (
@@ -546,16 +546,16 @@ $hiddenClick = Get-Content -Raw -Encoding UTF8 -LiteralPath (
 $hiddenRules = Get-Content -Raw -Encoding UTF8 -LiteralPath (
   Join-Path $repoRoot 'src\backend\features\hidden_click.h')
 if ($enumByName['HiddenUnitDisplay'] -ne 38 -or
-    ([regex]::Matches($menu, "'H',\s*L`"[^`"]+`",\s*FnLabel::kHiddenUnitDisplay")).Count -ne 1 -or
+    ([regex]::Matches($menu, "\{0,\s*L`"[^`"]+`",\s*FnLabel::kHiddenUnitDisplay")).Count -ne 1 -or
     !$hiddenUnitDisplay.Contains('kHpHiddenRelease') -or
     !$hiddenUnitDisplay.Contains('kHpHiddenCellAction') -or
     !$hiddenUnitDisplay.Contains('kHpHiddenForceKey') -or
     !$hiddenUnitDisplay.Contains('BindListener(enabled_)') -or
     ($hiddenClick + $hiddenRules) -match 'SetEnabled\(|HookJump\(|HookCall\(' -or
     $overlay.Contains('SyncClicks(')) {
-  throw 'Alt+H must use one display and interaction transaction on protocol ID 38.'
+  throw 'Hidden unit display must use one display and interaction transaction on protocol ID 38.'
 }
-Write-Output '[OK] Single Alt+H feature owns both drawing and local mouse handling.'
+Write-Output '[OK] One panel action owns both drawing and local mouse handling.'
 if (!$hiddenClick.Contains('d.DraggingRectangle') -or
     !$hiddenClick.Contains('yrpp::VisualType::Hidden') -or
     !$hiddenClick.Contains('native && native != unit') -or
@@ -591,7 +591,7 @@ if (($intent + $intentRules) -match '(?:->|\.)\s*(?:ID|UIName|Name)\b|\bSiegeTyp
   throw 'Siege classification must use current scenario data without name or ID lookups.'
 }
 if ($enumByName['EnemyIntentLines'] -ne 43 -or
-    !$defaultByName.ContainsKey('EnemyIntentLines') -or $defaultByName['EnemyIntentLines'] -or
+    !$defaultByName.ContainsKey('EnemyIntentLines') -or !$defaultByName['EnemyIntentLines'] -or
     !$defaultByName['HiddenUnitDisplay'] -or !$overlay.Contains('self->intents.Draw(') -or
     !$intent.Contains('player->IsAlliedWith(house)') -or
     !$intent.Contains('yrpp::DSurface::ViewBounds') -or
@@ -599,14 +599,13 @@ if ($enumByName['EnemyIntentLines'] -ne 43 -or
     ($intent + $painter) -match 'HookJump|HookCall|AddEvent\(|WriteMemory|QueueMission|SetDestination\(|SetTarget\(|SetOwningHouse|PsychicDetectionRadius|->(Owner|Target|Destination|CurrentMission|Health)\s*=(?!=)') {
   throw 'Enemy intents must stay a separate, read-only display with stable defaults.'
 }
-foreach ($key in @('G','H','M','S','B','D','R','C','F','U','J','V','A','E','N','Y','O','W','Q','X')) {
-  if ($menu -notmatch ("(?m)\{'" + $key + "', [^\r\n]*\}")) {
-    throw "Missing game shortcut for Alt+$key"
-  }
-}
-
-if ($menu -match "\{\s*'[LT]'\s*,") {
-  throw 'Alt+L and Alt+T must stay unbound in the in-game menu.'
+$bindings = [regex]::Matches($menu, "(?m)^\s*\{'([A-Z])', L") |
+  ForEach-Object { $_.Groups[1].Value }
+if (($bindings -join '') -cne 'PUFCSR' -or
+    !$menu.Contains("if (key == 'K') return MenuInput{Tab, 1}") -or
+    !$menu.Contains("if (key == 'I') return MenuInput{Tab, 2}") -or
+    !$menu.Contains("if (key == 'Q') return MenuInput{Tab, 3}")) {
+  throw 'Only the six frequent actions and three direct tabs may bind Alt shortcuts.'
 }
 $coast = Get-Content -Raw -Encoding UTF8 -LiteralPath (
   Join-Path $repoRoot 'src\backend\features\coast_deployment.cc')
@@ -666,10 +665,19 @@ if (!$coast.Contains('unit->Owner != player') -or
     !$coast.Contains('movement::PostMove(') -or
     !$move.Contains('yrpp::Mission::Move') -or
     !$move.Contains('yrpp::EventClass::AddEvent(event)') -or
-    !$coast.Contains('if (pending_)') -or !$overlay.Contains('coast.Release(') -or
+    !$coast.Contains('if (pending_)') -or !$overlay.Contains('deployment.Release(') -or
     ($coast + $planner) -match 'HookJump|HookCall|SetDestination\(|QueueMission|SetTarget\(|WriteMemory|SetOwningHouse|->(Owner|Location|Destination|Target|CurrentMission|Health)\s*=(?!=)' -or
     $planner -match 'yrpp::|EventClass|\.ini\b') {
   throw 'Coast deployment must be local selection planning and native move events only.'
+}
+$square = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\square_plan.cc')
+if (!$menu.Contains('Formation::Square') -or !$overlay.Contains('menu.TakeFormationRequest()') -or
+    !$coast.Contains('square::Arrange(board, current.locations, *cursor)') -or
+    !$coast.Contains('batch_.Drain(') -or !$coast.Contains('PostMove(selected, order)') -or
+    !$square.Contains('board.CanPark(') -or
+    $square -match 'yrpp::|EventClass|HookJump|HookCall|WriteMemory|\.ini\b') {
+  throw 'Square preview and deployment require the live selection and native movement.'
 }
 $clear = Get-Content -Raw -Encoding UTF8 -LiteralPath (
   Join-Path $repoRoot 'src\backend\features\auto_clear.cc')
@@ -700,7 +708,7 @@ if ($enumByName['AutoClear'] -ne 46 -or $defaultByName['AutoClear'] -or
   throw 'Clearing requires a captured own group, object guards and native orders only.'
 }
 Write-Output '[OK] Continuous clearing, independent takeover and guarded civilian objects.'
-Write-Output '[OK] 20 in-game actions, vehicle and infantry coast selection and native move events, retired shortcuts absent.'
+Write-Output '[OK] Six common hotkeys, three tab hotkeys, 15 click-only actions, native square and coast movement.'
 
 $cmakeVersionMatch = [regex]::Match(
   $cmake,
@@ -734,8 +742,8 @@ $productVersions = @(
 if (@($productVersions | Select-Object -Unique).Count -ne 1) {
   throw "Product versions differ: $($productVersions -join ', ')"
 }
-if ($productVersions[0] -ne '7.36.1') {
-  throw "Unexpected product version: $($productVersions[0]); expected 7.36.1"
+if ($productVersions[0] -ne '7.37.0') {
+  throw "Unexpected product version: $($productVersions[0]); expected 7.37.0"
 }
 foreach ($placeholder in @(
     '@PROJECT_VERSION_MAJOR@',
@@ -756,7 +764,7 @@ Write-Output (
 )
 Write-Output '[OK] Faction technology adds only current-map explicit Owner types.'
 Write-Output '[OK] Placement checks are independent of shroud display. Local move clicks preserve the native type.'
-Write-Output '[OK] Enemy intent lines use a separate read-only overlay. Hidden unit drawing defaults on.'
+Write-Output '[OK] Enemy intent lines use a separate read-only overlay. Intent lines and hidden unit drawing default on.'
 Write-Output '[OK] Siege filtering uses verified live definitions, without a roster or map path.'
 Write-Output '[OK] Unit selection uses UI-only hooks without mutating runtime types.'
 Write-Output '[OK] Narrative input unlock covers trigger, team-script and follow camera paths.'
