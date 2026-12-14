@@ -38,6 +38,8 @@ class DemoTrainer final : public backend::hook::ITrainer {
   void OnCheckboxEvent(FnLabel label, bool enabled) override {
     if (!state_.ckbox_states.contains(label)) return;
     state_.ckbox_states.at(label).activate = enabled;
+    if (label == FnLabel::kAutoClear) state_.clearing_count = enabled ? 3 : 0;
+    if (label == FnLabel::kTankSpin) state_.spinning_count = enabled ? 4 : 0;
     if (on_update_) on_update_(state_);
   }
   void OnHouseControlEvent(uint32_t id) override {
@@ -555,8 +557,8 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK_EQ(f.tab, 3);
   update({MenuInput::Cycle, 1});
   CHECK_EQ(f.tab, 0);
-  CHECK_EQ(f.rows.size(), 17u);
-  CHECK_EQ(layout.Lines(0), 9);
+  CHECK_EQ(f.rows.size(), 20u);
+  CHECK_EQ(layout.Lines(0), 10);
   for (const auto key : {'L', 'T'}) {
     CHECK(!MenuInput::AltKey(key, true));
     CHECK(!MenuInput::AltKey(key, false));
@@ -591,7 +593,7 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK(demo.state().ckbox_states.at(FnLabel::kHiddenUnitDisplay).activate);
   CHECK(f.rows[1].active);
   update({MenuInput::Navigate, 1});
-  CHECK_EQ(f.cursor, 10);
+  CHECK_EQ(f.cursor, 11);
   CHECK(f.rows[10].shortcut == L"Alt+E");
   CHECK(f.rows[10].label == L"沿岸布阵");
   CHECK(f.rows[11].shortcut == L"Alt+U");
@@ -606,7 +608,29 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK(demo.state().ckbox_states.at(FnLabel::kUnlockSelectedTech).activate);
   click(layout.Row(0, 13, false));
   CHECK(!demo.state().ckbox_states.at(FnLabel::kUnlockSelectedTech).activate);
-  std::cout << "[OK] 17 home actions, coast button and confirm, retired keys unbound, append and clear by mouse.\n";
+  CHECK(f.rows[17].shortcut == L"Alt+W");
+  CHECK(f.rows[18].shortcut == L"Alt+Q");
+  for (int index : {17, 18}) {
+    const auto label = index == 17 ? FnLabel::kAutoRetreat : FnLabel::kTankSpin;
+    CHECK(!f.rows[index].active);
+    click(layout.Row(0, index, false));
+    CHECK(demo.state().ckbox_states.at(label).activate && f.rows[index].active);
+    if (index == 18) {
+      CHECK(f.rows[index].label == L"坦克旋转 · 4 辆");
+      CHECK_EQ(demo.state().spinning_count, 4u);
+    }
+    update({MenuInput::Confirm});
+    CHECK(!demo.state().ckbox_states.at(label).activate && !f.rows[index].active);
+  }
+  CHECK(f.rows[19].shortcut == L"Alt+X");
+  CHECK(f.rows[19].label == L"自动清场");
+  click(layout.Row(0, 19, false));
+  CHECK(demo.state().ckbox_states.at(FnLabel::kAutoClear).activate);
+  CHECK_EQ(demo.state().clearing_count, 3u);
+  CHECK(f.rows[19].label == L"自动清场 · 3 个单位");
+  update({MenuInput::Confirm});
+  CHECK(!f.rows[19].active);
+  std::cout << "[OK] 20 home actions, coast button and confirm, retired keys unbound, append and clear by mouse.\n";
   menu.Layout({464, 420});
   update({MenuInput::Tab, 0});
   CHECK(f.Scrolls());
@@ -627,6 +651,19 @@ void TestMenu(DemoTrainer& demo, bool save) {
     CHECK(event.has_value());
     return menu.Update(demo, demo.state(), event, now, false);
   };
+  shortcut('X');
+  CHECK(demo.state().ckbox_states.at(FnLabel::kAutoClear).activate);
+  CHECK(menu.frame().notice.find(L"3 个单位") != std::wstring::npos);
+  shortcut('X');
+  CHECK(!demo.state().ckbox_states.at(FnLabel::kAutoClear).activate);
+  shortcut('W');
+  shortcut('Q');
+  CHECK(demo.state().ckbox_states.at(FnLabel::kAutoRetreat).activate);
+  CHECK(demo.state().ckbox_states.at(FnLabel::kTankSpin).activate);
+  shortcut('W');
+  shortcut('Q');
+  CHECK(!demo.state().ckbox_states.at(FnLabel::kAutoRetreat).activate);
+  CHECK(!demo.state().ckbox_states.at(FnLabel::kTankSpin).activate);
   shortcut('E');
   CHECK(menu.TakeCoastRequest());
   CHECK(!menu.TakeCoastRequest());

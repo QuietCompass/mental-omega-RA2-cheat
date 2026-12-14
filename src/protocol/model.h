@@ -35,6 +35,9 @@ enum class FnLabel : int {
   kRepairGarrisonedBuildings = 41,
   kProxyUnitControl = 42,
   kEnemyIntentLines = 43,
+  kAutoRetreat = 44,
+  kTankSpin = 45,
+  kAutoClear = 46,
 };
 
 struct FeatureDefinition {
@@ -42,7 +45,7 @@ struct FeatureDefinition {
   bool default_active;
 };
 
-inline constexpr std::array<FeatureDefinition, 11> kFeatureDefinitions = {{
+inline constexpr std::array<FeatureDefinition, 14> kFeatureDefinitions = {{
     {FnLabel::kBuildEveryWhere, true},
     {FnLabel::kForceEnableInput, true},
     {FnLabel::kLocalClearShroud, true},
@@ -54,6 +57,9 @@ inline constexpr std::array<FeatureDefinition, 11> kFeatureDefinitions = {{
     {FnLabel::kRepairGarrisonedBuildings, false},
     {FnLabel::kProxyUnitControl, false},
     {FnLabel::kEnemyIntentLines, false},
+    {FnLabel::kAutoRetreat, false},
+    {FnLabel::kTankSpin, false},
+    {FnLabel::kAutoClear, false},
 }};
 
 constexpr std::string_view StrFnLabel(FnLabel label) {
@@ -71,6 +77,9 @@ constexpr std::string_view StrFnLabel(FnLabel label) {
       return "RepairGarrisonedBuildings";
     case FnLabel::kProxyUnitControl:
       return "ProxyUnitControl";
+    case FnLabel::kAutoRetreat: return "AutoRetreat";
+    case FnLabel::kAutoClear: return "AutoClear";
+    case FnLabel::kTankSpin: return "TankSpin";
     case FnLabel::kEnemyIntentLines: return "EnemyIntentLines";
     case FnLabel::kSpecialShroudMovement:
       return "SpecialShroudMovement";
@@ -94,6 +103,9 @@ inline FnLabel StrToFnLabel(std::string_view str) {
     return FnLabel::kRepairGarrisonedBuildings;
   if (str == "ProxyUnitControl")
     return FnLabel::kProxyUnitControl;
+  if (str == "AutoRetreat") return FnLabel::kAutoRetreat;
+  if (str == "AutoClear") return FnLabel::kAutoClear;
+  if (str == "TankSpin") return FnLabel::kTankSpin;
   if (str == "EnemyIntentLines") return FnLabel::kEnemyIntentLines;
   if (str == "SpecialShroudMovement")
     return FnLabel::kSpecialShroudMovement;
@@ -157,10 +169,12 @@ struct State {
   bool game_overlay = false;
   std::string overlay_key;
   bool selection_shortcut = false;
+  uint32_t clearing_count = 0;
+  uint32_t spinning_count = 0;
   NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(
       State, ckbox_states, local_shroud_target, house_control,
       aircraft_recall, inspection_version, tech_epoch, catalog_unlocks,
-      game_overlay, overlay_key, selection_shortcut);
+      game_overlay, overlay_key, selection_shortcut, clearing_count, spinning_count);
 };
 
 inline State MakeDefaultState() {

@@ -76,6 +76,27 @@ export const FEATURES = Object.freeze([
     description: '显示敌方攻城、空军、海军及射程超过 10 格单位的攻击目标和移动目的地',
     defaultValue: false,
   },
+  {
+    id: 44,
+    protocolLabel: 'AutoRetreat',
+    name: '残血自动回撤',
+    description: '己方步兵、地面载具和舰船进入红血时优先返回出发点，危险时寻找较安全的落点',
+    defaultValue: false,
+  },
+  {
+    id: 45,
+    protocolLabel: 'TankSpin',
+    name: '坦克旋转',
+    description: '记住选中的坦克，交替下达转向移动和停止指令。车辆可能小幅挪动，手动下令退出',
+    defaultValue: false,
+  },
+  {
+    id: 46,
+    protocolLabel: 'AutoClear',
+    name: '自动清场',
+    description: '持续清理布景、不可驻军的中立民房与灯塔及中立民用空车，跳过可驻军建筑和爆炸物，手动下令的单位退出',
+    defaultValue: false,
+  },
 ]);
 
 export const FEATURE_BY_ID = new Map(

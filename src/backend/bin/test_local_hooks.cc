@@ -13,6 +13,7 @@
 #include "backend/features/local_movement.h"
 #include "backend/features/local_shroud.h"
 #include "backend/features/sidebar_cameos.h"
+#include "backend/features/unit_activity.h"
 #include "backend/hook/memory_api.h"
 
 namespace yrtr::backend::hook {
@@ -65,6 +66,56 @@ class Fixture {
 
   MemoryAPI memory;
 };
+
+void VerifyPlanningState() {
+  using yrpp::Mission;
+  struct Queue { int Count = 0; };
+  struct Unit;
+  struct Token {
+    Unit* OwnerUnit;
+    Queue PlanningNodes;
+  };
+  struct Unit {
+    bool Destination = false, Target = false;
+    Queue NavQueue{};
+    Mission CurrentMission = Mission::Guard, QueuedMission = Mission::None;
+    Token* PlanningToken = nullptr;
+  } unit, other;
+  Token empty{&unit, {0}}, unknown{&unit, {0}};
+  const std::array tokens{&empty};
+  auto idle = [&] { return features::activity::Idle(unit, tokens); };
+  CHECK(idle());
+  unit.PlanningToken = &empty;
+  CHECK(idle());  // Observed MO guard with an allocated, empty token.
+  empty.PlanningNodes.Count = 1;
+  CHECK(!idle());
+  empty.PlanningNodes.Count = 0;
+  empty.OwnerUnit = &other;
+  CHECK(!idle());
+  empty.OwnerUnit = &unit;
+  unit.PlanningToken = &unknown;
+  CHECK(!idle());
+  unit.PlanningToken = &empty;
+  unit.NavQueue.Count = 1;
+  CHECK(!idle());
+  unit.NavQueue.Count = 0;
+  unit.Target = true;
+  CHECK(!idle());
+  unit.Target = false;
+  unit.Destination = true;
+  CHECK(!idle());
+  unit.Destination = false;
+  for (auto mission : {Mission::Move, Mission::QMove, Mission::Attack, Mission::AttackMove}) {
+    unit.QueuedMission = mission;
+    CHECK(!idle());
+    unit.QueuedMission = Mission::None;
+    unit.CurrentMission = mission;
+    CHECK(!idle());
+    unit.CurrentMission = Mission::Guard;
+  }
+  CHECK(idle());
+  std::cout << "[OK] Empty guard token, active nodes, ownership, stale tokens and orders.\n";
+}
 
 void VerifyHiddenFeature(Fixture& fixture) {
   using namespace features::hidden;
@@ -344,6 +395,7 @@ int main() {
   Fixture fixture;
   VerifySidebar(fixture);
   VerifyPlacementAndMove(fixture);
+  VerifyPlanningState();
   VerifyHiddenFeature(fixture);
   std::cout << "[OK] Install, repeated enable, restore and injected mismatch rollback.\n";
 }

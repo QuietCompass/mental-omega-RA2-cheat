@@ -599,7 +599,7 @@ if ($enumByName['EnemyIntentLines'] -ne 43 -or
     ($intent + $painter) -match 'HookJump|HookCall|AddEvent\(|WriteMemory|QueueMission|SetDestination\(|SetTarget\(|SetOwningHouse|PsychicDetectionRadius|->(Owner|Target|Destination|CurrentMission|Health)\s*=(?!=)') {
   throw 'Enemy intents must stay a separate, read-only display with stable defaults.'
 }
-foreach ($key in @('G','H','M','S','B','D','R','C','F','U','J','V','A','E','N','Y','O')) {
+foreach ($key in @('G','H','M','S','B','D','R','C','F','U','J','V','A','E','N','Y','O','W','Q','X')) {
   if ($menu -notmatch ("(?m)\{'" + $key + "', [^\r\n]*\}")) {
     throw "Missing game shortcut for Alt+$key"
   }
@@ -612,6 +612,48 @@ $coast = Get-Content -Raw -Encoding UTF8 -LiteralPath (
   Join-Path $repoRoot 'src\backend\features\coast_deployment.cc')
 $planner = Get-Content -Raw -Encoding UTF8 -LiteralPath (
   Join-Path $repoRoot 'src\backend\features\coast_plan.cc')
+$move = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\native_move.h')
+$retreat = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\auto_retreat.cc')
+$routing = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\retreat_plan.cc')
+$spin = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\tank_spin.cc')
+if ($enumByName['AutoRetreat'] -ne 44 -or $defaultByName['AutoRetreat'] -or
+    !$retreat.Contains('player->UniqueID != original_house') -or
+    !$retreat.Contains('u->Owner != player') -or !$retreat.Contains('Pending(u)') -or
+    !$retreat.Contains('rules->ConditionRed') -or !$retreat.Contains('rules->ConditionYellow') -or
+    !$retreat.Contains('IsClearToMove(') -or !$retreat.Contains('IsInSameZoneAsCoords(') -or
+    !$retreat.Contains('movement::PostMove(') -or !$move.Contains('unit->Owner != player') -or
+    !$move.Contains('player != yrpp::HouseClass::CurrentPlayer.get()') -or
+    ($retreat + $routing + $move) -match 'HookJump|HookCall|SetDestination\(|QueueMission|SetTarget\(|WriteMemory|SetOwningHouse|->(Owner|Location|Destination|Target|CurrentMission|Health)\s*=(?!=)' -or
+    ($routing + $retreat) -match 'AddEvent\(' -or $routing -match 'yrpp::|EventClass') {
+  throw 'Automatic retreat must use live own units and the shared native Move path.'
+}
+$activity = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\unit_activity.h')
+if (!$activity.Contains('token->PlanningNodes.Count == 0') -or
+    !$activity.Contains('std::ranges::contains(plans, token)') -or
+    !$activity.Contains('token->OwnerUnit == &u') -or
+    !$retreat.Contains('!activity::Idle(*u)')) {
+  throw 'An allocated planning token is not evidence of pending waypoints.'
+}
+$turns = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\spin_plan.cc')
+if ($enumByName['TankSpin'] -ne 45 -or $defaultByName['TankSpin'] -or
+    !$spin.Contains('!unit->IsSelected') -or !$spin.Contains('unit->Owner != player') -or
+    !$spin.Contains('epoch != epoch_') -or !$spin.Contains('group_.TakeOver(') -or
+    !$spin.Contains('movement::PostMove(u, player, to)') -or
+    !$spin.Contains('yrpp::EventType::IDLE') -or !$spin.Contains('Ours(*u, expected)') -or
+    !$spin.Contains('u.Destination == goal') -or !$spin.Contains('heading.Current().Raw') -or
+    !$turns.Contains('board.Stop(id, *m.goal)') -or !$turns.Contains('Nearby(p, *m.anchor)') -or
+    $hookPoints -match 'kHpSpin(Body|Shadow)' -or
+    ($spin + $turns) -match 'HookJump|HookCall|MemoryAPI|DrawVXL|DrawSpin|SetDestination\(|SetTarget\(|SetDesired\(|SetCurrent\(|Do_Turn\(|SetFacing\(|QueueMission|WriteMemory|SendInput\(|keybd_event|->(Owner|Location|Destination|Target|CurrentMission|Health|PrimaryFacing)\s*=(?!=)' -or
+    $turns -match 'yrpp::|EventClass') {
+  throw 'Tank spin must use native Move and matching Stop commands on the captured own group.'
+}
+Write-Output '[OK] Native turn/stop loop, manual takeover, no spin drawing hooks.'
 if (!$coast.Contains('unit->Owner != player') -or
     !$coast.Contains('current.ids != selection_') -or
     !$coast.Contains('Live(*InfantryClass::Array)') -or
@@ -621,14 +663,44 @@ if (!$coast.Contains('unit->Owner != player') -or
     $coast -match '->(Crushable|Uncrushable|DeployedCrushable)\s*=(?!=)' -or
     !$coast.Contains('IsClearToMove(') -or
     !$coast.Contains('IsInSameZoneAsCoords(') -or
-    !$coast.Contains('yrpp::Mission::Move') -or
-    !$coast.Contains('yrpp::EventClass::AddEvent(event)') -or
+    !$coast.Contains('movement::PostMove(') -or
+    !$move.Contains('yrpp::Mission::Move') -or
+    !$move.Contains('yrpp::EventClass::AddEvent(event)') -or
     !$coast.Contains('if (pending_)') -or !$overlay.Contains('coast.Release(') -or
     ($coast + $planner) -match 'HookJump|HookCall|SetDestination\(|QueueMission|SetTarget\(|WriteMemory|SetOwningHouse|->(Owner|Location|Destination|Target|CurrentMission|Health)\s*=(?!=)' -or
     $planner -match 'yrpp::|EventClass|\.ini\b') {
   throw 'Coast deployment must be local selection planning and native move events only.'
 }
-Write-Output '[OK] 17 in-game actions, vehicle and infantry coast selection and native move events, retired shortcuts absent.'
+$clear = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\auto_clear.cc')
+$clearingPlan = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\clearing_plan.cc')
+if ($enumByName['AutoClear'] -ne 46 -or $defaultByName['AutoClear'] -or
+    !$clear.Contains('ObjectClass::CurrentObjects.get()') -or
+    !$clear.Contains('using activity::Idle;') -or
+    !$clear.Contains('u->Owner == p') -or !$clear.Contains('owner->IsNeutral()') -or
+    !$clear.Contains('scene.Read<yrpp::TerrainClass, yrpp::TerrainTypeClass>') -or
+    !$clear.Contains('scene.Read<yrpp::BuildingClass, yrpp::BuildingTypeClass>') -or
+    !$clear.Contains('scene.Read<yrpp::UnitClass, yrpp::UnitTypeClass>') -or
+    !$clear.Contains('Neutral(u.Owner, player)') -or !$clear.Contains('u.Passengers.NumPassengers') -or
+    !$clear.Contains('u.Passengers.FirstPassenger') -or !$clear.Contains('t.Explodes') -or
+    !$clear.Contains('t.DeathWeapon != rules->DeathWeapon') -or !$clear.Contains('clearing::UnsafeEffect(') -or
+    !$clear.Contains('e.SafeNow(p)') -or !$clear.Contains('scene.allowed.contains(job.target)') -or
+    ($clear + $clearingPlan) -match 'spawnmap\.ini|FindOrAllocate|(?-i:(?:\.|->)ID\b)' -or
+    !$clear.Contains('t.CanBeOccupied') -or !$clear.Contains('b.Type->CanBeOccupied') -or
+    !$clearingPlan.Contains('t.garrisonable') -or
+    !$clear.Contains('b.Occupants.Count') -or !$clear.Contains('t.Capturable') -or
+    !$clear.Contains('t.BridgeRepairHut') -or !$clear.Contains('c->AttachedTag') -or
+    !$clear.Contains('o.AttachedTag') -or !$clear.Contains('group_.TakeOver(') -or
+    !$clear.Contains('Mission::Attack, to,') -or !$clear.Contains('EventType::IDLE') -or
+    !$clear.Contains('GetFireErrorWithoutRange') -or
+    !$clear.Contains('EventClass::AddEvent(event)') -or
+    ($clear + $clearingPlan) -match 'HookJump|HookCall|QueueMission|SetTarget\(|SetDestination\(|ReceiveDamage\(|WriteMemory|SetOwningHouse|->(Owner|Location|Target|CurrentMission|Health|Destination)\s*=(?!=)' -or
+    $clearingPlan -match 'yrpp::|EventClass') {
+  throw 'Clearing requires a captured own group, object guards and native orders only.'
+}
+Write-Output '[OK] Continuous clearing, independent takeover and guarded civilian objects.'
+Write-Output '[OK] 20 in-game actions, vehicle and infantry coast selection and native move events, retired shortcuts absent.'
 
 $cmakeVersionMatch = [regex]::Match(
   $cmake,
@@ -662,8 +734,8 @@ $productVersions = @(
 if (@($productVersions | Select-Object -Unique).Count -ne 1) {
   throw "Product versions differ: $($productVersions -join ', ')"
 }
-if ($productVersions[0] -ne '7.32.2') {
-  throw "Unexpected product version: $($productVersions[0]); expected 7.32.2"
+if ($productVersions[0] -ne '7.36.1') {
+  throw "Unexpected product version: $($productVersions[0]); expected 7.36.1"
 }
 foreach ($placeholder in @(
     '@PROJECT_VERSION_MAJOR@',

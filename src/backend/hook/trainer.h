@@ -5,6 +5,9 @@
 
 #include "backend/config.h"
 #include "backend/features/aircraft_recall.h"
+#include "backend/features/auto_retreat.h"
+#include "backend/features/auto_clear.h"
+#include "backend/features/tank_spin.h"
 #include "backend/features/build_anywhere.h"
 #include "backend/features/force_input.h"
 #include "backend/features/game_overlay.h"
@@ -69,6 +72,7 @@ class Trainer final : public ITrainer {
   void UpdateCheckboxState(FnLabel label, bool enabled);
   void SyncShroudTarget();
   void SyncHouseControl();
+  void SyncTankSpin();
   void SyncTechnologySession();
   void SyncAircraftRecallAvailability(bool game_active);
   void PropagateStateIfDirty();
@@ -81,6 +85,9 @@ class Trainer final : public ITrainer {
   // because its destructor restores any remaining patches.
   std::unique_ptr<MemoryAPI> memory_;
   features::AircraftRecall aircraft_recall_;
+  features::AutoRetreat auto_retreat_;
+  features::AutoClear auto_clear_;
+  features::TankSpin tank_spin_;
   features::BuildAnywhere build_anywhere_;
   features::ForceInput force_input_;
   features::GarrisonedBuildingRepair garrisoned_building_repair_;

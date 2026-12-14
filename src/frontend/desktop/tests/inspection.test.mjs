@@ -266,12 +266,14 @@ test('catalog grant/revoke and repeated selection over Win32 loopback', {
   const defaults = new Map((await next('get_state')).val.ckbox_states);
   assert.equal(defaults.has(40), false);
   assert.equal(defaults.get(38).activate, true);
-  assert.equal(defaults.get(43).activate, false);
-  for (const enabled of [true, false]) {
-    send({ type: 'checkbox', label: 43, val: enabled });
-    const switches = new Map((await next('get_state')).val.ckbox_states);
-    assert.equal(switches.get(43).activate, enabled);
-    assert.equal(switches.get(38).activate, true);
+  for (const label of [43, 44, 45, 46]) {
+    assert.equal(defaults.get(label).activate, false);
+    for (const enabled of [true, false]) {
+      send({ type: 'checkbox', label, val: enabled });
+      const switches = new Map((await next('get_state')).val.ckbox_states);
+      assert.equal(switches.get(label).activate, enabled);
+      assert.equal(switches.get(38).activate, true);
+    }
   }
   let serial = 1;
   const act = async (id, enabled = true, token = epoch) => {

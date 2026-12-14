@@ -130,7 +130,7 @@ struct Panel {
     Box(12, 9, 44, 27, kTeal);
     Text(L"MO", 12, 9, 44, 27, title, kInk, DT_CENTER);
     Text(L"战术面板", 67, 0, 88, 45, title, kText);
-    if (w >= 525) Text(L"7.32.2", 155, 1, 68, 44, small_font, kMuted);
+    if (w >= 525) Text(L"7.36.1", 155, 1, 68, 44, small_font, kMuted);
     if (w >= 670) {
       for (int i = -1; i <= 1; ++i)
         Box(w / 2 - 48, 22 + i * 4, 38, 1,
@@ -180,7 +180,7 @@ struct Panel {
       }
     } else if (f.tab == 0 && l.Columns(0) == 2 && !f.Scrolls()) {
       Text(L"常用功能", 17, 83, w / 2 - 30, 36, body, kTeal);
-      Text(L"科技与阵营", l.Row(0, l.Lines(0), false).x + 5, 83,
+      Text(L"部队、科技与阵营", l.Row(0, l.Lines(0), false).x + 5, 83,
            w / 2 - 30, 36, body, kTeal);
     } else {
       Text(f.subtitle, 16, 82, w - 32, 38, body, kText);
@@ -324,6 +324,15 @@ struct Panel {
         focused >= 0 && focused < std::ssize(f.rows) &&
         f.rows[focused].shortcut == L"Alt+E")
       hint = L"单击或拖选岸段  ·  载具优先，步兵补位";
+    if (!f.tab && (hot == Control::Row || hot == Control::None) &&
+        focused >= 0 && focused < std::ssize(f.rows)) {
+      if (f.rows[focused].shortcut == L"Alt+W")
+        hint = L"红血时优先回起点  ·  危险时改选落点  ·  每次只下令一次";
+      if (f.rows[focused].shortcut == L"Alt+X")
+        hint = L"保留可驻军建筑  ·  跳过爆炸物  ·  再按全停";
+      if (f.rows[focused].shortcut == L"Alt+Q")
+        hint = L"转向后自动停止  ·  可能挪动  ·  单独下令退出，再按全停";
+    }
     if (!f.notice.empty()) hint = f.notice;
     Text(hint, 12, h - 30, w - 40, 28, small_font,
          f.notice.empty() ? kMuted : kGold, DT_CENTER);

@@ -62,6 +62,19 @@ void Trainer::Update(double /*delta_seconds*/) {
   }
   SyncTechnologySession();
   technology_unlock_.Update(game_active && state_.tech_epoch != 0);
+  if (state_.ckbox_states.at(FnLabel::kAutoRetreat).activate)
+    auto_retreat_.Update(game_active ? state_.tech_epoch : 0,
+                         state_.house_control.original_house_id);
+  if (state_.ckbox_states.at(FnLabel::kAutoClear).activate || auto_clear_.Stopping()) {
+    const auto remaining = auto_clear_.Update(game_active ? state_.tech_epoch : 0,
+                                              state_.house_control.original_house_id);
+    if (remaining != state_.clearing_count) {
+      state_.clearing_count = remaining;
+      state_.ckbox_states.at(FnLabel::kAutoClear).activate = remaining != 0;
+      state_dirty_ = true;
+    }
+  }
+  SyncTankSpin();
   SyncAircraftRecallAvailability(game_active);
   // Only the optional desktop status display consumes the picked ID.
   if (on_state_updated_ && local_shroud_.enabled() && game_active &&
@@ -73,9 +86,27 @@ void Trainer::Update(double /*delta_seconds*/) {
   PropagateStateIfDirty();
 }
 
+void Trainer::SyncTankSpin() {
+  if (!state_.ckbox_states.at(FnLabel::kTankSpin).activate && !tank_spin_.Stopping())
+    return;
+  const auto count = tank_spin_.Update(yrpp::Game::IsActive ? state_.tech_epoch : 0,
+                                       state_.house_control.original_house_id);
+  if (count == state_.spinning_count) return;
+  state_.spinning_count = count;
+  state_.ckbox_states.at(FnLabel::kTankSpin).activate = count != 0;
+  state_dirty_ = true;
+}
+
 void Trainer::UpdateInterface() {
   DCHECK(IsWithinGameLoopThread());
-  if (!overlay_.WantsFrame()) return;
+  // Sampling only at the slower world interval can miss an entire turn.
+  // Use the existing fast callback even while the menu is closed. The
+  // controller debounces repeated observations of the same game frame.
+  if (!overlay_.WantsFrame()) {
+    SyncTankSpin();
+    PropagateStateIfDirty();
+    return;
+  }
   // Validate a pending mouse/key action against the current match. The
   // regular update remains responsible for production and world features.
   if (overlay_.HasInput()) {
@@ -83,6 +114,7 @@ void Trainer::UpdateInterface() {
     SyncTechnologySession();
   }
   if (overlay_.Update(*this, state_)) state_dirty_ = true;
+  SyncTankSpin();
   PropagateStateIfDirty();
 }
 
@@ -106,6 +138,13 @@ void Trainer::OnHouseControlEvent(uint32_t unique_id) {
 void Trainer::SyncTechnologySession() {
   inspection_.Observe(house_control_.state().available);
   if (state_.tech_epoch == inspection_.epoch()) return;
+  auto_retreat_.Reset();
+  auto_clear_.Reset();
+  tank_spin_.Reset();
+  state_.ckbox_states.at(FnLabel::kTankSpin).activate = false;
+  state_.spinning_count = 0;
+  state_.ckbox_states.at(FnLabel::kAutoClear).activate = false;
+  state_.clearing_count = 0;
   technology_unlock_.ResetSessionSources();
   state_.tech_epoch = inspection_.epoch();
   state_.catalog_unlocks.clear();
@@ -180,6 +219,20 @@ void Trainer::ApplyFeatureState(FnLabel label, bool enabled) {
       break;
     case FnLabel::kProxyUnitControl:
       actual = unit_proxy_control_.SetEnabled(enabled);
+      break;
+    case FnLabel::kAutoClear:
+      state_.clearing_count = auto_clear_.Toggle(enabled, game_active ? state_.tech_epoch : 0,
+                                                 state_.house_control.original_house_id);
+      actual = state_.clearing_count != 0;
+      break;
+    case FnLabel::kTankSpin:
+      state_.spinning_count = tank_spin_.Toggle(enabled, game_active ? state_.tech_epoch : 0,
+                                                state_.house_control.original_house_id);
+      actual = state_.spinning_count != 0;
+      break;
+    case FnLabel::kAutoRetreat:
+      if (!enabled) auto_retreat_.Reset();
+      actual = enabled;
       break;
     case FnLabel::kEnemyIntentLines:
       // The in-game overlay samples this flag on the game thread.
