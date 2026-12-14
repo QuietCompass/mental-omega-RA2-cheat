@@ -36,6 +36,9 @@ constexpr Option kOptions[] = {
     {'N', L"预选下一阵营", FnLabel::kInvalid},
     {'Y', L"确认切换预选阵营", FnLabel::kInvalid},
     {'O', L"恢复原阵营", FnLabel::kInvalid},
+    {'W', L"残血自动回撤", FnLabel::kAutoRetreat},
+    {'Q', L"坦克旋转", FnLabel::kTankSpin},
+    {'X', L"自动清场", FnLabel::kAutoClear},
 };
 static_assert(std::size(kOptions) == kHomeOptions);
 
@@ -273,11 +276,26 @@ bool OverlayMenu::Shortcut(hook::ITrainer& trainer, const State& state, int key,
     const bool active = state.ckbox_states.at(label).activate;
     const bool desired = key != 'J' && !active;
     if (active != desired) trainer.OnCheckboxEvent(label, desired);
-    const bool actual = trainer.state().ckbox_states.at(label).activate;
+    const auto after = trainer.state();
+    const bool actual = after.ckbox_states.at(label).activate;
+    if (label == FnLabel::kAutoClear) {
+      frame_.notice = !desired ? L"自动清场已关闭"
+                  : !actual ? L"请先选中己方可攻击地面的单位"
+                  : std::format(L"自动清场 · 已记住 {} 个单位，再按 Alt+X 停止",
+                                after.clearing_count);
+      return false;
+    }
     frame_.notice = actual != desired ? L"未能切换，请检查当前对局"
                     : key == 'J' ? L"已清空所选解锁，列表解锁不受影响"
                                  : std::wstring(option->name) +
                                        (actual ? L" · 已开启" : L" · 已关闭");
+    if (label == FnLabel::kAutoRetreat && desired && actual)
+      frame_.notice = L"回撤已开启 · 红血优先回起点，危险时另选落点";
+    if (label == FnLabel::kTankSpin && desired)
+      frame_.notice = actual
+          ? std::format(L"旋转 · 已记住 {} 辆，可能挪动，再按 Alt+Q 停止",
+                        after.spinning_count)
+          : L"请先选中可移动的己方坦克";
     if (label == FnLabel::kEnemyIntentLines && desired && actual)
       frame_.notice = L"心灵意图线已开启 · 红实线攻击，青虚线移动";
     if (label == FnLabel::kHiddenUnitDisplay && desired && actual)
@@ -674,7 +692,12 @@ void OverlayMenu::Compose(const State& state) {
       const auto shortcut = option.key == 'U' && !state.selection_shortcut
                                 ? L"点击"
                                 : std::wstring(L"Alt+") + wchar_t(option.key);
-      rows.push_back({option.name,
+      auto name = active && option.label == FnLabel::kAutoClear
+          ? std::format(L"自动清场 · {} 个单位", state.clearing_count)
+          : std::wstring(option.name);
+      if (active && option.label == FnLabel::kTankSpin)
+        name = std::format(L"坦克旋转 · {} 辆", state.spinning_count);
+      rows.push_back({std::move(name),
                       !toggle  ? L"执行"
                       : active ? L"开启"
                                : L"关闭",

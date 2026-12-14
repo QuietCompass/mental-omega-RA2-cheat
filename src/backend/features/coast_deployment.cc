@@ -1,4 +1,5 @@
 #include "backend/features/coast_deployment.h"
+#include "backend/features/native_move.h"
 
 #include <algorithm>
 #include <format>
@@ -31,12 +32,8 @@ using yrpp::FootClass;
 using yrpp::InfantryClass;
 using yrpp::UnitClass;
 
-template <class T>
-std::span<T* const> Live(const yrpp::DynamicVectorClass<T*>& list) {
-  if (!list.IsInitialized || !list.Items || list.Count <= 0 ||
-      list.Count > list.Capacity || list.Count > 65536) return {};
-  return {list.Items, static_cast<size_t>(list.Count)};
-}
+using movement::Live;
+using movement::Lookup;
 
 bool PlainMap() {
   const auto* d = yrpp::DisplayClass::Instance.get();
@@ -44,16 +41,6 @@ bool PlainMap() {
          !d->CurrentBuilding && !d->CurrentBuildingType && !d->RepairMode &&
          !d->SellMode && !d->PowerToggleMode && !d->PlanningMode &&
          !d->PlaceBeaconMode && d->CurrentSWTypeIndex == -1;
-}
-
-CellClass* Lookup(Cell p) {
-  const auto* map = yrpp::MapClass::Instance.get();
-  if (!p.Valid() || !map || !map->Cells.IsInitialized ||
-      !map->Cells.Items || p.Key() >= map->Cells.Capacity) return nullptr;
-  auto* cell = map->Cells.Items[p.Key()];
-  return cell && cell->MapCoords.X == p.x && cell->MapCoords.Y == p.y &&
-                 map->IsWithinUsableArea(cell->MapCoords, false)
-             ? cell : nullptr;
 }
 
 std::optional<Cell> Pick(int x, int y) {
@@ -182,30 +169,10 @@ struct LiveBoard final : coast::Board {
   }
 };
 
-// The YRpp MegaMission constructor uses the native thiscall (ret 28h).
-// The native Move event has a null target and follow object. The destination
-// is a cell, never a shared group center. Only post to the local outgoing
-// event ring. Execution, pathfinding and subsequent player orders stay native.
 bool PostMove(const Selection& selected, const coast::Order& order) {
   auto* unit = selected.units[order.unit].unit;
-  auto* dest = Lookup(order.to);
-  auto& out = yrpp::EventClass::OutList.get();
-  if (!dest || !unit->IsSelected || unit->Owner != selected.player ||
-      unit->UniqueID != selected.ids[order.unit] ||
-      selected.player != yrpp::HouseClass::CurrentPlayer.get() ||
-      out.Count < 0 || out.Count >= 128 || out.Tail < 0 || out.Tail >= 128)
-    return false;
-  static_assert(offsetof(yrpp::EventClass, Data) == 7);
-  static_assert(offsetof(yrpp::EventData, MegaMission.Destination) == 12);
-  yrpp::EventClass event(selected.player->ArrayIndex, yrpp::TargetClass(unit),
-                         yrpp::Mission::Move, yrpp::TargetClass{},
-                         yrpp::TargetClass(dest), yrpp::TargetClass{});
-  event.IsExecuted = false;
-  event.Data.MegaMission._gap_ = 0;
-  return event.Type == yrpp::EventType::MEGAMISSION &&
-         event.Data.MegaMission.Destination.m_RTTI ==
-             static_cast<int>(yrpp::AbstractType::Cell) &&
-         yrpp::EventClass::AddEvent(event);
+  return unit->IsSelected && unit->UniqueID == selected.ids[order.unit] &&
+         movement::PostMove(unit, selected.player, order.to);
 }
 
 std::wstring Submit(const Selection& selected, const coast::Plan& plan) {

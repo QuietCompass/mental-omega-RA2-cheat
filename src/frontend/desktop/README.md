@@ -7,7 +7,7 @@
 
 ## 代码结构
 
-- `src/feature_catalog.js`：十一个开关的名称、协议 ID 和默认状态；
+- `src/feature_catalog.js`：十四个开关的名称、协议 ID 和默认状态；
 - `src/backend_session.js`：连接、重连、预选、批量飞机命令与后端状态同步；
 - `src/main.js`：DOM 渲染和用户事件；
 - `src/inspection_session.js`：只读查询、切页、超时、断线和对局变化处理；
@@ -34,7 +34,7 @@ npx.cmd --yes '@tauri-apps/cli@2' build
 `Mental Omega Local Assist.exe`。
 
 可在 EXE 同目录放置 `ra2_trainer.toml` 修改 WebSocket 端口和快捷键。常用功能页
-显示十一个开关、敌机返航/运输机投送按钮和实验性阵营选择器。所选解锁需要进入
+显示十四个开关、敌机返航/运输机投送按钮和实验性阵营选择器。所选解锁需要进入
 本局并选择目标，不会因重连或更换对局自动重放。
 阵营选择器只在后端枚举到当前对局的 `HouseClass` 后启用，并提供独立的恢复
 原阵营按钮。游戏进程断开后，额外选择会被清除，并恢复五个默认开启项。

@@ -141,7 +141,16 @@ int main() {
            static_cast<int>(FnLabel::kInvalid));
 
   State original = MakeDefaultState();
-  CHECK_EQ(original.ckbox_states.size(), 11);
+  CHECK_EQ(original.ckbox_states.size(), 14);
+  CHECK_EQ(original.clearing_count, 0u);
+  CHECK_EQ(original.spinning_count, 0u);
+  CHECK_EQ(static_cast<int>(FnLabel::kAutoClear), 46);
+  CHECK_EQ(static_cast<int>(FnLabel::kAutoRetreat), 44);
+  CHECK_EQ(static_cast<int>(FnLabel::kTankSpin), 45);
+  for (const auto label : {FnLabel::kAutoRetreat, FnLabel::kTankSpin, FnLabel::kAutoClear}) {
+    CHECK(StrToFnLabel(StrFnLabel(label)) == label);
+    CHECK(!original.ckbox_states.at(label).activate);
+  }
   CHECK(!original.ckbox_states.at(FnLabel::kEnemyIntentLines).activate);
   CHECK(original.ckbox_states.at(FnLabel::kBuildEveryWhere).activate);
   CHECK(original.ckbox_states.at(FnLabel::kForceEnableInput).activate);
