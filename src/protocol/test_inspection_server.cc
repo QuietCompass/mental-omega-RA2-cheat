@@ -802,10 +802,10 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK_EQ(f.tab, 3);
   update({MenuInput::Cycle, 1});
   CHECK_EQ(f.tab, 0);
-  CHECK_EQ(f.rows.size(), 28u);
-  CHECK_EQ(layout.Lines(0), 14);
-  constexpr std::string_view common = "PUFCSRLGHT";
-  constexpr int rows[] = {0, 1, 2, 3, 4, 5, 21, 22, 26, 27};
+  CHECK_EQ(f.rows.size(), 29u);
+  CHECK_EQ(layout.Lines(0), 15);
+  constexpr std::string_view common = "PUFCSRBLGHT";
+  constexpr int rows[] = {0, 1, 2, 3, 4, 5, 7, 21, 22, 26, 27};
   for (int key = 'A'; key <= 'Z'; ++key) {
     const auto event = MenuInput::AltKey(key, true);
     if (key == 'I' || key == 'K' || key == 'Q') {
@@ -859,10 +859,16 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK(demo.state().ckbox_states.at(FnLabel::kHiddenUnitDisplay).activate);
   CHECK(f.rows[12].active);
   update({MenuInput::Navigate, 1});
-  CHECK_EQ(f.cursor, 26);
+  CHECK_EQ(f.cursor, 27);
   update({MenuInput::Navigate, -1});
   CHECK_EQ(f.cursor, 12);
   CHECK(f.rows[7].label == L"沿岸布阵");
+  CHECK(f.rows[28].label == L"出售 AI 建筑" && !menu.TakeSaleRequest());
+  home(28);
+  CHECK(menu.TakeSaleRequest() && !menu.TakeSaleRequest());
+  home(28);
+  menu.CancelClick();
+  CHECK(!menu.TakeSaleRequest());
   home(21);
   CHECK(menu.TakeBoarding() == Boarding::Transport);
   CHECK(!menu.TakeBoarding());
@@ -898,7 +904,7 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK(menu.TakeFormationRequest() == Formation::Coast);
   CHECK(!menu.TakeFormationRequest());
   update({MenuInput::Confirm});
-  CHECK(!menu.TakeFormationRequest());
+  CHECK(menu.TakeFormationRequest() == Formation::Coast);
   CHECK(home(1));
   CHECK(home(1));
   CHECK(demo.state().ckbox_states.at(FnLabel::kUnlockSelectedTech).activate);
@@ -929,7 +935,7 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK(demo.state().ckbox_states.at(FnLabel::kProxyUnitControl).activate);
   home(0);
   CHECK(!demo.state().ckbox_states.at(FnLabel::kProxyUnitControl).activate);
-  std::cout << "[OK] Ten mnemonic actions, three tab keys, 18 click-only rows, factory/miners on.\n";
+  std::cout << "[OK] Eleven mnemonic actions, three tab keys, 18 click-only rows, factory/miners on.\n";
   menu.Layout({464, 420});
   update({MenuInput::Tab, 0});
   CHECK(f.Scrolls());
@@ -938,6 +944,15 @@ void TestMenu(DemoTrainer& demo, bool save) {
   click(layout.Prev());
   CHECK_EQ(f.first, 0);
   preview("compact.rgb565");
+  update({MenuInput::Jump, 1});
+  CHECK_EQ(f.first + f.cursor, 28);
+  CHECK(f.rows[f.cursor].label == L"出售 AI 建筑");
+  preview("compact-sale.rgb565");
+  update({MenuInput::Confirm});
+  CHECK(!menu.TakeSaleRequest());
+  click(layout.Row(0, f.cursor, true));
+  CHECK(menu.TakeSaleRequest() && !menu.TakeSaleRequest());
+  update({MenuInput::Jump, -1});
   // Text needs an editor even when invoked while another tab or drop-down is active.
   update({MenuInput::Tab, 1});
   update({MenuInput::Filter, 0});
@@ -968,6 +983,8 @@ void TestMenu(DemoTrainer& demo, bool save) {
     CHECK(event.has_value());
     return menu.Update(demo, demo.state(), event, now, false);
   };
+  shortcut('B');
+  CHECK(menu.TakeFormationRequest() == Formation::Coast && !menu.TakeFormationRequest());
   shortcut('L');
   CHECK(menu.TakeBoarding() == Boarding::Transport && !menu.TakeBoarding());
   shortcut('G');

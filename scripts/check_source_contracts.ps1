@@ -619,11 +619,11 @@ if ($enumByName['EnemyIntentLines'] -ne 43 -or
 }
 $bindings = [regex]::Matches($menu, "(?m)^\s*\{'([A-Z])', L") |
   ForEach-Object { $_.Groups[1].Value }
-if (($bindings -join '') -cne 'PUFCSRLGHT' -or
+if (($bindings -join '') -cne 'PUFCSRBLGHT' -or
     !$menu.Contains("if (key == 'K') return MenuInput{Tab, 1}") -or
     !$menu.Contains("if (key == 'I') return MenuInput{Tab, 2}") -or
     !$menu.Contains("if (key == 'Q') return MenuInput{Tab, 3}")) {
-  throw 'Expected ten action keys and three direct tabs.'
+  throw 'Expected eleven action keys and three direct tabs.'
 }
 $coast = Get-Content -Raw -Encoding UTF8 -LiteralPath (
   Join-Path $repoRoot 'src\backend\features\coast_deployment.cc')
@@ -726,7 +726,7 @@ if ($enumByName['AutoClear'] -ne 46 -or $defaultByName['AutoClear'] -or
   throw 'Clearing requires a captured own group, object guards and native orders only.'
 }
 Write-Output '[OK] Continuous clearing, independent takeover and guarded civilian objects.'
-Write-Output '[OK] Ten action hotkeys, three tab hotkeys, 18 click-only actions, native square and coast movement.'
+Write-Output '[OK] Eleven action hotkeys, three tab hotkeys, 18 click-only actions, native square and coast movement.'
 
 
 $field = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\field_assist.cc') -Raw -Encoding UTF8
@@ -763,6 +763,24 @@ if (!$overlay.Contains('command->OpensPanel()') -or !$field.Contains('icons_.For
 }
 Write-Output '[OK] Production icons follow the verified product and are cached outside the paint pass.'
 
+$sale = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\building_sale.cc') -Raw -Encoding UTF8
+$salePlan = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\sale_plan.h') -Raw -Encoding UTF8
+$formationKeys = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\coast_deployment.h') -Raw -Encoding UTF8
+if (!$formationKeys.Contains("mode_ == Formation::Coast && key == 'B'") -or
+    !$menu.Contains('L"Beach"') -or !$overlay.Contains('menu.TakeSaleRequest()') -or
+    !$overlay.Contains('sale.Release(') -or !$sale.Contains('!Cooperative(player)') -or
+    !$sale.Contains('h->IsHumanPlayer') -or !$sale.Contains('h->LostConnection') -or
+    !$sale.Contains('Allied(player, h)') -or !$sale.Contains('b->AttachedTag') -or
+    !$sale.Contains('cell->AttachedTag') -or !$sale.Contains('b->Type->Unsellable') -or
+    !$sale.Contains('!b->AI_Sellable') -or !$sale.Contains('click_.Confirm(current)') -or
+    !$sale.Contains('EventType::SELL,') -or !$sale.Contains('Mission::Selling') -or
+    ([regex]::Matches($sale, 'EventClass::AddEvent\(')).Count -ne 1 -or
+    $salePlan -match 'yrpp::|EventClass' -or
+    ($sale + $salePlan) -match 'HookJump|HookCall|WriteMemory|SetOwningHouse|->Sell\(|SellBack\(|QueueMission|ForceMission|SELLCELL|Fire_Sale|CurrentPlayer\s*=(?!=)|->(IsHumanPlayer|AI_Sellable|Owner|CurrentMission|Health|Production|Money|Credits)\s*=(?!=)') {
+  throw 'Beach requires Alt+B. Sale must be an explicit, single-target AI order without local simulation edits.'
+}
+Write-Output '[OK] Beach shortcut and one-shot cooperative AI sale with protected targets and native feedback.'
+
 $cmakeVersionMatch = [regex]::Match(
   $cmake,
   'project\(\s*MentalOmegaLocalAssist\s+VERSION\s+(?<version>[0-9]+\.[0-9]+\.[0-9]+)'
@@ -795,8 +813,8 @@ $productVersions = @(
 if (@($productVersions | Select-Object -Unique).Count -ne 1) {
   throw "Product versions differ: $($productVersions -join ', ')"
 }
-if ($productVersions[0] -ne '7.39.1') {
-  throw "Unexpected product version: $($productVersions[0]); expected 7.39.1"
+if ($productVersions[0] -ne '7.40.0') {
+  throw "Unexpected product version: $($productVersions[0]); expected 7.40.0"
 }
 foreach ($placeholder in @(
     '@PROJECT_VERSION_MAJOR@',

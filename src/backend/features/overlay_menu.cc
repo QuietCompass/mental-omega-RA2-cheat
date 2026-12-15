@@ -13,7 +13,7 @@ using namespace std::chrono_literals;
 
 enum class Action {
   Toggle, Unit, ClearUnits, Square, Coast, Recall, Next, Confirm, Restore,
-  Load, Garrison, Production, Red, Harvest, Heart, Text
+  Load, Garrison, Production, Red, Harvest, Heart, Text, SellAI
 };
 
 struct Option {
@@ -37,7 +37,7 @@ constexpr Option kOptions[] = {
     {'R', L"坦克旋转", FnLabel::kTankSpin, Action::Toggle, L"Rotate",
      L"转向后自动停止  ·  可能挪动  ·  单独下令退出，再按全停"},
     {0, L"清空所选解锁", FnLabel::kUnlockSelectedTech, Action::ClearUnits},
-    {0, L"沿岸布阵", FnLabel::kInvalid, Action::Coast, {},
+    {'B', L"沿岸布阵", FnLabel::kInvalid, Action::Coast, L"Beach",
      L"单击或拖选岸段  ·  载具优先，步兵补位"},
     {0, L"残血自动回撤", FnLabel::kAutoRetreat, Action::Toggle, {},
      L"红血后离队  ·  优先安全维修点，其次起点和安全空格"},
@@ -69,6 +69,8 @@ constexpr Option kOptions[] = {
      L"选择己方地面单位或舰船  ·  单击中心确认"},
     {'T', L"文字布阵", FnLabel::kInvalid, Action::Text, L"Text",
      L"点击输入文字  ·  回车或再点本行预览"},
+    {0, L"出售 AI 建筑", FnLabel::kInvalid, Action::SellAI, {},
+     L"实验  ·  仅敌对电脑  ·  左键确认单栋，右键取消"},
 };
 static_assert(std::size(kOptions) == kHomeOptions);
 
@@ -323,6 +325,10 @@ bool OverlayMenu::RunOption(hook::ITrainer& trainer, const State& state, int ind
     return false;
   }
   typing_ = false;
+  if (action == Action::SellAI) {
+    sale_requested_ = true;
+    return false;
+  }
   if (action == Action::Heart) {
     formation_ = Formation::Heart;
     return false;
@@ -802,6 +808,7 @@ void OverlayMenu::Compose(const State& state) {
       if (action == Action::Text && typing_) name = L"文字  " + motto_ + L"  ▏";
       rows.push_back({std::move(name),
                       action == Action::Text && typing_ ? L"预览" :
+                      action == Action::SellAI ? L"选取" :
                       !toggle  ? L"执行"
                       : active ? L"开启"
                                : L"关闭",

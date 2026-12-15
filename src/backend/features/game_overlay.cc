@@ -17,6 +17,7 @@ __YRTR_BEGIN_THIRD_PARTY_HEADERS
 __YRTR_END_THIRD_PARTY_HEADERS
 #include "backend/config.h"
 #include "backend/features/coast_deployment.h"
+#include "backend/features/building_sale.h"
 #include "backend/features/fake_buildings.h"
 #include "backend/features/field_assist.h"
 #include "backend/features/hidden_unit_display.h"
@@ -51,6 +52,7 @@ struct GameOverlay::Impl {
   FakeBuildings fake_buildings;
   FieldAssist field;
   FormationDeployment deployment;
+  BuildingSale sale;
   HiddenUnitDisplay& hidden_units;
   std::optional<hidden::Pick> preview;
   OverlayMenu::Clock::time_point next_preview{};
@@ -100,7 +102,7 @@ struct GameOverlay::Impl {
                          GetForegroundWindow() == self->window;
     // Keep native notifications and the panel above the battlefield layer.
     if (visible) {
-      self->intents.Draw(yrpp::DSurface::Composite, self->deployment.Markers(),
+      self->intents.Draw(yrpp::DSurface::Composite, self->sale.Active() ? self->sale.Markers() : self->deployment.Markers(),
                          self->fake_buildings.Badges(), self->field.Bars());
     }
     messages->Draw();
@@ -136,6 +138,7 @@ struct GameOverlay::Impl {
 
   void Close() {
     deployment.Cancel();
+    sale.Cancel();
     ClearPreview();
     hidden_units.Take();
     open = prepared = drawn = docked = pointer_dirty = false;
@@ -151,6 +154,11 @@ struct GameOverlay::Impl {
   }
 
   bool Key(UINT key, bool alt, bool repeat) {
+    if (sale.Active() && key == VK_ESCAPE) {
+      sale.Cancel();
+      Toast(L"已取消出售 AI 建筑", OverlayMenu::Clock::now());
+      return true;
+    }
     if (deployment.Active() && (key == VK_ESCAPE ||
         (alt && deployment.CancelKey(key) &&
          !((GetKeyState(VK_SHIFT) | GetKeyState(VK_CONTROL)) & 0x8000)))) {
@@ -174,6 +182,7 @@ struct GameOverlay::Impl {
         return false;
       if (!repeat) {
         deployment.Cancel();
+        sale.Cancel();
         if (command->OpensPanel()) Open();
         Queue(command->kind, command->value);
       }
@@ -185,6 +194,7 @@ struct GameOverlay::Impl {
       if (!repeat && !toggle_down) {
         toggle_down = true;
         deployment.Cancel();
+        sale.Cancel();
         if (open)
           Close();
         else
@@ -306,6 +316,32 @@ struct GameOverlay::Impl {
       return true;
     }
     auto* mouse = yrpp::WWMouseClass::Instance.get();
+    if (sale.Active()) {
+      if (msg == WM_RBUTTONDOWN || msg == WM_RBUTTONDBLCLK) {
+        right_down = true;
+        sale.Cancel();
+        Toast(L"已取消出售 AI 建筑", OverlayMenu::Clock::now());
+        return true;
+      }
+      if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) {
+        if (!mouse) return true;
+        const int x = mouse->GetX(), y = mouse->GetY();
+        const yrpp::RectangleStruct& v = yrpp::DSurface::ViewBounds;
+        if (!OverlayBox{v.X,v.Y,v.Width,v.Height}.Contains(x,y)) {
+          sale.Cancel();
+          prepared = false;
+          return false;
+        }
+        mouse_down = ignore_pick = true;
+        sale.Press(x,y);
+        return true;
+      }
+      if (msg == WM_LBUTTONUP && sale.Pressed()) {
+        sale.Release(mouse ? mouse->GetX() : -1, mouse ? mouse->GetY() : -1);
+        mouse_down = false;
+        return true;
+      }
+    }
     // A new click after confirmation belongs to the player, even if a
     // large formation is still waiting for space in the outgoing ring.
     if (deployment.Sending() && (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN ||
@@ -534,7 +570,11 @@ struct GameOverlay::Impl {
     if (deployment.Active()) {
       if (auto outcome = deployment.Tick(epoch, now); !outcome.empty()) Toast(outcome, now);
     }
-    HandleBattlefieldClick(now);
+    const bool reveal = state.ckbox_states.at(FnLabel::kLocalClearShroud).activate;
+    if (auto notice = sale.Tick(epoch, state.house_control.original_house_id, reveal, now);
+        !notice.empty()) Toast(std::move(notice), now);
+    if (sale.Active()) hidden_units.Take();
+    else HandleBattlefieldClick(now);
     // A fullscreen wrapper can consume Insert before dispatching to the HWND.
     // Share its rising edge with WindowProc. Never poll action shortcuts.
     const bool pressed =
@@ -560,7 +600,7 @@ struct GameOverlay::Impl {
       check_draw_at = {};
     }
     if (!open && inputs.empty()) {
-      if (!deployment.Active() && now >= toast_until_) {
+      if (!deployment.Active() && !sale.Active() && now >= toast_until_) {
         if (docked) {
           canvas.Prepare(
               OverlayFrame{.layout = placement.size, .docked = true});
@@ -588,6 +628,11 @@ struct GameOverlay::Impl {
         inputs.pop_front();
       }
       changed |= menu.Update(trainer, state, input, now, open);
+      if (menu.TakeSaleRequest()) {
+        Close();
+        Toast(sale.Begin(epoch, state.house_control.original_house_id, reveal), now);
+        return changed;
+      }
       if (auto request = menu.TakeBoarding())
         menu.Notice(BoardSelected(*request, state.house_control.original_house_id), now);
       if (auto request = menu.TakeFormationRequest()) {
@@ -646,7 +691,7 @@ bool GameOverlay::Update(hook::ITrainer& trainer, State& state) {
     if (!notice.empty()) {
       const auto now = OverlayMenu::Clock::now();
       if (impl_->open) impl_->menu.Notice(std::move(notice), now);
-      else if (!impl_->deployment.Active()) impl_->Toast(std::move(notice), now);
+      else if (!impl_->deployment.Active() && !impl_->sale.Active()) impl_->Toast(std::move(notice), now);
     }
     return changed;
   } catch (const std::exception& error) {
@@ -661,7 +706,7 @@ bool GameOverlay::Update(hook::ITrainer& trainer, State& state) {
 
 bool GameOverlay::HasInput() const {
   return !impl_->inputs.empty() || impl_->hidden_units.Pending() ||
-         impl_->deployment.Pending();
+         impl_->deployment.Pending() || impl_->sale.Pending();
 }
 
 bool GameOverlay::WantsFrame() const {
@@ -670,7 +715,7 @@ bool GameOverlay::WantsFrame() const {
 }
 
 bool GameOverlay::CapturesMouse() {
-  const bool capture = impl_->mouse_down || impl_->ignore_pick;
+  const bool capture = impl_->mouse_down || impl_->ignore_pick || impl_->sale.Active();
   impl_->ignore_pick = false;
   return capture;
 }
