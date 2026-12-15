@@ -19,6 +19,13 @@ struct Point {
   bool operator==(const Point&) const = default;
 };
 
+enum class Gauge { Critical, Making, Paused, Done };
+struct Bar {
+  Point at;
+  Gauge state;
+  int step = 0;
+};
+
 enum class Mark { Assigned, Open, Blocked };
 struct Marker {
   int x, y;
@@ -98,7 +105,8 @@ void Append(std::vector<Line>& lines, Point from, const Point* attack,
 void Paint(std::span<uint16_t> surface, int stride, View bounds, Point camera,
            bool rgb565, std::span<const Line> lines,
            std::span<const Marker> markers = {},
-           std::span<const Point> badges = {}) noexcept;
+           std::span<const Point> badges = {},
+           std::span<const Bar> bars = {}) noexcept;
 
 }  // namespace intent
 
@@ -108,7 +116,8 @@ class IntentLines {
   void Clear() noexcept;
   void Draw(yrpp::DSurface* surface,
             std::span<const intent::Marker> markers = {},
-            std::span<const intent::Point> badges = {}) const noexcept;
+            std::span<const intent::Point> badges = {},
+            std::span<const intent::Bar> bars = {}) const noexcept;
 
  private:
   uint64_t epoch_ = 0;

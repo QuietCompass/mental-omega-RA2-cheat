@@ -9,6 +9,7 @@
 #include "backend/features/coast_plan.h"
 #include "backend/features/fake_buildings.h"
 #include "backend/features/square_plan.h"
+#include "backend/features/pattern_plan.h"
 #include "backend/features/overlay_canvas.h"
 #include "backend/features/intent_lines.h"
 #include "backend/features/local_movement.h"
@@ -596,7 +597,70 @@ void TestFakeBuildings(bool save) {
   std::cout << "[OK] FakeOf, map overrides, independent badges, clipping, camera and RGB565/555.\n";
 }
 
+void TestFieldPreview(bool save) {
+  using namespace backend::features;
+  struct Field final : coast::Board {
+    coast::Tile Read(coast::Cell) const override { return {}; }
+    bool CanPark(int, coast::Cell p) const override { return p.Valid(); }
+  } board;
+  for (int count : {1, 2, 3, 5, 8, 21, 29, 39, 75, 120, 160, 256, 512}) {
+    auto cells = pattern::Heart(count);
+    CHECK_EQ(std::ssize(cells), count);
+    std::vector<int> keys;
+    for (auto p : cells) keys.push_back((p.x+256)*512+p.y+256);
+    std::ranges::sort(keys);
+    CHECK(std::ranges::adjacent_find(keys) == keys.end());
+  }
+  CHECK(pattern::Text(L" ", 50).empty());
+  CHECK(!pattern::Text(L"心灵", 60).empty());
+  for (auto shape : {pattern::Heart(48), pattern::Text(L"MO", 85)}) {
+    CHECK(shape.size()==48 || shape.size()==85);
+    auto plan = square::Arrange(board, std::vector<coast::Cell>(shape.size(), {9,9}),
+                                {80,80}, shape);
+    CHECK_EQ(plan.orders.size(), shape.size());
+    std::vector<int> keys;
+    for (auto order : plan.orders) keys.push_back(order.to.Key());
+    std::ranges::sort(keys);
+    CHECK(std::ranges::adjacent_find(keys) == keys.end());
+  }
+  using namespace intent;
+  const Bar bars[] = {{{71,47},Gauge::Critical},{{96,80},Gauge::Making,27},
+      {{96,115},Gauge::Paused,40},{{96,145},Gauge::Done,54},{{12,10},Gauge::Paused,-1}};
+  for (bool rgb565 : {true,false}) {
+    std::vector<uint16_t> pixels(181*166);
+    Paint(pixels,181,{6,5,165,148},{12,10},rgb565,{},{},{},bars);
+    auto read=[&](int x,int y){return pixels[(y-5)*181+x-6];};
+    CHECK(read(71,47)!=0 && read(71,50)==0);
+    CHECK(read(95,80)!=read(96,80));
+    CHECK(read(95,80)!=read(95,115) && read(95,115)!=read(95,145));
+    for (int y=0; y<166; ++y)
+      for(int x=0; x<181; ++x)
+        if (y<5 || y>=153 || x<6 || x>=171) CHECK_EQ(pixels[y*181+x],0);
+  }
+  if (save) {
+    constexpr int w=1000,h=750;
+    std::vector<uint16_t> pixels(w*h,0x1105);
+    for (int y=0;y<h;++y)
+      for (int x=0;x<w;++x)
+        if ((x + 2*y)%60==0 || (x - 2*y)%60==0) pixels[y*w+x]=0x1946;
+    std::vector<Marker> marks;
+    const auto plot=[&](const auto& cells, int cy) {
+      for(auto c : cells) marks.push_back({500+30*(c.x-c.y),cy+15*(c.x+c.y)});
+    };
+    plot(pattern::Heart(26),192);
+    plot(pattern::Text(L"MO",39),540);
+    const Bar demo[]={{{320,705},Gauge::Making,22},{{440,705},Gauge::Paused,37},
+                      {{560,705},Gauge::Done,54},{{680,705},Gauge::Critical}};
+    Paint(pixels,w,{0,0,w,h},{},true,{},marks,{},demo);
+    std::ofstream out("field-preview.rgb565",std::ios::binary);
+    out.write(reinterpret_cast<const char*>(pixels.data()),pixels.size()*2);
+    CHECK(out.good());
+  }
+  std::cout << "[OK] Heart, CJK/Latin text, unique slots, production and low health in RGB565/555.\n";
+}
+
 void TestMenu(DemoTrainer& demo, bool save) {
+  TestFieldPreview(save);
   TestFakeBuildings(save);
   TestSquarePreview(save);
   TestCoastPreview(save);
@@ -682,8 +746,8 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK_EQ(f.tab, 3);
   update({MenuInput::Cycle, 1});
   CHECK_EQ(f.tab, 0);
-  CHECK_EQ(f.rows.size(), 21u);
-  CHECK_EQ(layout.Lines(0), 11);
+  CHECK_EQ(f.rows.size(), 28u);
+  CHECK_EQ(layout.Lines(0), 14);
   constexpr std::string_view common = "PUFCSR";
   for (int key = 'A'; key <= 'Z'; ++key) {
     const auto event = MenuInput::AltKey(key, true);
@@ -733,9 +797,41 @@ void TestMenu(DemoTrainer& demo, bool save) {
   home(12);
   CHECK(demo.state().ckbox_states.at(FnLabel::kHiddenUnitDisplay).activate);
   CHECK(f.rows[12].active);
+  update({MenuInput::Navigate, 1});
+  CHECK_EQ(f.cursor, 26);
   update({MenuInput::Navigate, -1});
-  CHECK_EQ(f.cursor, 1);
+  CHECK_EQ(f.cursor, 12);
   CHECK(f.rows[7].label == L"沿岸布阵");
+  home(21);
+  CHECK(menu.TakeBoarding() == Boarding::Transport);
+  CHECK(!menu.TakeBoarding());
+  home(22);
+  CHECK(menu.TakeBoarding() == Boarding::Garrison);
+  for (int row : {23,24,25}) {
+    CHECK(!f.rows[row].active);
+    home(row);
+    CHECK(f.rows[row].active);
+  }
+  CHECK(menu.Fields().production && menu.Fields().red && menu.Fields().harvest);
+  home(26);
+  CHECK(menu.TakeFormationRequest()==Formation::Heart);
+  home(27);
+  CHECK(menu.Typing());
+  update({MenuInput::Type, L'心'});
+  update({MenuInput::Type, L'灵'});
+  CHECK(menu.Motto()==L"心灵");
+  preview("pattern-input.rgb565");
+  update({MenuInput::Confirm});
+  CHECK(menu.TakeFormationRequest()==Formation::Text && !menu.Typing());
+  home(27);
+  update({MenuInput::Clear});
+  update({MenuInput::Confirm});
+  CHECK(!menu.TakeFormationRequest());
+  update({MenuInput::Type, 'M'});
+  update({MenuInput::Type, 'O'});
+  home(27);
+  CHECK(menu.TakeFormationRequest()==Formation::Text && menu.Motto()==L"MO");
+  for (int row : {23,24,25}) home(row);
   home(7);
   CHECK(menu.TakeFormationRequest() == Formation::Coast);
   CHECK(!menu.TakeFormationRequest());
@@ -771,7 +867,7 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK(demo.state().ckbox_states.at(FnLabel::kProxyUnitControl).activate);
   home(0);
   CHECK(!demo.state().ckbox_states.at(FnLabel::kProxyUnitControl).activate);
-  std::cout << "[OK] Six mnemonic actions, three tab keys, 15 click-only rows, intent on, coast and square.\n";
+  std::cout << "[OK] Six mnemonic actions, three tab keys, 22 click-only rows, intent on, coast and square.\n";
   menu.Layout({464, 420});
   update({MenuInput::Tab, 0});
   CHECK(f.Scrolls());

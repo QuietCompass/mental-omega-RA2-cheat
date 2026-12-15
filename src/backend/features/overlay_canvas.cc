@@ -131,7 +131,7 @@ struct Panel {
     Box(12, 9, 44, 27, kTeal);
     Text(L"MO", 12, 9, 44, 27, title, kInk, DT_CENTER);
     Text(L"战术面板", 67, 0, 88, 45, title, kText);
-    if (w >= 525) Text(L"7.38.0", 155, 1, 68, 44, small_font, kMuted);
+    if (w >= 525) Text(L"7.39.0", 155, 1, 68, 44, small_font, kMuted);
     if (w >= 670) {
       for (int i = -1; i <= 1; ++i)
         Box(w / 2 - 48, 22 + i * 4, 38, 1,
@@ -180,8 +180,8 @@ struct Panel {
              filter.y, 20, filter.height, small_font, kTeal);
       }
     } else if (f.tab == 0 && l.Columns(0) == 2 && !f.Scrolls()) {
-      Text(L"常用功能", 17, 83, w / 2 - 30, 36, body, kTeal);
-      Text(L"显示、操作与阵营", l.Row(0, l.Lines(0), false).x + 5, 83,
+      Text(L"常用功能与战场显示", 17, 83, w / 2 - 30, 36, body, kTeal);
+      Text(L"操作、阵营与布阵", l.Row(0, l.Lines(0), false).x + 5, 83,
            w / 2 - 30, 36, body, kTeal);
     } else {
       Text(f.subtitle, 16, 82, w - 32, 38, body, kText);

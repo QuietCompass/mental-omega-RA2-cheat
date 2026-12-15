@@ -10,6 +10,7 @@
 __YRTR_BEGIN_THIRD_PARTY_HEADERS
 #include "absl/container/flat_hash_set.h"
 #include "BulletTypeClass.h"
+#include "BuildingClass.h"
 #include "DisplayClass.h"
 #include "HouseTypeClass.h"
 #include "InfantryClass.h"
@@ -117,6 +118,64 @@ void SamplePressure(const yrpp::HouseClass* player, retreat::Pressure& field) {
   }
 }
 
+// Only numerical service points go to the planner. Provider pointers never
+// leave this tick. An intact dock must accept this unit's native Enter action.
+struct Provider {
+  yrpp::TechnoClass* object;
+  bool hospital, depot, naval, crane;
+  int range;
+};
+
+std::vector<Provider> Providers(yrpp::HouseClass* player) {
+  std::vector<Provider> result;
+  const auto types = LiveTypes<yrpp::TechnoTypeClass>();
+  const auto weapons = LiveTypes<yrpp::WeaponTypeClass>();
+  for (auto* u : Live(*yrpp::TechnoClass::Array)) {
+    if (!u || u->Owner != player || !Present(*u) || u->Deactivated) continue;
+    const auto* type = u->GetTechnoType();
+    if (!type || !types.contains(type)) continue;
+    const bool building = u->WhatAmI() == yrpp::AbstractType::Building;
+    if (building) {
+      const auto* b = static_cast<const yrpp::BuildingClass*>(u);
+      if (!b->Type || b->Type != type || !b->IsPowerOnline() ||
+          b->CurrentMission == yrpp::Mission::Selling ||
+          b->CurrentMission == yrpp::Mission::Construction) continue;
+      if (b->Type->UnitRepair || b->Type->Hospital) {
+        result.push_back({u, b->Type->Hospital, b->Type->UnitRepair, type->Naval, false, 4});
+        continue;
+      }
+    }
+    const int count = std::clamp(type->WeaponCount, 2, int(type->MaxWeapons));
+    for (int i = 0; i < count; ++i) {
+      const auto* w = type->GetWeapon(i, u->Veterancy.IsElite()).WeaponType;
+      if (!w || !weapons.contains(w) || w->NeverUse || w->Range < 256) continue;
+      // MO's Repair Crane applies maintenance via an effect, with zero
+      // direct healing. Other repair units must offer a friendly repair cursor.
+      const bool crane = building && !w->Damage &&
+          _strnicmp(type->ID, "NADRON", sizeof(type->ID)) == 0 &&
+          _strnicmp(w->ID, "CraneWeapon", sizeof(w->ID)) == 0;
+      if (!crane && w->Damage >= 0) continue;
+      result.push_back({u, false, false, type->Naval, crane, w->Range/256});
+      break;
+    }
+  }
+  return result;
+}
+
+bool Accepts(const Provider& provider, yrpp::FootClass* unit, bool naval) {
+  const bool infantry = unit->WhatAmI() == yrpp::AbstractType::Infantry;
+  if (provider.object == unit) return false;
+  if (provider.hospital || provider.depot) {
+    if (infantry ? !provider.hospital : !provider.depot || naval != provider.naval)
+      return false;
+    return unit->MouseOverObject(provider.object, true) == yrpp::Action::Enter;
+  }
+  if (provider.crane) return !infantry && !naval;
+  const auto action = provider.object->MouseOverObject(unit, true);
+  return action == yrpp::Action::Heal || action == yrpp::Action::GRepair ||
+         action == yrpp::Action::Repair;
+}
+
 struct SafeBoard final : retreat::Board {
   SafeBoard(yrpp::FootClass* u, const yrpp::TechnoTypeClass& t,
             const std::unordered_map<int, int>& taken)
@@ -176,6 +235,7 @@ void AutoRetreat::Update(uint32_t epoch, uint32_t original_house) {
       rules ? rules->ConditionRed : 0.35, rules ? rules->ConditionYellow : 0.67);
   const auto* display = yrpp::DisplayClass::Instance.get();
   std::optional<retreat::Pressure> pressure;
+  std::optional<std::vector<Provider>> providers;
   auto scan = [&]<class Object, class Type>(std::span<Object* const> units,
                                             std::span<Type* const> types) {
     if (units.empty()) return;
@@ -200,9 +260,32 @@ void AutoRetreat::Update(uint32_t epoch, uint32_t original_house) {
       if (!Lookup(pos)) continue;
       if (!pressure) SamplePressure(player, pressure.emplace());
       const SafeBoard board(u, t, reserved_);
-      const auto dest = retreat::Choose(pos, trip.home, board, *pressure);
-      if (dest && u->UniqueID == id && Present(*u) && board.CanStop(*dest) &&
-          movement::PostMove(u, player, *dest)) reserved_[dest->Key()] = frame;
+      if (!providers) providers = Providers(player);
+      std::vector<retreat::Service> services;
+      std::vector<yrpp::TechnoClass*> docks;
+      for (const auto& provider : *providers) {
+        auto* target = provider.object;
+        if (!Accepts(provider, u, t.Naval)) continue;
+        const auto center = yrpp::CellClass::Coord2Cell(target->GetCenterCoords());
+        services.push_back({{center.X, center.Y}, provider.range});
+        docks.push_back(provider.hospital || provider.depot ? target : nullptr);
+      }
+      int choice = -1;
+      const auto dest = retreat::Choose(pos, trip.home, board, *pressure, services, &choice);
+      if (!dest || u->UniqueID != id || !Present(*u) || !board.CanStop(*dest)) continue;
+      auto* dock = choice >= 0 ? docks[choice] : nullptr;
+      // Normal player commands only. Keep group and selection on rejection.
+      if (dock && (dock->Owner != player || !Present(*dock) ||
+          u->MouseOverObject(dock, true) != yrpp::Action::Enter)) dock = nullptr;
+      const bool accepted = dock
+          ? u->ObjectClickedAction(yrpp::Action::Enter, dock, false)
+          : movement::PostMove(u, player, *dest);
+      if (!accepted) continue;
+      reserved_[dest->Key()] = frame;
+      // Only the original player's local Ctrl+digit group. Never edit Team,
+      // AI TeamType entries, destinations or the global selection container.
+      if (u->Group >= 0 && u->Group <= 9) u->Group = -1;
+      if (u->IsSelected) u->Deselect();
     }
   };
   scan(Live(*yrpp::UnitClass::Array), Live(*yrpp::UnitTypeClass::Array));

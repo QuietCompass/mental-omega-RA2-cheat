@@ -726,7 +726,31 @@ if ($enumByName['AutoClear'] -ne 46 -or $defaultByName['AutoClear'] -or
   throw 'Clearing requires a captured own group, object guards and native orders only.'
 }
 Write-Output '[OK] Continuous clearing, independent takeover and guarded civilian objects.'
-Write-Output '[OK] Six common hotkeys, three tab hotkeys, 15 click-only actions, native square and coast movement.'
+Write-Output '[OK] Six common hotkeys, three tab hotkeys, 22 click-only actions, native square and coast movement.'
+
+
+$field = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\field_assist.cc') -Raw -Encoding UTF8
+$pattern = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\pattern_plan.cc') -Raw -Encoding UTF8
+if (!$field.Contains('source->Owner != player') -or
+    !$field.Contains('source->ObjectClickedAction(Action::Enter') -or
+    !$field.Contains('u->Passengers.GetTotalSize()') -or
+    !$field.Contains('unit.CellClickedAction(Action::Harvest') -or
+    !$field.Contains('support::LowHealth(') -or
+    !$field.Contains('b->Owner != f->Owner') -or
+    !$field.Contains('b->Factory == f') -or
+    !$intent.Contains('index.Find(cells.Items, total, ref)') -or
+    !$coast.Contains('pattern::Heart(') -or !$coast.Contains('pattern::Text(') -or
+    ($field + $pattern) -match 'SetDestination\(|SetTarget\(|WriteMemory|AddPassenger\(|EnterAsPassenger\(|SetOwningHouse|ForceMission|QueueMission|HookJump|HookCall|->(Owner|CurrentMission|Health|Production|Destination|Target|IsSelected)\s*=(?!=)' -or
+    $pattern -match 'yrpp::|EventClass|SendInput') {
+  throw 'Local field tools require validated player actions, read-only factory sampling and offline pattern generation.'
+}
+if (!$retreat.Contains('u->Deselect()') -or !$retreat.Contains('u->Group = -1') -or
+    $retreat.IndexOf('if (!accepted) continue;') -lt 0 -or
+    $retreat.IndexOf('u->Group = -1') -lt $retreat.IndexOf('if (!accepted) continue;') -or
+    !$routing.Contains('pressure.At(s.at)')) {
+  throw 'Retreat must check service safety and keep selection on rejected orders.'
+}
+Write-Output '[OK] Original-player boarding, protected manual harvest, repair routing, field indicators and pattern previews.'
 
 $cmakeVersionMatch = [regex]::Match(
   $cmake,
@@ -760,8 +784,8 @@ $productVersions = @(
 if (@($productVersions | Select-Object -Unique).Count -ne 1) {
   throw "Product versions differ: $($productVersions -join ', ')"
 }
-if ($productVersions[0] -ne '7.38.0') {
-  throw "Unexpected product version: $($productVersions[0]); expected 7.38.0"
+if ($productVersions[0] -ne '7.39.0') {
+  throw "Unexpected product version: $($productVersions[0]); expected 7.39.0"
 }
 foreach ($placeholder in @(
     '@PROJECT_VERSION_MAJOR@',

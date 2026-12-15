@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include "backend/features/coast_plan.h"
@@ -50,7 +51,9 @@ class Pressure {
   std::vector<Source> wide_;
 };
 
+struct Service { Cell at; int radius; };
 std::optional<Cell> Choose(Cell current, std::optional<Cell> home,
-                           const Board& board, const Pressure& pressure);
+                           const Board& board, const Pressure& pressure,
+                           std::span<const Service> services = {}, int* selected = nullptr);
 
 }  // namespace yrtr::backend::features::retreat

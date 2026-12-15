@@ -26,7 +26,8 @@ class FormationDeployment {
   void Cancel() { *this = FormationDeployment{}; }
   bool IsSquare() const { return mode_ == Formation::Square; }
   std::wstring CancelMessage();
-  std::wstring Begin(Formation mode, uint32_t epoch, uint32_t original_house);
+  std::wstring Begin(Formation mode, uint32_t epoch, uint32_t original_house,
+                     std::wstring_view motto = {});
   void Press(int x, int y);
   void Release(int x, int y);
   std::wstring Tick(uint32_t epoch, Clock::time_point now);
@@ -35,6 +36,8 @@ class FormationDeployment {
   std::wstring Hint(std::wstring text);
   Formation mode_ = Formation::Coast;
   square::Batch batch_;
+  std::vector<coast::Cell> pattern_;
+  std::wstring label_;
   std::wstring hint_;
   uint32_t epoch_ = 0, house_ = 0;
   std::vector<uint32_t> selection_;

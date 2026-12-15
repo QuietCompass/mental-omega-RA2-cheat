@@ -1,6 +1,7 @@
 #include "backend/features/live_inspection.h"
 
 #include <algorithm>
+#include "backend/features/cell_index.h"
 #include <cstring>
 #include <format>
 #include <iterator>
@@ -100,11 +101,21 @@ void ResolveCells(CellLabels& labels) {
   if (!cells.Items || !cells.IsInitialized) return;
   constexpr int kMaxCells = yrpp::MapClass::MaxCells;
   const int count = std::min(cells.Capacity, kMaxCells);
+  auto& index = SessionCells();
+  index.Prepare(cells.Items, count);
+  for (auto it = labels.begin(); it != labels.end();) {
+    const auto* cell = index.Find(cells.Items, count, it->first);
+    if (!cell) { ++it; continue; }
+    const auto pos = cell->MapCoords;
+    *it->second = std::format("({}, {})", pos.X, pos.Y);
+    it = labels.erase(it);
+  }
   for (int i = 0; i < count && !labels.empty(); ++i) {
     const auto* cell = cells.Items[i];
     if (!cell) continue;
     const auto [first, last] = labels.equal_range(cell);
     if (first == last) continue;
+    index.Clear();
     const auto pos = cell->MapCoords;
     for (auto it = first; it != last; ++it) {
       *it->second = std::format("({}, {})", pos.X, pos.Y);

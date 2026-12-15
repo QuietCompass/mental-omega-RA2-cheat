@@ -1,5 +1,6 @@
 #include "backend/features/coast_deployment.h"
 #include "backend/features/native_move.h"
+#include "backend/features/pattern_plan.h"
 
 #include <algorithm>
 #include <format>
@@ -66,7 +67,7 @@ bool Mobile(const FootClass& unit, const yrpp::TechnoTypeClass& type, Formation 
       type.MovementZone == MovementZone::Fly ||
       type.MovementZone < MovementZone::Normal ||
       type.MovementZone > MovementZone::CrusherAll) return false;
-  if (mode == Formation::Square) {
+  if (mode != Formation::Coast) {
     if (unit.InAir || unit.IsFallingDown || unit.Transporter || unit.Spawned ||
         unit.SpawnOwner || type.JumpJet || type.BalloonHover) return false;
     if (type.SpeedType == SpeedType::Float || type.SpeedType == SpeedType::FloatBeach)
@@ -122,7 +123,7 @@ Selection ReadSelection(uint32_t house, Formation mode) {
       } else {
         if (mode == Formation::Coast && unit->Type->SpeedType == SpeedType::Foot)
           continue;
-        if (mode == Formation::Square &&
+        if (mode != Formation::Coast &&
             (unit->Deployed || unit->Deploying || unit->Undeploying)) continue;
       }
       const auto pos = CellClass::Coord2Cell(unit->Location);
@@ -218,25 +219,32 @@ std::wstring Submit(const Selection& selected, const coast::Plan& plan) {
 }  // namespace
 
 std::wstring FormationDeployment::CancelMessage() {
-  const bool square = mode_ == Formation::Square;
+  const auto name = label_;
   Cancel();
-  return square ? L"快速方阵已取消" : L"沿岸布阵已取消";
+  return name + L"已取消";
 }
 
 std::wstring FormationDeployment::Begin(Formation mode, uint32_t epoch,
-                                        uint32_t original_house) {
+                                        uint32_t original_house, std::wstring_view motto) {
   Cancel();
   if (!epoch || !PlainMap()) return L"请先退出当前指令模式";
   auto selected = ReadSelection(original_house, mode);
   if (selected.units.empty())
-    return mode == Formation::Square ? L"请先选中己方地面单位或舰船"
+    return mode != Formation::Coast ? L"请先选中己方地面单位或舰船"
                                      : L"请先选中己方地面载具或步兵";
+  const int count = static_cast<int>(selected.units.size());
+  if (mode == Formation::Heart) pattern_ = pattern::Heart(count);
+  if (mode == Formation::Text) pattern_ = pattern::Text(motto, count);
+  if ((mode == Formation::Heart || mode == Formation::Text) && pattern_.empty())
+    return L"图案过大或无法生成，请缩短文字或减少人数";
+  label_ = mode == Formation::Heart ? L"心形" : mode == Formation::Text ? L"文字" :
+           mode == Formation::Square ? L"快速方阵" : L"沿岸布阵";
   mode_ = mode;
   epoch_ = epoch;
   house_ = selected.player->UniqueID;
   selection_ = std::move(selected.ids);
-  if (mode_ == Formation::Square)
-    return L"快速方阵  ·  移动鼠标预览，单击中心确认  ·  右键取消";
+  if (mode_ != Formation::Coast)
+    return label_ + L"  ·  移动鼠标预览，单击中心确认  ·  右键取消";
   return L"沿岸布阵  ·  载具优先，步兵补位  ·  单击或拖选，右键取消";
 }
 
@@ -268,7 +276,7 @@ std::wstring FormationDeployment::Tick(uint32_t epoch, Clock::time_point now) {
                                           : std::nullopt;
   auto anchor = pressed_ || pending_ ? start_ : cursor;
   if (!view || !anchor || !cursor) {
-    const bool grid = mode_ == Formation::Square;
+    const bool grid = mode_ != Formation::Coast;
     if (!pending_) return Hint(grid ? L"快速方阵  ·  移到战场预览  ·  右键或 Esc 取消"
                                    : L"沿岸布阵  ·  移到岸边预览  ·  右键或 Esc 取消");
     Cancel();
@@ -283,15 +291,19 @@ std::wstring FormationDeployment::Tick(uint32_t epoch, Clock::time_point now) {
                           pixel.Y + view->TacticalPos.Y, color, center});
     }
   };
-  if (mode_ == Formation::Square) {
+  if (mode_ != Formation::Coast) {
     if (!Sending()) {
-      auto plan = square::Arrange(board, current.locations, *cursor);
+      auto plan = pattern_.empty() ? square::Arrange(board, current.locations, *cursor)
+                                   : square::Arrange(board, current.locations, *cursor, pattern_);
       if (!pending_) {
         for (const auto& slot : plan.slots) {
           const auto color = slot.unit >= 0 ? intent::Mark::Assigned :
                              slot.available ? intent::Mark::Open : intent::Mark::Blocked;
           mark(slot.at, color, slot.at == *cursor);
         }
+        if (!pattern_.empty())
+          return Hint(std::format(L"{}  ·  可排 {}/{}  ·  左键确认，右键取消",
+                                  label_, plan.orders.size(), selection_.size()));
         return Hint(std::format(L"{}×{}  ·  可排 {}/{}  ·  左键确认，右键取消",
                                 plan.side, plan.side, plan.orders.size(), selection_.size()));
       }
@@ -303,6 +315,8 @@ std::wstring FormationDeployment::Tick(uint32_t epoch, Clock::time_point now) {
                               batch_.accepted, batch_.orders.size()));
     auto message = std::format(L"{}×{} 方阵  ·  已分配 {}/{}",
                                batch_.side, batch_.side, batch_.accepted, selection_.size());
+    if (!pattern_.empty())
+      message = std::format(L"{}  ·  已分配 {}/{}", label_, batch_.accepted, selection_.size());
     if (batch_.accepted < std::ssize(selection_)) message += L"  ·  其余保持原指令";
     Cancel();
     return message;

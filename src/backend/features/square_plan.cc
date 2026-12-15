@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <numeric>
+#include <unordered_map>
 #include <cstdint>
 
 namespace yrtr::backend::features::square {
@@ -19,21 +20,32 @@ int Side(int count) {
   return side;
 }
 
-Plan Arrange(const Board& board, std::span<const Cell> units, Cell center) {
+Plan Arrange(const Board& board, std::span<const Cell> units, Cell center,
+             std::span<const Cell> pattern) {
   Plan plan;
   if (!center.Valid() || units.empty() || units.size() > 512u * 512u) return plan;
   const int n = static_cast<int>(units.size());
   const int side = plan.side = Side(n);
-  const int size = side * side;
+  const int size = pattern.empty() ? side * side : static_cast<int>(pattern.size());
   const int offset = (side - 1) / 2;
   const Cell first = center - Cell{offset, offset};
   // Twice the true center keeps even formations symmetric without rounding.
-  const Cell twice{2 * first.x + side - 1, 2 * first.y + side - 1};
+  const Cell twice = pattern.empty() ? Cell{2 * first.x + side - 1, 2 * first.y + side - 1}
+                                     : Cell{2 * center.x, 2 * center.y};
   auto radius = [twice](Cell p) { return Distance2({2 * p.x, 2 * p.y}, twice); };
   plan.slots.reserve(size);
-  for (int y = 0; y < side; ++y)
-    for (int x = 0; x < side; ++x)
-      plan.slots.push_back({first + Cell{x, y}});
+  std::unordered_map<int, int> by_cell;
+  if (pattern.empty()) {
+    for (int y = 0; y < side; ++y)
+      for (int x = 0; x < side; ++x)
+        plan.slots.push_back({first + Cell{x, y}});
+  } else {
+    for (Cell delta : pattern) {
+      const Cell p = center + delta;
+      if (p.Valid()) by_cell[p.Key()] = static_cast<int>(plan.slots.size());
+      plan.slots.push_back({p});
+    }
+  }
 
   std::vector<int> nearest(n), inside(size), position(n, -1);
   std::iota(nearest.begin(), nearest.end(), 0);
@@ -45,9 +57,16 @@ Plan Arrange(const Board& board, std::span<const Cell> units, Cell center) {
   // claim the cell only once; the others are candidates for separate slots.
   std::vector<bool> fixed(size);
   for (int i : nearest) {
-    const Cell d = units[i] - first;
-    if (d.x < 0 || d.y < 0 || d.x >= side || d.y >= side) continue;
-    const int j = d.y * side + d.x;
+    int j;
+    if (!pattern.empty()) {
+      auto it = by_cell.find(units[i].Key());
+      if (it == by_cell.end()) continue;
+      j = it->second;
+    } else {
+      const Cell d = units[i] - first;
+      if (d.x < 0 || d.y < 0 || d.x >= side || d.y >= side) continue;
+      j = d.y * side + d.x;
+    }
     if (fixed[j] || !board.CanPark(i, units[i])) continue;
     position[i] = j;
     plan.slots[j].unit = i;

@@ -107,7 +107,8 @@ struct Painter {
 void Paint(std::span<uint16_t> surface, int stride, View v, Point camera,
            bool rgb565, std::span<const Line> lines,
            std::span<const Marker> markers,
-           std::span<const Point> badges) noexcept {
+           std::span<const Point> badges,
+           std::span<const Bar> bars) noexcept {
   if (v.x < 0 || v.y < 0 || v.width <= 0 || v.height <= 0 ||
       stride <= 0 || stride > 32768 || v.width > stride - v.x ||
       v.height > 16384 - v.y ||
@@ -121,6 +122,33 @@ void Paint(std::span<uint16_t> surface, int stride, View v, Point camera,
                         rgb(56, 237, 229), rgb(255, 88, 74)};
   for (const auto& line : lines) painter.Draw(line, camera);
   const auto green = rgb(92, 255, 126);
+  for (const auto& bar : bars) {
+    const int64_t sx = int64_t(bar.at.x) - camera.x + v.x;
+    const int64_t sy = int64_t(bar.at.y) - camera.y + v.y;
+    if (sx < v.x || sx > painter.right || sy < v.y || sy > painter.bottom) continue;
+    const int x = int(sx), y = int(sy);
+    if (bar.state == Gauge::Critical) {
+      // A small hollow chevron keeps the unit and its own health bar clear.
+      for (int dx = -6; dx <= 6; ++dx) {
+        const int py = y - std::abs(dx)/2;
+        for (int d = -2; d <= 2; ++d)
+          painter.Dot(x + dx, py + d, std::abs(d) == 2 ? painter.shadow :
+                      d < 0 ? rgb(255,211,154) : rgb(255,44,45));
+      }
+      continue;
+    }
+    const int filled = std::clamp(bar.step, 0, 54);
+    const auto color = bar.state == Gauge::Done ? green :
+                       bar.state == Gauge::Paused ? rgb(255,192,43) : painter.cyan;
+    for (int dx = -29; dx <= 28; ++dx) {
+      for (int dy = -3; dy <= 3; ++dy) {
+        auto pixel = painter.shadow;
+        if (dx >= -27 && dx < 27 && std::abs(dy) <= 1)
+          pixel = dx + 27 < filled ? color : rgb(60,76,89);
+        painter.Dot(x + dx, y + dy, pixel);
+      }
+    }
+  }
   for (const auto& marker : markers) {
     const int64_t cx = int64_t(marker.x) - camera.x + v.x;
     const int64_t cy = int64_t(marker.y) - camera.y + v.y;

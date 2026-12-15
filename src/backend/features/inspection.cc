@@ -1,6 +1,7 @@
 #include "backend/features/inspection.h"
 
 #include <algorithm>
+#include "backend/features/cell_index.h"
 #include <iterator>
 
 #include "backend/features/inspection_text.h"
@@ -37,6 +38,7 @@ void Inspection::Observe(bool available) {
   if (identity_ != next || frame < last_frame_) {
     identity_ = std::move(next);
     catalog_.reset();
+    SessionCells().Clear();
     ++epoch_;
   }
   // A vector reallocation in a live scenario invalidates the catalog, not

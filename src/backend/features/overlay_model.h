@@ -10,9 +10,16 @@ inline constexpr int kPanelWidth = 1000, kPanelHeight = 750;
 inline constexpr int kMinWidth = 464, kMinHeight = 420;
 inline constexpr int kMaxWidth = 1600, kMaxHeight = 1200;
 inline constexpr int kToastHeight = 38;
-inline constexpr int kHomeOptions = 21;
+inline constexpr int kHomeOptions = 28;
 
-enum class Formation { Coast, Square };
+enum class Formation { Coast, Square, Heart, Text };
+enum class Boarding { Transport, Garrison };
+
+struct FieldOptions {
+  bool production = false;
+  bool red = false;
+  bool harvest = false;
+};
 
 struct OverlayBox {
   int x, y, width, height;
