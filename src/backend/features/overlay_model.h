@@ -16,9 +16,9 @@ enum class Formation { Coast, Square, Heart, Text };
 enum class Boarding { Transport, Garrison };
 
 struct FieldOptions {
-  bool production = false;
+  bool production = true;
   bool red = false;
-  bool harvest = false;
+  bool harvest = true;
 };
 
 struct OverlayBox {

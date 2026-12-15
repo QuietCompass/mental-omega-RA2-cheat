@@ -24,7 +24,11 @@ class FormationDeployment {
   std::span<const intent::Marker> Markers() const { return markers_; }
 
   void Cancel() { *this = FormationDeployment{}; }
-  bool IsSquare() const { return mode_ == Formation::Square; }
+  bool CancelKey(unsigned key) const {
+    return (mode_ == Formation::Square && key == 'S') ||
+           (mode_ == Formation::Heart && key == 'H') ||
+           (mode_ == Formation::Text && key == 'T');
+  }
   std::wstring CancelMessage();
   std::wstring Begin(Formation mode, uint32_t epoch, uint32_t original_house,
                      std::wstring_view motto = {});

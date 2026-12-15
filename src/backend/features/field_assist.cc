@@ -211,15 +211,17 @@ void FieldAssist::Sample(FieldOptions settings, bool reveal) {
   const auto* rules = RulesClass::Instance.get();
   const double red = rules && rules->ConditionRed > 0 && rules->ConditionRed < 1 ?
                      rules->ConditionRed : 0.35;
-  const auto list = Live(*TechnoClass::Array);
-  const auto types = Current<TechnoTypeClass>();
   const auto houses = Current<HouseClass>();
-  std::vector<const BuildingClass*> producers;
   absl::flat_hash_set<const TechnoClass*> products;
-  if (settings.production)
+  if (settings.production) {
     for (const auto* f : Live(*FactoryClass::Array))
       if (f && f->Object && f->Owner && houses.contains(f->Owner)) products.insert(f->Object);
+  }
+  // With production on by default, idle factories need no unit or type scan.
   if (!settings.red && products.empty()) return;
+  const auto list = Live(*TechnoClass::Array);
+  const auto types = Current<TechnoTypeClass>();
+  std::vector<const BuildingClass*> producers;
   absl::flat_hash_map<const TechnoClass*, const TechnoTypeClass*> verified;
   for (const auto* u : list) {
     if (!u) continue;
@@ -242,7 +244,7 @@ void FieldAssist::Sample(FieldOptions settings, bool reveal) {
     }
   }
   if (verified.empty()) return;
-  std::vector<int> rows(producers.size());
+  std::vector<int> offsets(producers.size());
   absl::flat_hash_set<const FactoryClass*> seen;
   for (const auto* f : Live(*FactoryClass::Array)) {
     if (!f || !f->Object || !seen.insert(f).second || !f->Owner || !houses.contains(f->Owner))
@@ -264,10 +266,14 @@ void FieldAssist::Sample(FieldOptions settings, bool reveal) {
     if (!Visible(b, reveal)) continue;
     auto center = b->GetCenterCoords();
     center.Z = b->Location.Z;
-    auto at = project(center, 19 + 15*std::clamp(b->Type->Height, 1, 20) + 9*rows[i]++);
+    auto icon = icons_.For(*product->second);
+    const int lift = 16 + 15*std::clamp(b->Type->Height, 1, 20) + offsets[i];
+    const auto at = project(center, lift + (icon ? cameo::Icon::height/2 : 3));
+    offsets[i] += icon ? cameo::Icon::height + 4 : 9;
     const auto state = f->IsDone() ? Gauge::Done :
         f->IsSuspended || f->IsManual || f->OnHold ? Gauge::Paused : Gauge::Making;
-    bars_.push_back({at, state, state == Gauge::Done ? 54 : f->Production.Value});
+    bars_.push_back({at, state, state == Gauge::Done ? 54 : f->Production.Value,
+                     std::move(icon)});
   }
 }
 

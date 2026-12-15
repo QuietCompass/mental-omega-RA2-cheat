@@ -6,6 +6,8 @@
 #include <span>
 #include <vector>
 
+#include "backend/features/production_icon.h"
+
 namespace yrpp {
 class DSurface;
 }
@@ -24,6 +26,7 @@ struct Bar {
   Point at;
   Gauge state;
   int step = 0;
+  cameo::Thumbnail icon{};
 };
 
 enum class Mark { Assigned, Open, Blocked };

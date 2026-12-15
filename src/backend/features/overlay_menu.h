@@ -43,6 +43,7 @@ struct MenuInput {
     Cycle
   } kind;
   int value = 0;
+  bool OpensPanel() const;
   static std::wstring_view HomeWord(int index);
   static std::wstring_view HomeHint(int index);
   static std::optional<MenuInput> AltKey(int key, bool selection_shortcut);

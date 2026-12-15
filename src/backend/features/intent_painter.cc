@@ -137,6 +137,24 @@ void Paint(std::span<uint16_t> surface, int stride, View v, Point camera,
       }
       continue;
     }
+    int bar_x = x;
+    if (bar.icon) {
+      // Center the entire icon + bar group over the producer. Dot clips
+      // even a partially visible thumbnail at the tactical view boundary.
+      constexpr int w = cameo::Icon::width, h = cameo::Icon::height;
+      const int left = x - 45, top = y - h/2;
+      bar_x += 17;
+      for (int j = -1; j <= h; ++j) {
+        for (int i = -1; i <= w; ++i) {
+          uint16_t pixel = painter.shadow;
+          if (i >= 0 && j >= 0 && i < w && j < h) {
+            const auto raw = bar.icon->pixels[j*w+i];
+            pixel = rgb565 ? raw : static_cast<uint16_t>(((raw & 0xFFC0) >> 1) | (raw & 31));
+          }
+          painter.Dot(left+i, top+j, pixel);
+        }
+      }
+    }
     const int filled = std::clamp(bar.step, 0, 54);
     const auto color = bar.state == Gauge::Done ? green :
                        bar.state == Gauge::Paused ? rgb(255,192,43) : painter.cyan;
@@ -145,7 +163,7 @@ void Paint(std::span<uint16_t> surface, int stride, View v, Point camera,
         auto pixel = painter.shadow;
         if (dx >= -27 && dx < 27 && std::abs(dy) <= 1)
           pixel = dx + 27 < filled ? color : rgb(60,76,89);
-        painter.Dot(x + dx, y + dy, pixel);
+        painter.Dot(bar_x + dx, y + dy, pixel);
       }
     }
   }

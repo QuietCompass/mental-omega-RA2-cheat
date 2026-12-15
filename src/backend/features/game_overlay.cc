@@ -152,7 +152,7 @@ struct GameOverlay::Impl {
 
   bool Key(UINT key, bool alt, bool repeat) {
     if (deployment.Active() && (key == VK_ESCAPE ||
-        (alt && key == 'S' && deployment.IsSquare() &&
+        (alt && deployment.CancelKey(key) &&
          !((GetKeyState(VK_SHIFT) | GetKeyState(VK_CONTROL)) & 0x8000)))) {
       if (!repeat) {
         Toast(deployment.CancelMessage(), OverlayMenu::Clock::now());
@@ -170,11 +170,11 @@ struct GameOverlay::Impl {
       auto command =
           MenuInput::AltKey(static_cast<int>(key), config.selection_shortcut());
       if (!command) return false;
-      if (command->kind == MenuInput::Tab && config.overlay_key().empty())
+      if (command->OpensPanel() && config.overlay_key().empty())
         return false;
       if (!repeat) {
         deployment.Cancel();
-        if (command->kind == MenuInput::Tab) Open();
+        if (command->OpensPanel()) Open();
         Queue(command->kind, command->value);
       }
       return true;

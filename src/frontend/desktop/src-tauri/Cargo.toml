@@ -1,6 +1,6 @@
 [package]
 name = "ra2_trainer"
-version = "7.39.0"
+version = "7.39.1"
 description = "Mental Omega Local Assist"
 authors = ["AdjWang", "Mental Omega Local Assist contributors"]
 edition = "2021"

@@ -55,19 +55,19 @@ constexpr Option kOptions[] = {
     {0, L"预选下一阵营", FnLabel::kInvalid, Action::Next},
     {0, L"确认切换预选阵营", FnLabel::kInvalid, Action::Confirm},
     {0, L"恢复原阵营", FnLabel::kInvalid, Action::Restore},
-    {0, L"自动装载", FnLabel::kInvalid, Action::Load, {},
+    {'L', L"自动装载", FnLabel::kInvalid, Action::Load, L"Load",
      L"混选乘员与己方运输工具  ·  按可进入条件和空位分配"},
-    {0, L"自动驻军", FnLabel::kInvalid, Action::Garrison, {},
+    {'G', L"自动驻军", FnLabel::kInvalid, Action::Garrison, L"Garrison",
      L"选择己方步兵  ·  先分占附近空楼，再补齐驻军"},
     {0, L"工厂生产进度", FnLabel::kInvalid, Action::Production, {},
-     L"在玩家和 AI 的生产建筑上方显示进度"},
+     L"在玩家和 AI 的工厂上方显示在产项目图标与进度"},
     {0, L"红血单位标记", FnLabel::kInvalid, Action::Red, {},
      L"只标记本局红血线以内的单位  ·  所有阵营"},
     {0, L"闲置矿车复工", FnLabel::kInvalid, Action::Harvest, {},
      L"尝试恢复长期闲置矿车的采矿  ·  手动指令优先"},
-    {0, L"心形布阵", FnLabel::kInvalid, Action::Heart, {},
+    {'H', L"心形布阵", FnLabel::kInvalid, Action::Heart, L"Heart",
      L"选择己方地面单位或舰船  ·  单击中心确认"},
-    {0, L"文字布阵", FnLabel::kInvalid, Action::Text, {},
+    {'T', L"文字布阵", FnLabel::kInvalid, Action::Text, L"Text",
      L"点击输入文字  ·  回车或再点本行预览"},
 };
 static_assert(std::size(kOptions) == kHomeOptions);
@@ -155,6 +155,11 @@ std::wstring_view MenuInput::HomeWord(int index) {
 std::wstring_view MenuInput::HomeHint(int index) {
   if (index < 0 || index >= kHomeOptions) return {};
   return kOptions[index].hint;
+}
+
+bool MenuInput::OpensPanel() const {
+  return kind == Tab || (kind == Shortcut && value >= 0 && value < kHomeOptions &&
+                         kOptions[value].action == Action::Text);
 }
 
 std::optional<MenuInput> MenuInput::AltKey(int key, bool selection_shortcut) {
@@ -463,7 +468,8 @@ bool OverlayMenu::Update(hook::ITrainer& trainer, const State& state,
         RunOption(trainer, state, position_, now);
         return false;
       }
-      if (kind != MenuInput::Click) typing_ = false;
+      if (kind != MenuInput::Click && !(kind == MenuInput::Shortcut && input->OpensPanel()))
+        typing_ = false;
     }
     const int per_page = frame_.layout.Capacity(tab_);
     if (kind != MenuInput::Click) clicked_id_.clear();
@@ -517,6 +523,16 @@ bool OverlayMenu::Update(hook::ITrainer& trainer, const State& state,
         break;
       case MenuInput::Shortcut:
         if (value < 0 || value >= kHomeOptions || !kOptions[value].key) break;
+        // Alt+T may start on any tab, including a scrolled or hidden one.
+        // Focus the real text row so Enter and clicks use the same action.
+        if (kOptions[value].action == Action::Text) {
+          ClearPreview();
+          tab_ = 0;
+          position_ = value;
+          current_id_.clear();
+          frame_.dropdown = -1;
+          next_sample_ = {};
+        }
         changed = RunOption(trainer, state, value, now);
         notice_until_ = now + 2500ms;
         break;

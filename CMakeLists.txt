@@ -4,7 +4,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-project(MentalOmegaLocalAssist VERSION 7.39.0 LANGUAGES CXX)
+project(MentalOmegaLocalAssist VERSION 7.39.1 LANGUAGES CXX)
 
 if(NOT MSVC)
   message(FATAL_ERROR "The injected backend requires the MSVC x86 toolchain.")
@@ -119,6 +119,8 @@ add_library(yrtr_backend STATIC
   ${YRTR_SOURCE_DIR}/backend/features/fake_buildings.cc
   ${YRTR_SOURCE_DIR}/backend/features/pattern_plan.cc
   ${YRTR_SOURCE_DIR}/backend/features/field_assist.cc
+  ${YRTR_SOURCE_DIR}/backend/features/production_art.cc
+  ${YRTR_SOURCE_DIR}/backend/features/production_icon.cc
   ${YRTR_SOURCE_DIR}/backend/features/intent_lines.cc
   ${YRTR_SOURCE_DIR}/backend/features/intent_painter.cc
   ${YRTR_SOURCE_DIR}/backend/features/live_inspection.cc

@@ -26,6 +26,7 @@ class FieldAssist {
   Clock::time_point next_{};
   bool reveal_ = false;
   std::vector<intent::Bar> bars_;
+  cameo::Cache icons_;
   int last_scan_ = -1;
   clearing::Outgoing commands_;
   std::unordered_map<uint32_t, support::Miner> miners_;
