@@ -84,6 +84,11 @@ class OverlayMenu {
   const FieldOptions& Fields() const { return fields_; }
   bool Typing() const { return typing_; }
   const std::wstring& Motto() const { return motto_; }
+  bool TakeSaleRequest() {
+    const bool requested = sale_requested_;
+    sale_requested_ = false;
+    return requested;
+  }
   std::optional<Boarding> TakeBoarding() {
     auto result = boarding_;
     boarding_.reset();
@@ -94,7 +99,7 @@ class OverlayMenu {
     notice_until_ = now + std::chrono::seconds(4);
   }
   void CancelClick() {
-    typing_ = false;
+    typing_ = sale_requested_ = false;
     boarding_.reset();
     clicked_id_.clear();
     candidate_ = 0;
@@ -138,6 +143,7 @@ class OverlayMenu {
   bool preview_ = false;
   std::optional<Formation> formation_;
   std::optional<Boarding> boarding_;
+  bool sale_requested_ = false;
   FieldOptions fields_;
   bool typing_ = false, overwrite_ = false;
   std::wstring motto_ = L"MO";

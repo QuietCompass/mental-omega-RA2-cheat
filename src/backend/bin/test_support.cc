@@ -5,6 +5,7 @@
 #include <unordered_set>
 #include "backend/features/cell_index.h"
 #include "backend/features/support_plan.h"
+#include "backend/features/sale_plan.h"
 #include "backend/features/retreat_plan.h"
 
 namespace {
@@ -12,6 +13,67 @@ using namespace yrtr::backend::features;
 using namespace support;
 void Require(bool ok, const char* test) {
   if (!ok) { std::cerr << "[FAIL] " << test << '\n'; std::exit(1); }
+}
+
+void SaleChecks() {
+  using namespace sale;
+  for (int flags = 0; flags < 32; ++flags) {
+    const bool ok = CooperativePeer(flags&1, flags&2, flags&4, flags&8, flags&16);
+    Require(ok == (!(flags&1) || (flags&2) || (flags&28)==28), "cooperative peers only");
+  }
+  Require(HasSpace(0,0) && HasSpace(127,127) && !HasSpace(128,0) &&
+          !HasSpace(-1,0) && !HasSpace(1,128) && !HasSpace(2,-1), "order capacity");
+  const Target good{{1, 100, 200, 300, 400}};
+  Require(Check(good) == Reason::Allowed, "hostile computer");
+  Require(Check({}) == Reason::Empty, "empty ground");
+  for (int mask = 0; mask < 256; ++mask) {
+    const Target target{good.id, bool(mask&1), bool(mask&2), bool(mask&4), bool(mask&8),
+                        bool(mask&16), bool(mask&32), bool(mask&64), bool(mask&128)};
+    Require((Check(target) == Reason::Allowed) == (mask==0), "target filters");
+    for (int phase = 0; phase < 3; ++phase) {
+      Click c;
+      c.Show(phase==0 ? target : good);
+      c.Press(phase==1 ? target : good);
+      c.Release();
+      c.Release();
+      Require(c.Pending() && !c.Pressed(), "release pending");
+      Require(c.Confirm(phase==2 ? target : good) == (mask==0), "check each stage");
+      Require(!c.Confirm(good), "no second order");
+    }
+  }
+  auto own = good;
+  own.id.owner = own.id.player;
+  Require(Check(own) == Reason::NotEnemy, "local building");
+  for (auto field : {&Identity::epoch, &Identity::player, &Identity::owner,
+                     &Identity::building, &Identity::type}) {
+    auto other = good;
+    ++(other.id.*field);
+    Click c;
+    c.Show(good);
+    c.Press(good);
+    c.Show(other);
+    c.Release();
+    Require(!c.Confirm(other), "identity changed before release");
+    c.Show(good);
+    c.Press(other);
+    c.Release();
+    Require(!c.Confirm(good), "identity changed at press");
+    Require(Observe(good.id,other.id,true,40) == Result::Lost, "unrelated animation");
+  }
+  Click c;
+  c.Press(good);
+  c.Release();
+  Require(!c.Confirm(good), "no preview");
+  c.Show(good);
+  c.Press(good);
+  c = {};
+  c.Release();
+  Require(!c.Pending() && !c.Confirm(good), "cancelled");
+  Require(Observe(good.id,good.id,false,149)==Result::Waiting, "queue is not success");
+  Require(Observe(good.id,good.id,false,150)==Result::TimedOut, "no retry");
+  Require(Observe(good.id,good.id,true,12)==Result::Started, "selling observed");
+  Require(Observe(good.id,{},false,10)==Result::Lost, "disappearance is inconclusive");
+  std::cout << "[OK] AI sale: 256 flag combinations, three-stage identity, cancel, timeout and feedback.\n";
 }
 
 void BoardingChecks() {
@@ -151,6 +213,7 @@ void LookupStress() {
 }  // namespace
 
 int main() {
+  SaleChecks();
   BoardingChecks();
   States();
   Repair();

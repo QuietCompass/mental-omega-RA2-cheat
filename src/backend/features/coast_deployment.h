@@ -25,7 +25,8 @@ class FormationDeployment {
 
   void Cancel() { *this = FormationDeployment{}; }
   bool CancelKey(unsigned key) const {
-    return (mode_ == Formation::Square && key == 'S') ||
+    return (mode_ == Formation::Coast && key == 'B') ||
+           (mode_ == Formation::Square && key == 'S') ||
            (mode_ == Formation::Heart && key == 'H') ||
            (mode_ == Formation::Text && key == 'T');
   }
