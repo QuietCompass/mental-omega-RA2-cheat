@@ -1,6 +1,7 @@
 #include "backend/features/intent_lines.h"
 
 #include <algorithm>
+#include "backend/features/cell_index.h"
 #include <array>
 #include <optional>
 
@@ -238,11 +239,22 @@ void Sample(std::vector<intent::Line>& lines) {
   const auto& cells = yrpp::MapClass::Instance->Cells;
   if (remaining && cells.Items && cells.IsInitialized) {
     const int total = std::min(cells.Capacity, int(yrpp::MapClass::MaxCells));
+    auto& index = SessionCells();
+    index.Prepare(cells.Items, total);
+    for (auto& [ref, point] : endpoints) {
+      if (point) continue;
+      if (const auto* cell = index.Find(cells.Items, total, ref)) {
+        point = Project(*view, cell->GetCoordsWithBridge());
+        --remaining;
+      }
+    }
+    // New cells in a reused table are rare. Fall back once per sample.
     for (int i = 0; i < total && remaining; ++i) {
       const auto* cell = cells.Items[i];
       if (!cell) continue;
       const auto it = endpoints.find(cell);
       if (it == endpoints.end() || it->second) continue;
+      index.Clear();
       it->second = Project(*view, cell->GetCoordsWithBridge());
       --remaining;
     }
@@ -277,8 +289,9 @@ void IntentLines::Update(bool enabled, uint64_t epoch) {
 
 void IntentLines::Draw(yrpp::DSurface* surface,
                        std::span<const intent::Marker> markers,
-                       std::span<const intent::Point> badges) const noexcept {
-  if ((lines_.empty() && markers.empty() && badges.empty()) ||
+                       std::span<const intent::Point> badges,
+                       std::span<const intent::Bar> bars) const noexcept {
+  if ((lines_.empty() && markers.empty() && badges.empty() && bars.empty()) ||
       !surface || !surface->IsDSurface() ||
       !surface->VideoSurfacePtr || !surface->VideoSurfaceDescription) return;
   const auto* camera = yrpp::TacticalClass::Instance.get();
@@ -302,7 +315,7 @@ void IntentLines::Draw(yrpp::DSurface* surface,
     intent::Paint({pixels, static_cast<size_t>(stride) * h}, stride,
                   {v.X, v.Y, v.Width, v.Height},
                   {camera->TacticalPos.X, camera->TacticalPos.Y},
-                  rgb565, lines_, markers, badges);
+                  rgb565, lines_, markers, badges, bars);
   }
   surface->Unlock();
 }

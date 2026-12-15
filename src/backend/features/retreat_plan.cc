@@ -85,7 +85,8 @@ int Pressure::At(Cell p) const {
 }
 
 std::optional<Cell> Choose(Cell current, std::optional<Cell> home,
-                           const Board& board, const Pressure& pressure) {
+                           const Board& board, const Pressure& pressure,
+                           std::span<const Service> services, int* selected) {
   if (!current.Valid()) return {};
   if (home && !home->Valid()) home.reset();
   const int here = pressure.At(current);
@@ -111,6 +112,32 @@ std::optional<Cell> Choose(Cell current, std::optional<Cell> home,
     }
     return true;
   };
+  if (selected) *selected = -1;
+  // The center and the actual parking cell must both be outside enemy
+  // pressure. Sample the approach with the same rule as an ordinary retreat.
+  int best_service = -1;
+  std::optional<Cell> stop;
+  int best_distance = std::numeric_limits<int>::max();
+  for (int i = 0; i < std::ssize(services); ++i) {
+    const auto& s = services[i];
+    if (!s.at.Valid() || pressure.At(s.at) || board.Irradiated(s.at)) continue;
+    const int r = std::clamp(s.radius, 1, 12);
+    for (int y = -r; y <= r; ++y)
+      for (int x = -r; x <= r; ++x) {
+        if ((!x && !y) || x*x+y*y > r*r) continue;
+        const auto to = s.at + Cell{x,y};
+        const int distance = Distance2(current, to);
+        if (distance >= best_distance || !to.Valid() || pressure.At(to) ||
+            !viable(to, true)) continue;
+        best_distance = distance;
+        best_service = i;
+        stop = to;
+      }
+  }
+  if (stop) {
+    if (selected) *selected = best_service;
+    return stop;
+  }
   if (home && viable(*home, true)) return home;
   // A blocked departure tile is common after production or for a group.
   // Offset around it only when it is itself calm.

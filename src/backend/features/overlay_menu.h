@@ -43,6 +43,7 @@ struct MenuInput {
     Cycle
   } kind;
   int value = 0;
+  bool OpensPanel() const;
   static std::wstring_view HomeWord(int index);
   static std::wstring_view HomeHint(int index);
   static std::optional<MenuInput> AltKey(int key, bool selection_shortcut);
@@ -80,7 +81,21 @@ class OverlayMenu {
   }
   void PreviewHidden(SelectionSnapshot snapshot);
   void ClearPreview();
+  const FieldOptions& Fields() const { return fields_; }
+  bool Typing() const { return typing_; }
+  const std::wstring& Motto() const { return motto_; }
+  std::optional<Boarding> TakeBoarding() {
+    auto result = boarding_;
+    boarding_.reset();
+    return result;
+  }
+  void Notice(std::wstring message, Clock::time_point now) {
+    frame_.notice = std::move(message);
+    notice_until_ = now + std::chrono::seconds(4);
+  }
   void CancelClick() {
+    typing_ = false;
+    boarding_.reset();
     clicked_id_.clear();
     candidate_ = 0;
     frame_.dropdown = -1;
@@ -122,6 +137,10 @@ class OverlayMenu {
   SelectionSnapshot selection_;
   bool preview_ = false;
   std::optional<Formation> formation_;
+  std::optional<Boarding> boarding_;
+  FieldOptions fields_;
+  bool typing_ = false, overwrite_ = false;
+  std::wstring motto_ = L"MO";
   ProductionSnapshot production_;
   OverlayFrame frame_;
   Clock::time_point next_sample_{}, notice_until_{}, clicked_at_{};

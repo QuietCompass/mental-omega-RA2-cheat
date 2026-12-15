@@ -12,7 +12,8 @@ namespace {
 using namespace std::chrono_literals;
 
 enum class Action {
-  Toggle, Unit, ClearUnits, Square, Coast, Recall, Next, Confirm, Restore
+  Toggle, Unit, ClearUnits, Square, Coast, Recall, Next, Confirm, Restore,
+  Load, Garrison, Production, Red, Harvest, Heart, Text
 };
 
 struct Option {
@@ -39,7 +40,7 @@ constexpr Option kOptions[] = {
     {0, L"沿岸布阵", FnLabel::kInvalid, Action::Coast, {},
      L"单击或拖选岸段  ·  载具优先，步兵补位"},
     {0, L"残血自动回撤", FnLabel::kAutoRetreat, Action::Toggle, {},
-     L"红血时优先回起点  ·  危险时改选落点  ·  每次只下令一次"},
+     L"红血后离队  ·  优先安全维修点，其次起点和安全空格"},
     {0, L"飞机返航 / 投送", FnLabel::kInvalid, Action::Recall},
     {0, L"心灵意图线", FnLabel::kEnemyIntentLines, Action::Toggle, {},
      L"攻城、海空或射程 > 10 格   ·   红实线攻击，青虚线移动"},
@@ -54,6 +55,20 @@ constexpr Option kOptions[] = {
     {0, L"预选下一阵营", FnLabel::kInvalid, Action::Next},
     {0, L"确认切换预选阵营", FnLabel::kInvalid, Action::Confirm},
     {0, L"恢复原阵营", FnLabel::kInvalid, Action::Restore},
+    {'L', L"自动装载", FnLabel::kInvalid, Action::Load, L"Load",
+     L"混选乘员与己方运输工具  ·  按可进入条件和空位分配"},
+    {'G', L"自动驻军", FnLabel::kInvalid, Action::Garrison, L"Garrison",
+     L"选择己方步兵  ·  先分占附近空楼，再补齐驻军"},
+    {0, L"工厂生产进度", FnLabel::kInvalid, Action::Production, {},
+     L"在玩家和 AI 的工厂上方显示在产项目图标与进度"},
+    {0, L"红血单位标记", FnLabel::kInvalid, Action::Red, {},
+     L"只标记本局红血线以内的单位  ·  所有阵营"},
+    {0, L"闲置矿车复工", FnLabel::kInvalid, Action::Harvest, {},
+     L"尝试恢复长期闲置矿车的采矿  ·  手动指令优先"},
+    {'H', L"心形布阵", FnLabel::kInvalid, Action::Heart, L"Heart",
+     L"选择己方地面单位或舰船  ·  单击中心确认"},
+    {'T', L"文字布阵", FnLabel::kInvalid, Action::Text, L"Text",
+     L"点击输入文字  ·  回车或再点本行预览"},
 };
 static_assert(std::size(kOptions) == kHomeOptions);
 
@@ -140,6 +155,11 @@ std::wstring_view MenuInput::HomeWord(int index) {
 std::wstring_view MenuInput::HomeHint(int index) {
   if (index < 0 || index >= kHomeOptions) return {};
   return kOptions[index].hint;
+}
+
+bool MenuInput::OpensPanel() const {
+  return kind == Tab || (kind == Shortcut && value >= 0 && value < kHomeOptions &&
+                         kOptions[value].action == Action::Text);
 }
 
 std::optional<MenuInput> MenuInput::AltKey(int key, bool selection_shortcut) {
@@ -237,7 +257,9 @@ void OverlayMenu::ComposeDropdown() {
 }
 
 void OverlayMenu::Reset(uint32_t epoch) {
+  const auto settings = fields_;
   *this = OverlayMenu{};
+  fields_ = settings;
   epoch_ = epoch;
 }
 
@@ -288,6 +310,35 @@ bool OverlayMenu::RunOption(hook::ITrainer& trainer, const State& state, int ind
   if (index < 0 || index >= kHomeOptions) return false;
   const auto& option = kOptions[index];
   const auto action = option.action;
+  if (action == Action::Text) {
+    if (!typing_) {
+      typing_ = overwrite_ = true;
+      frame_.notice = L"输入文字  ·  回车或再点本行预览";
+    } else if (motto_.find_first_not_of(L" ") == std::wstring::npos) {
+      frame_.notice = L"请先输入文字";
+    } else {
+      typing_ = false;
+      formation_ = Formation::Text;
+    }
+    return false;
+  }
+  typing_ = false;
+  if (action == Action::Heart) {
+    formation_ = Formation::Heart;
+    return false;
+  }
+  if (action == Action::Load || action == Action::Garrison) {
+    boarding_ = action == Action::Load ? Boarding::Transport : Boarding::Garrison;
+    return false;
+  }
+  bool* local = action == Action::Production ? &fields_.production :
+                action == Action::Red ? &fields_.red :
+                action == Action::Harvest ? &fields_.harvest : nullptr;
+  if (local) {
+    *local = !*local;
+    frame_.notice = std::wstring(option.name) + (*local ? L"已开启" : L"已关闭");
+    return true;
+  }
   if (action == Action::Coast || action == Action::Square) {
     formation_ = action == Action::Square ? Formation::Square : Formation::Coast;
     return false;
@@ -312,7 +363,7 @@ bool OverlayMenu::RunOption(hook::ITrainer& trainer, const State& state, int ind
                                  : std::wstring(option.name) +
                                        (actual ? L" · 已开启" : L" · 已关闭");
     if (label == FnLabel::kAutoRetreat && desired && actual)
-      frame_.notice = L"回撤已开启 · 红血优先回起点，危险时另选落点";
+      frame_.notice = L"回撤已开启 · 成功下令后离队，优先安全维修点";
     if (label == FnLabel::kTankSpin && desired)
       frame_.notice = actual
           ? std::format(L"旋转 · 已记住 {} 辆，可能挪动，再按 Alt+R 停止",
@@ -401,6 +452,25 @@ bool OverlayMenu::Update(hook::ITrainer& trainer, const State& state,
   layout_changed_ = false;
   if (input) {
     auto [kind, value] = *input;
+    if (typing_ && tab_ == 0) {
+      if (kind == MenuInput::Type || kind == MenuInput::Erase || kind == MenuInput::Clear) {
+        if (overwrite_ || kind == MenuInput::Clear) motto_.clear();
+        overwrite_ = false;
+        if (kind == MenuInput::Erase && !motto_.empty()) motto_.pop_back();
+        if (kind == MenuInput::Type && value >= 32 && value < 65536 &&
+            (value < 0xd800 || value > 0xdfff) && motto_.size() < 32)
+          motto_ += wchar_t(value);
+        Notice(L"文字  " + motto_ + L"  ·  回车预览", now);
+        Compose(state);
+        return false;
+      }
+      if (kind == MenuInput::Confirm) {
+        RunOption(trainer, state, position_, now);
+        return false;
+      }
+      if (kind != MenuInput::Click && !(kind == MenuInput::Shortcut && input->OpensPanel()))
+        typing_ = false;
+    }
     const int per_page = frame_.layout.Capacity(tab_);
     if (kind != MenuInput::Click) clicked_id_.clear();
     if (frame_.dropdown >= 0) {
@@ -453,6 +523,16 @@ bool OverlayMenu::Update(hook::ITrainer& trainer, const State& state,
         break;
       case MenuInput::Shortcut:
         if (value < 0 || value >= kHomeOptions || !kOptions[value].key) break;
+        // Alt+T may start on any tab, including a scrolled or hidden one.
+        // Focus the real text row so Enter and clicks use the same action.
+        if (kOptions[value].action == Action::Text) {
+          ClearPreview();
+          tab_ = 0;
+          position_ = value;
+          current_id_.clear();
+          frame_.dropdown = -1;
+          next_sample_ = {};
+        }
         changed = RunOption(trainer, state, value, now);
         notice_until_ = now + 2500ms;
         break;
@@ -701,8 +781,13 @@ void OverlayMenu::Compose(const State& state) {
     for (int i = base;
          i < std::min(base + frame_.layout.Capacity(tab_), count_); ++i) {
       const auto& option = kOptions[i];
-      const bool toggle = option.action == Action::Toggle;
-      const bool active = toggle && state.ckbox_states.at(option.label).activate;
+      const auto action = option.action;
+      const bool toggle = action == Action::Toggle || action == Action::Production ||
+                          action == Action::Red || action == Action::Harvest;
+      const bool active = action == Action::Production ? fields_.production :
+                          action == Action::Red ? fields_.red :
+                          action == Action::Harvest ? fields_.harvest :
+                          action == Action::Toggle && state.ckbox_states.at(option.label).activate;
       const bool bound = option.key && (option.action != Action::Unit || state.selection_shortcut);
       std::wstring shortcut;
       if (bound) {
@@ -714,7 +799,9 @@ void OverlayMenu::Compose(const State& state) {
           : std::wstring(option.name);
       if (active && option.label == FnLabel::kTankSpin)
         name = std::format(L"坦克旋转 · {} 辆", state.spinning_count);
+      if (action == Action::Text && typing_) name = L"文字  " + motto_ + L"  ▏";
       rows.push_back({std::move(name),
+                      action == Action::Text && typing_ ? L"预览" :
                       !toggle  ? L"执行"
                       : active ? L"开启"
                                : L"关闭",

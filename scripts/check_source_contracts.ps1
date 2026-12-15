@@ -619,11 +619,11 @@ if ($enumByName['EnemyIntentLines'] -ne 43 -or
 }
 $bindings = [regex]::Matches($menu, "(?m)^\s*\{'([A-Z])', L") |
   ForEach-Object { $_.Groups[1].Value }
-if (($bindings -join '') -cne 'PUFCSR' -or
+if (($bindings -join '') -cne 'PUFCSRLGHT' -or
     !$menu.Contains("if (key == 'K') return MenuInput{Tab, 1}") -or
     !$menu.Contains("if (key == 'I') return MenuInput{Tab, 2}") -or
     !$menu.Contains("if (key == 'Q') return MenuInput{Tab, 3}")) {
-  throw 'Only the six frequent actions and three direct tabs may bind Alt shortcuts.'
+  throw 'Expected ten action keys and three direct tabs.'
 }
 $coast = Get-Content -Raw -Encoding UTF8 -LiteralPath (
   Join-Path $repoRoot 'src\backend\features\coast_deployment.cc')
@@ -726,7 +726,42 @@ if ($enumByName['AutoClear'] -ne 46 -or $defaultByName['AutoClear'] -or
   throw 'Clearing requires a captured own group, object guards and native orders only.'
 }
 Write-Output '[OK] Continuous clearing, independent takeover and guarded civilian objects.'
-Write-Output '[OK] Six common hotkeys, three tab hotkeys, 15 click-only actions, native square and coast movement.'
+Write-Output '[OK] Ten action hotkeys, three tab hotkeys, 18 click-only actions, native square and coast movement.'
+
+
+$field = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\field_assist.cc') -Raw -Encoding UTF8
+$pattern = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\pattern_plan.cc') -Raw -Encoding UTF8
+if (!$field.Contains('source->Owner != player') -or
+    !$field.Contains('source->ObjectClickedAction(Action::Enter') -or
+    !$field.Contains('u->Passengers.GetTotalSize()') -or
+    !$field.Contains('unit.CellClickedAction(Action::Harvest') -or
+    !$field.Contains('support::LowHealth(') -or
+    !$field.Contains('b->Owner != f->Owner') -or
+    !$field.Contains('b->Factory == f') -or
+    !$intent.Contains('index.Find(cells.Items, total, ref)') -or
+    !$coast.Contains('pattern::Heart(') -or !$coast.Contains('pattern::Text(') -or
+    ($field + $pattern) -match 'SetDestination\(|SetTarget\(|WriteMemory|AddPassenger\(|EnterAsPassenger\(|SetOwningHouse|ForceMission|QueueMission|HookJump|HookCall|->(Owner|CurrentMission|Health|Production|Destination|Target|IsSelected)\s*=(?!=)' -or
+    $pattern -match 'yrpp::|EventClass|SendInput') {
+  throw 'Local field tools require validated player actions, read-only factory sampling and offline pattern generation.'
+}
+if (!$retreat.Contains('u->Deselect()') -or !$retreat.Contains('u->Group = -1') -or
+    $retreat.IndexOf('if (!accepted) continue;') -lt 0 -or
+    $retreat.IndexOf('u->Group = -1') -lt $retreat.IndexOf('if (!accepted) continue;') -or
+    !$routing.Contains('pressure.At(s.at)')) {
+  throw 'Retreat must check service safety and keep selection on rejected orders.'
+}
+Write-Output '[OK] Original-player boarding, protected manual harvest, repair routing, field indicators and pattern previews.'
+
+$art = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\production_art.cc') -Raw -Encoding UTF8
+$pcx = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\production_icon.cc') -Raw -Encoding UTF8
+if (!$overlay.Contains('command->OpensPanel()') -or !$field.Contains('icons_.For(*product->second)') -or
+    !$painter.Contains('bar.icon->pixels') -or !$art.Contains('CameoPCX') -or
+    !$art.Contains('by_type_.try_emplace') -or !$art.Contains('FileAccessMode::Read') -or
+    ($art + $pcx) -match 'HookJump|HookCall|WriteMemory|WriteBytes|AddEvent\(|QueueMission|SetOwningHouse' -or
+    $painter -match 'CCFileClass|LoadINIFile|Decode\(' -or $pcx -match 'yrpp::') {
+  throw 'Production icons require cached read-only art lookup, independent decoding and no file reads in paint.'
+}
+Write-Output '[OK] Production icons follow the verified product and are cached outside the paint pass.'
 
 $cmakeVersionMatch = [regex]::Match(
   $cmake,
@@ -760,8 +795,8 @@ $productVersions = @(
 if (@($productVersions | Select-Object -Unique).Count -ne 1) {
   throw "Product versions differ: $($productVersions -join ', ')"
 }
-if ($productVersions[0] -ne '7.38.0') {
-  throw "Unexpected product version: $($productVersions[0]); expected 7.38.0"
+if ($productVersions[0] -ne '7.39.1') {
+  throw "Unexpected product version: $($productVersions[0]); expected 7.39.1"
 }
 foreach ($placeholder in @(
     '@PROJECT_VERSION_MAJOR@',

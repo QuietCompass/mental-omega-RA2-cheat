@@ -18,6 +18,7 @@ __YRTR_END_THIRD_PARTY_HEADERS
 #include "backend/config.h"
 #include "backend/features/coast_deployment.h"
 #include "backend/features/fake_buildings.h"
+#include "backend/features/field_assist.h"
 #include "backend/features/hidden_unit_display.h"
 #include "backend/features/intent_lines.h"
 #include "backend/features/live_inspection.h"
@@ -48,6 +49,7 @@ struct GameOverlay::Impl {
   OverlayCanvas canvas;
   IntentLines intents;
   FakeBuildings fake_buildings;
+  FieldAssist field;
   FormationDeployment deployment;
   HiddenUnitDisplay& hidden_units;
   std::optional<hidden::Pick> preview;
@@ -99,7 +101,7 @@ struct GameOverlay::Impl {
     // Keep native notifications and the panel above the battlefield layer.
     if (visible) {
       self->intents.Draw(yrpp::DSurface::Composite, self->deployment.Markers(),
-                         self->fake_buildings.Badges());
+                         self->fake_buildings.Badges(), self->field.Bars());
     }
     messages->Draw();
     if (!visible || !self->prepared) return;
@@ -150,7 +152,7 @@ struct GameOverlay::Impl {
 
   bool Key(UINT key, bool alt, bool repeat) {
     if (deployment.Active() && (key == VK_ESCAPE ||
-        (alt && key == 'S' && deployment.IsSquare() &&
+        (alt && deployment.CancelKey(key) &&
          !((GetKeyState(VK_SHIFT) | GetKeyState(VK_CONTROL)) & 0x8000)))) {
       if (!repeat) {
         Toast(deployment.CancelMessage(), OverlayMenu::Clock::now());
@@ -168,11 +170,11 @@ struct GameOverlay::Impl {
       auto command =
           MenuInput::AltKey(static_cast<int>(key), config.selection_shortcut());
       if (!command) return false;
-      if (command->kind == MenuInput::Tab && config.overlay_key().empty())
+      if (command->OpensPanel() && config.overlay_key().empty())
         return false;
       if (!repeat) {
         deployment.Cancel();
-        if (command->kind == MenuInput::Tab) Open();
+        if (command->OpensPanel()) Open();
         Queue(command->kind, command->value);
       }
       return true;
@@ -221,7 +223,7 @@ struct GameOverlay::Impl {
         if (!repeat) Queue(MenuInput::Confirm);
         break;
       case VK_SPACE:
-        if (menu.tab() == 1 && menu.frame().dropdown < 0)
+        if ((menu.tab() == 1 || menu.Typing()) && menu.frame().dropdown < 0)
           Queue(MenuInput::Type, ' ');
         else if (menu.tab() == 0 || menu.frame().dropdown >= 0) {
           if (!repeat) Queue(MenuInput::Confirm);
@@ -245,7 +247,7 @@ struct GameOverlay::Impl {
                                : MenuInput::Refresh);
         break;
       default:
-        if (menu.tab() != 1) return false;
+        if (menu.tab() != 1 && !menu.Typing()) return false;
         if (key == VK_BACK)
           Queue(MenuInput::Erase);
         else if (key == VK_DELETE)
@@ -457,7 +459,7 @@ struct GameOverlay::Impl {
       // The game uses an ANSI HWND. Read the committed UTF-16 result before
       // DefWindowProc splits it into code-page bytes. Never consume chat.
       if (msg == WM_IME_COMPOSITION && (lp & GCS_RESULTSTR) && self->open &&
-          self->drawn && self->menu.tab() == 1) {
+          self->drawn && (self->menu.tab() == 1 || self->menu.Typing())) {
         if (HIMC context = ImmGetContext(hwnd)) {
           wchar_t result[96]{};
           const LONG bytes = ImmGetCompositionStringW(context, GCS_RESULTSTR,
@@ -470,7 +472,7 @@ struct GameOverlay::Impl {
       }
       if (msg == WM_CHAR || msg == WM_SYSCHAR) {
         if (msg == WM_CHAR && self->open && self->drawn &&
-            self->menu.tab() == 1 && IsWindowUnicode(hwnd) && wp >= 128 &&
+            (self->menu.tab() == 1 || self->menu.Typing()) && IsWindowUnicode(hwnd) && wp >= 128 &&
             wp <= 0xffff)
           self->Queue(MenuInput::Type, static_cast<int>(wp));
         const auto key = wp >= 'a' && wp <= 'z' ? wp - 'a' + 'A' : wp;
@@ -586,9 +588,11 @@ struct GameOverlay::Impl {
         inputs.pop_front();
       }
       changed |= menu.Update(trainer, state, input, now, open);
+      if (auto request = menu.TakeBoarding())
+        menu.Notice(BoardSelected(*request, state.house_control.original_house_id), now);
       if (auto request = menu.TakeFormationRequest()) {
         Close();
-        Toast(deployment.Begin(*request, epoch, state.house_control.original_house_id), now);
+        Toast(deployment.Begin(*request, epoch, state.house_control.original_house_id, menu.Motto()), now);
         return changed;
       }
       if (epoch != state.tech_epoch) {
@@ -637,8 +641,16 @@ bool GameOverlay::Update(hook::ITrainer& trainer, State& state) {
     impl_->fake_buildings.Update(visible && impl_->hidden_units.enabled(),
                                  state.tech_epoch,
                                  state.ckbox_states.at(FnLabel::kLocalClearShroud).activate);
+    auto notice = impl_->field.Update(state.tech_epoch, state.house_control.original_house_id,
+        impl_->menu.Fields(), visible, state.ckbox_states.at(FnLabel::kLocalClearShroud).activate);
+    if (!notice.empty()) {
+      const auto now = OverlayMenu::Clock::now();
+      if (impl_->open) impl_->menu.Notice(std::move(notice), now);
+      else if (!impl_->deployment.Active()) impl_->Toast(std::move(notice), now);
+    }
     return changed;
   } catch (const std::exception& error) {
+    impl_->field.Clear();
     impl_->intents.Clear();
     impl_->fake_buildings.Clear();
     impl_->Close();

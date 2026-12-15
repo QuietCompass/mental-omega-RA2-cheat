@@ -45,6 +45,7 @@ struct Batch {
 };
 
 int Side(int count);
-Plan Arrange(const Board& board, std::span<const Cell> units, Cell center);
+Plan Arrange(const Board& board, std::span<const Cell> units, Cell center,
+             std::span<const Cell> pattern = {});
 
 }  // namespace yrtr::backend::features::square
