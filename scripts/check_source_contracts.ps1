@@ -597,6 +597,26 @@ if (!$overlay.Contains('fake_buildings.Update(visible && impl_->hidden_units.ena
 }
 Write-Output '[OK] FakeOf building markers share hidden display and the existing battlefield layer.'
 
+$disguises = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\disguise_badges.cc') -Raw -Encoding UTF8
+$alertTypes = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\disguise_badges.h') -Raw -Encoding UTF8
+if (!$overlay.Contains('disguises.Update(visible && impl_->hidden_units.enabled()') -or
+    !$overlay.Contains('self->disguises.Items()') -or
+    !$disguises.Contains('Live(*yrpp::InfantryClass::Array)') -or
+    !$disguises.Contains('Live(*yrpp::InfantryTypeClass::Array)') -or
+    !$disguises.Contains('enemies.contains(u->Owner)') -or
+    !$disguises.Contains('player->IsAlliedWith(h)') -or
+    !$disguises.Contains('t->Agent') -or !$disguises.Contains('u->Disguised') -or
+    !$disguises.Contains('if (!enabled || !epoch) return Clear()') -or
+    !$disguises.Contains('cell->IsShrouded() || cell->IsFogged()') -or
+    !$alertTypes.Contains('if (t.agent) return Role::Spy') -or
+    !$painter.Contains('PaintAlerts(painter, camera, rgb565, alerts)') -or
+    !$intent.Contains('alerts.empty()') -or
+    ($disguises + $alertTypes) -match '(\.|->)(ID|UIName|Name|CanDisguise|PermaDisguise|Disguise|DisguisedAsHouse)\b|VisualCharacter|CloakState|HookJump|HookCall|WriteMemory|AddEvent\(|SetOwningHouse|QueueMission|DrawIfVisible\(|->(Disguised|Owner|Health|Type)\s*=(?!=)' -or
+    $painter -match 'CreateFont|DrawText|CreateCompatibleDC|CreateDIBSection') {
+  throw 'Spy alerts must use real enemy identity, live disguise state and cached local pixels only.'
+}
+Write-Output '[OK] Enemy Agent and currently disguised infantry share the hidden display toggle and draw pass.'
+
 if (($intent + $intentRules) -match '(?:->|\.)\s*(?:ID|UIName|Name)\b|\bSiegeType\b|\.ini\b|_strnicmp' -or
     !$intent.Contains('yrpp::Category::LRFS') -or
     !$intent.Contains('type.GetWeapon(i, elite)') -or
@@ -813,8 +833,8 @@ $productVersions = @(
 if (@($productVersions | Select-Object -Unique).Count -ne 1) {
   throw "Product versions differ: $($productVersions -join ', ')"
 }
-if ($productVersions[0] -ne '7.40.0') {
-  throw "Unexpected product version: $($productVersions[0]); expected 7.40.0"
+if ($productVersions[0] -ne '7.40.1') {
+  throw "Unexpected product version: $($productVersions[0]); expected 7.40.1"
 }
 foreach ($placeholder in @(
     '@PROJECT_VERSION_MAJOR@',

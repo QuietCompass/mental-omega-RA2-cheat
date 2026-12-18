@@ -8,6 +8,7 @@
 #include <thread>
 #include "backend/features/coast_plan.h"
 #include "backend/features/fake_buildings.h"
+#include "backend/features/disguise_badges.h"
 #include "backend/features/square_plan.h"
 #include "backend/features/pattern_plan.h"
 #include "backend/features/overlay_canvas.h"
@@ -518,6 +519,123 @@ void TestSquarePreview(bool save) {
   }
 }
 
+void TestDisguiseAlerts(bool save) {
+  using namespace backend::features;
+  using namespace intent;
+  using disguise::Badge;
+  using disguise::Role;
+  for (int bits = 0; bits < 128; ++bits) {
+    const disguise::Traits t{bool(bits & 1), bool(bits & 2), bool(bits & 4),
+      bool(bits & 8), bool(bits & 16), bool(bits & 32), bool(bits & 64)};
+    const bool visible = (bits & 25) == 9 && (bits & 96) != 32;
+    const auto expected = !visible ? Role::None : (bits & 2) ? Role::Spy :
+                          (bits & 4) ? Role::Other : Role::None;
+    CHECK(disguise::Classify(t) == expected);
+  }
+  const auto& spy = disguise::GetLabel(Role::Spy);
+  const auto& other = disguise::GetLabel(Role::Other);
+  CHECK(&spy == &disguise::GetLabel(Role::Spy));
+  CHECK_NE(spy.accent, other.accent);
+  for (const auto* label : {&spy, &other}) {
+    CHECK_GT(std::ranges::count(label->pixels, label->accent), 300);
+    const auto dark = std::ranges::count_if(label->pixels,
+        [](auto c){return (c >> 11) < 7;});
+    CHECK_GT(dark, 400);
+  }
+  constexpr View v{8,6,228,164};
+  constexpr Point camera{1000,500};
+  constexpr int stride=252, height=180;
+  const Badge alerts[] = {{1080,600,&spy}, {1160,600,&other}};
+  for (bool rgb565 : {true,false}) {
+    std::vector<uint16_t> pixels(stride*height);
+    const auto at = [&](int x,int y){return pixels[(y+v.y)*stride+x+v.x];};
+    const auto color = [rgb565](uint16_t value) {
+      return rgb565 ? value : uint16_t(((value & 0xFFC0) >> 1) | (value & 31));
+    };
+    auto render = [&](std::span<const Badge> list, Point origin) {
+      Paint(pixels,stride,v,origin,rgb565,{},{},{},{},list);
+    };
+    render(alerts,camera);
+    CHECK_EQ(at(61,36),color(spy.accent));
+    CHECK_EQ(at(141,36),color(other.accent));
+    CHECK_EQ(at(80,69),color(spy.accent));
+    CHECK_EQ(at(70,98),color(spy.accent));
+    CHECK_EQ(at(90,98),color(spy.accent));
+    CHECK_EQ(at(80,90),0);  // native uniform untouched
+    const auto original=pixels;
+    render(alerts,camera);
+    CHECK(original==pixels);
+    std::ranges::fill(pixels,0);
+    render(alerts,{1008,505});
+    CHECK_EQ(at(53,31),color(spy.accent));
+    CHECK_EQ(at(80,69),0);
+
+    std::ranges::fill(pixels,0);
+    const Badge pair[]={{1080,600,&spy},{1090,602,&other}};
+    render(pair,camera);
+    CHECK_EQ(at(61,36),color(spy.accent));
+    CHECK_EQ(at(124,38),color(other.accent));  // moved right of first badge
+    std::ranges::fill(pixels,0);
+    const Badge outside[]={{999,560,&spy},{1228,560,&spy},{1040,499,&spy},
+                           {1040,664,&other},{1100,580,nullptr}};
+    render(outside,camera);
+    Paint(std::span(pixels).first(16),stride,v,camera,rgb565,{},{},{},{},alerts);
+    CHECK(std::ranges::all_of(pixels,[](auto p){return p==0;}));
+    const Badge edges[]={{1000,500,&spy},{1227,663,&other}};
+    render(edges,camera);
+    CHECK_EQ(at(5,18),color(spy.accent));
+    CHECK_EQ(at(185,99),color(other.accent));
+    for (int y=0; y<height; ++y)
+      for (int x=0; x<stride; ++x)
+        if (x<v.x || x>=v.x+v.width || y<v.y || y>=v.y+v.height)
+          CHECK_EQ(pixels[y*stride+x],0);
+  }
+  if (save) {
+    // Original stand-ins on contrasting terrain. No game assets are needed.
+    constexpr int w=464,h=420;
+    std::vector<uint16_t> pixels(w*h);
+    auto rgb=[](int r,int g,int b) {
+      return uint16_t(((r>>3)<<11)|((g>>2)<<5)|(b>>3));
+    };
+    const int terrain[][3]={{76,111,54},{197,156,97},{58,69,84}};
+    for (int y=0;y<h;++y)
+      for (int x=0;x<w;++x) {
+        const auto& c=terrain[y/140];
+        int n=(x*13+y*31+((y*x*73)^(x+27*y)))%13-6;
+        if ((x+2*y)%60==0 || (x-2*y)%60==0) n-=10;
+        pixels[y*w+x]=rgb(c[0]+n,c[1]+n,c[2]+n);
+      }
+    auto soldier=[&](int x,int y) {
+      for (int j=-23;j<=2;++j)
+        for (int i=-9;i<=9;++i) {
+          auto& p=pixels[(y+j)*w+x+i];
+          if (i*i + j*j*8 < 77) p=0x2124;
+          if (j>=-9 && j<=0 && std::abs(i)>=1 && std::abs(i)<=3)
+            p=0x18E4;
+          if (j>=-17 && j<-7 && std::abs(i)<6)
+            p=std::abs(i)>=4?0x1986:i>0?0x23B2:0x4519;
+          if (i*i+(j+19)*(j+19)<=16)
+            p=j>=-18?0xEF18:i<=1?0x5374:0x1105;
+        }
+    };
+    std::vector<Badge> sample;
+    for (int y : {99,239}) {
+      for (int x : {50,107,158,198,271,337,391,427}) soldier(x,y);
+      sample.push_back({107,y,&spy});
+      sample.push_back({337,y,&other});
+    }
+    for (int x : {58,103,168,218,247,294,340,386}) soldier(x,378);
+    sample.push_back({218,378,&spy});
+    sample.push_back({247,378,&other});
+    const Bar critical[] = {{{107,216},Gauge::Critical}};
+    Paint(pixels,w,{0,0,w,h},{},true,{},{},{},critical,sample);
+    std::ofstream out("disguise-alerts.rgb565",std::ios::binary);
+    out.write(reinterpret_cast<const char*>(pixels.data()),pixels.size()*2);
+    CHECK(out.good());
+  }
+  std::cout << "[OK] Disguised infantry: 128 cases, cached labels, crowd, camera, edges, RGB565/555.\n";
+}
+
 void TestFakeBuildings(bool save) {
   using namespace backend::features;
   using namespace intent;
@@ -718,6 +836,7 @@ void TestFieldPreview(bool save) {
 void TestMenu(DemoTrainer& demo, bool save) {
   TestFieldPreview(save);
   TestFakeBuildings(save);
+  TestDisguiseAlerts(save);
   TestSquarePreview(save);
   TestCoastPreview(save);
   TestIntentLines(save);
