@@ -1,6 +1,7 @@
 #include "backend/features/intent_lines.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 
@@ -102,13 +103,112 @@ struct Painter {
   }
 };
 
+uint16_t AlertColor(uint16_t pixel, bool rgb565) noexcept {
+  return rgb565 ? pixel : static_cast<uint16_t>(((pixel & 0xFFC0) >> 1) | (pixel & 31));
+}
+
+// Mark the exact feet even if a nearby soldier forces the label to one side.
+// Keep a bounded set of rectangles on the stack, never allocate under Lock.
+void PaintAlerts(const Painter& painter, Point camera, bool rgb565,
+                 std::span<const disguise::Badge> alerts) noexcept {
+  if (alerts.empty()) return;
+  using Label = disguise::Label;
+  constexpr int w = Label::width, h = Label::height;
+  struct Plate { int x, y; const Label* label; };
+  std::array<Plate, 64> plates;
+  int used = 0;
+  const auto flush = [&] {
+    for (int i = 0; i < used; ++i) {
+      const auto& plate = plates[i];
+      for (int row = 0; row < h; ++row) {
+        const int cut = std::max(0, 3 - std::min(row, h - row - 1));
+        for (int col = cut; col < w - cut; ++col)
+          painter.Dot(plate.x + col, plate.y + row,
+                      AlertColor(plate.label->pixels[row*w + col], rgb565));
+      }
+    }
+    used = 0;
+  };
+  for (const auto& alert : alerts) {
+    const int64_t sx = int64_t(alert.x) - camera.x + painter.left;
+    const int64_t sy = int64_t(alert.y) - camera.y + painter.top;
+    if (!alert.label || sx < painter.left || sx > painter.right ||
+        sy < painter.top || sy > painter.bottom) continue;
+    const int x = static_cast<int>(sx), y = static_cast<int>(sy);
+    const uint16_t color = AlertColor(alert.label->accent, rgb565);
+    for (int side : {-1, 1}) {
+      for (int dy = -5; dy <= 5; ++dy) {
+        for (int i = -1; i <= 3; ++i) {
+          const bool edge = i == -1 || i == 3 || std::abs(dy) == 5;
+          painter.Dot(x + side * (9 + std::abs(dy)*2/3 + i), y - 2 + dy,
+                      edge ? painter.shadow : color);
+        }
+      }
+    }
+
+    // Prefer a short pointer above the head, below it at the top of the view.
+    // If several infantry share a cell, stagger their plates horizontally.
+    const auto left = [&](int dx) {
+      return std::clamp(x - w/2 + dx, painter.left,
+                        std::max(painter.left, painter.right - w + 1));
+    };
+    const bool below = y - 66 < painter.top;
+    const int top = below ? y + 16 : y - 66;
+    int px = left(0), py = std::clamp(top, painter.top,
+        std::max(painter.top, painter.bottom - h + 1));
+    bool placed = false;
+    for (int level = 0; level < 3 && !placed; ++level) {
+      const int ty = top + (below ? 1 : -1) * level * (h + 3);
+      if (ty < painter.top || ty + h - 1 > painter.bottom) break;
+      for (int dx : {0, w + 3, -w - 3}) {
+        const int tx = left(dx);
+        if (std::any_of(plates.begin(), plates.begin() + used, [&](const Plate& p) {
+              return std::abs(tx-p.x) < w + 2 && std::abs(ty-p.y) < h + 2;
+            })) continue;
+        px = tx;
+        py = ty;
+        placed = true;
+        break;
+      }
+    }
+    if (!placed && used) continue;  // keep the foot markers in a dense crowd
+
+    const int dir = below ? -1 : 1;
+    const int join = below ? py : py + h - 1;
+    const int tip = below ? y + 7 : y - 31;
+    const int start = std::clamp(x, px + 8, px + w - 9);
+    const int steps = std::max(1, std::max(std::abs(start - x), std::abs(join - tip)));
+    for (int pass = 0; pass < 2; ++pass) {
+      const int r = pass ? 0 : 1;
+      const auto ink = pass ? color : painter.shadow;
+      if (start != x || std::abs(tip - join) > 10) {
+        for (int step = 0; step <= steps; ++step) {
+          const int cx = start + (x-start)*step/steps;
+          const int cy = join + (tip-join)*step/steps;
+          for (int i = -r; i <= r; ++i)
+            for (int j = -r; j <= r; ++j) painter.Dot(cx+i,cy+j,ink);
+        }
+      }
+      for (int row = 0; row < 9; ++row) {
+        const int half = row*3/4 + r;
+        for (int dx = -half; dx <= half; ++dx)
+          painter.Dot(x + dx, tip - dir*row, ink);
+      }
+    }
+    plates[used++] = {px,py,alert.label};
+    if (used == std::ssize(plates)) flush();
+  }
+  flush();
+}
+
 }  // namespace
 
 void Paint(std::span<uint16_t> surface, int stride, View v, Point camera,
            bool rgb565, std::span<const Line> lines,
            std::span<const Marker> markers,
            std::span<const Point> badges,
-           std::span<const Bar> bars) noexcept {
+           std::span<const Bar> bars,
+           std::span<const disguise::Badge> alerts) noexcept {
   if (v.x < 0 || v.y < 0 || v.width <= 0 || v.height <= 0 ||
       stride <= 0 || stride > 32768 || v.width > stride - v.x ||
       v.height > 16384 - v.y ||
@@ -246,6 +346,7 @@ void Paint(std::span<uint16_t> surface, int stride, View v, Point camera,
         painter.Dot(x + dx, top + 25 + i,
                     std::abs(dx) == 6 - i ? painter.shadow : rim);
   }
+  PaintAlerts(painter, camera, rgb565, alerts);
 }
 
 }  // namespace yrtr::backend::features::intent

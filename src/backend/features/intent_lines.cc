@@ -290,8 +290,10 @@ void IntentLines::Update(bool enabled, uint64_t epoch) {
 void IntentLines::Draw(yrpp::DSurface* surface,
                        std::span<const intent::Marker> markers,
                        std::span<const intent::Point> badges,
-                       std::span<const intent::Bar> bars) const noexcept {
-  if ((lines_.empty() && markers.empty() && badges.empty() && bars.empty()) ||
+                       std::span<const intent::Bar> bars,
+                       std::span<const disguise::Badge> alerts) const noexcept {
+  if ((lines_.empty() && markers.empty() && badges.empty() && bars.empty() &&
+       alerts.empty()) ||
       !surface || !surface->IsDSurface() ||
       !surface->VideoSurfacePtr || !surface->VideoSurfaceDescription) return;
   const auto* camera = yrpp::TacticalClass::Instance.get();
@@ -315,7 +317,7 @@ void IntentLines::Draw(yrpp::DSurface* surface,
     intent::Paint({pixels, static_cast<size_t>(stride) * h}, stride,
                   {v.X, v.Y, v.Width, v.Height},
                   {camera->TacticalPos.X, camera->TacticalPos.Y},
-                  rgb565, lines_, markers, badges, bars);
+                  rgb565, lines_, markers, badges, bars, alerts);
   }
   surface->Unlock();
 }

@@ -19,6 +19,7 @@ __YRTR_END_THIRD_PARTY_HEADERS
 #include "backend/features/coast_deployment.h"
 #include "backend/features/building_sale.h"
 #include "backend/features/fake_buildings.h"
+#include "backend/features/disguise_badges.h"
 #include "backend/features/field_assist.h"
 #include "backend/features/hidden_unit_display.h"
 #include "backend/features/intent_lines.h"
@@ -50,6 +51,7 @@ struct GameOverlay::Impl {
   OverlayCanvas canvas;
   IntentLines intents;
   FakeBuildings fake_buildings;
+  disguise::Badges disguises;
   FieldAssist field;
   FormationDeployment deployment;
   BuildingSale sale;
@@ -103,7 +105,8 @@ struct GameOverlay::Impl {
     // Keep native notifications and the panel above the battlefield layer.
     if (visible) {
       self->intents.Draw(yrpp::DSurface::Composite, self->sale.Active() ? self->sale.Markers() : self->deployment.Markers(),
-                         self->fake_buildings.Badges(), self->field.Bars());
+                         self->fake_buildings.Badges(), self->field.Bars(),
+                         self->disguises.Items());
     }
     messages->Draw();
     if (!visible || !self->prepared) return;
@@ -683,6 +686,8 @@ bool GameOverlay::Update(hook::ITrainer& trainer, State& state) {
                          !yrpp::MessageListClass::Instance->IsEdit;
     const bool enabled = state.ckbox_states.at(FnLabel::kEnemyIntentLines).activate;
     impl_->intents.Update(visible && enabled, state.tech_epoch);
+    impl_->disguises.Update(visible && impl_->hidden_units.enabled(), state.tech_epoch,
+                            state.ckbox_states.at(FnLabel::kLocalClearShroud).activate);
     impl_->fake_buildings.Update(visible && impl_->hidden_units.enabled(),
                                  state.tech_epoch,
                                  state.ckbox_states.at(FnLabel::kLocalClearShroud).activate);
@@ -698,6 +703,7 @@ bool GameOverlay::Update(hook::ITrainer& trainer, State& state) {
     impl_->field.Clear();
     impl_->intents.Clear();
     impl_->fake_buildings.Clear();
+    impl_->disguises.Clear();
     impl_->Close();
     LOG_F(WARNING, "Game overlay closed: {}", error.what());
     return false;

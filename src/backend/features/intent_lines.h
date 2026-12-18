@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "backend/features/production_icon.h"
+#include "backend/features/disguise_badges.h"
 
 namespace yrpp {
 class DSurface;
@@ -109,7 +110,8 @@ void Paint(std::span<uint16_t> surface, int stride, View bounds, Point camera,
            bool rgb565, std::span<const Line> lines,
            std::span<const Marker> markers = {},
            std::span<const Point> badges = {},
-           std::span<const Bar> bars = {}) noexcept;
+           std::span<const Bar> bars = {},
+           std::span<const disguise::Badge> alerts = {}) noexcept;
 
 }  // namespace intent
 
@@ -120,7 +122,8 @@ class IntentLines {
   void Draw(yrpp::DSurface* surface,
             std::span<const intent::Marker> markers = {},
             std::span<const intent::Point> badges = {},
-            std::span<const intent::Bar> bars = {}) const noexcept;
+            std::span<const intent::Bar> bars = {},
+            std::span<const disguise::Badge> alerts = {}) const noexcept;
 
  private:
   uint64_t epoch_ = 0;

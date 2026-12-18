@@ -1,5 +1,6 @@
 #include "backend/features/overlay_canvas.h"
 #include "backend/features/overlay_menu.h"
+#include "backend/features/disguise_badges.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -131,7 +132,7 @@ struct Panel {
     Box(12, 9, 44, 27, kTeal);
     Text(L"MO", 12, 9, 44, 27, title, kInk, DT_CENTER);
     Text(L"战术面板", 67, 0, 88, 45, title, kText);
-    if (w >= 525) Text(L"7.40.0", 155, 1, 68, 44, small_font, kMuted);
+    if (w >= 525) Text(L"7.40.1", 155, 1, 68, 44, small_font, kMuted);
     if (w >= 670) {
       for (int i = -1; i <= 1; ++i)
         Box(w / 2 - 48, 22 + i * 4, 38, 1,
@@ -367,7 +368,38 @@ Masks GameMasks() {
           static_cast<uint16_t>(Drawing::RGB_To_Int(0, 0, 255))};
 }
 
+// Build each alert on its first sampling pass. The paint loop only blits
+// immutable 16-bit pixels and never creates a DC or selects a font.
+disguise::Label MakeAlert(std::wstring_view text, COLORREF face) {
+  disguise::Label label;
+  constexpr int w = disguise::Label::width, h = disguise::Label::height;
+  label.accent = static_cast<uint16_t>(((GetRValue(face) >> 3) << 11) |
+      ((GetGValue(face) >> 2) << 5) | (GetBValue(face) >> 3));
+  Panel panel;
+  if (const auto* pixels = panel.Begin(kRgb565, w, h)) {
+    panel.Box(0, 0, w, h, kInk);
+    panel.Box(2, 2, w - 4, h - 4, face);
+    panel.Text(text, 2, 0, w - 4, h, panel.title, RGB(9, 15, 22), DT_CENTER);
+    if (GdiFlush() && panel.ok) {
+      std::memcpy(label.pixels.data(), pixels, label.pixels.size() * sizeof(uint16_t));
+      return label;
+    }
+  }
+  // Retain a conspicuous warning even if the local font/DC is unavailable.
+  for (int y = 2; y < h - 2; ++y)
+    for (int x = 2; x < w - 2; ++x)
+      if (x < 23 || x >= 27 || y < 5 || (y >= 16 && y < 18) || y > 21)
+        label.pixels[y*w+x] = label.accent;
+  return label;
+}
+
 }  // namespace
+
+const disguise::Label& disguise::GetLabel(Role role) {
+  static const Label spy = MakeAlert(L"间谍", RGB(255, 231, 45));
+  static const Label other = MakeAlert(L"伪装", RGB(255, 171, 53));
+  return role == Role::Spy ? spy : other;
+}
 
 std::vector<uint16_t> OverlayCanvas::Rasterize(const OverlayFrame& frame,
                                                uint16_t red_mask,
