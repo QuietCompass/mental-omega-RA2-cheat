@@ -266,8 +266,8 @@ test('catalog grant/revoke and repeated selection over Win32 loopback', {
   const defaults = new Map((await next('get_state')).val.ckbox_states);
   assert.equal(defaults.has(40), false);
   assert.equal(defaults.get(38).activate, true);
-  for (const label of [43, 44, 45, 46]) {
-    const initial = label === 43;
+  for (const label of [43, 44, 45, 46, 47]) {
+    const initial = label === 43 || label === 44 || label === 47;
     assert.equal(defaults.get(label).activate, initial);
     for (const enabled of [!initial, initial]) {
       send({ type: 'checkbox', label, val: enabled });

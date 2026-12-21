@@ -2,6 +2,8 @@
 #include "backend/features/battlefield_pick.h"
 
 #include <algorithm>
+#include "backend/features/inspection_text.h"
+#include "base/logging.h"
 #include "base/macro.h"
 __YRTR_BEGIN_THIRD_PARTY_HEADERS
 #include "BuildingClass.h"
@@ -150,14 +152,49 @@ bool Post(Cell at, Identity expected) {
          order.Data.Target.Whom.m_RTTI == target.m_RTTI && EventClass::AddEvent(order);
 }
 
-sale::Result Observe(Identity expected, int start) {
+struct Sample {
+  Identity id;
+  int current = -1, queued = -1;
+};
+
+Sample Snapshot(Identity expected) {
   for (const auto* b : Live(*BuildingClass::Array)) {
     if (!b || b->UniqueID != expected.building || !Placed(b)) continue;
-    return sale::Observe(expected, Identify(*b, expected.epoch, expected.player),
-                         b->CurrentMission == Mission::Selling,
-                         Unsorted::CurrentFrame - start);
+    return {Identify(*b, expected.epoch, expected.player),
+            static_cast<int>(b->CurrentMission), static_cast<int>(b->QueuedMission)};
   }
-  return sale::Result::Lost;
+  return {};
+}
+
+const char* Stage(sale::Result result) {
+  using enum sale::Result;
+  switch (result) {
+    case Queued: return "mission_queued";
+    case Started: return "selling";
+    case Lost: return "target_changed";
+    case TimedOut: return "no_mission";
+    case QueueTimeout: return "queued_without_start";
+    case Interrupted: return "selling_stopped";
+    case StillSelling: return "still_selling";
+    default: return "queue_changed";
+  }
+}
+
+std::wstring Feedback(sale::Result result, sale::Local local, bool started) {
+  using enum sale::Result;
+  switch (result) {
+    case Queued: return L"建筑已排入出售任务，等待开始";
+    case Started: return L"建筑已开始出售";
+    case Lost: return started ? L"曾见出售，目标已离场或变化"
+                              : L"目标离场或变化，未确认出售";
+    case TimedOut:
+      return local == sale::Local::Pending ? L"出售超时，仍在本机队列"
+                                           : L"未见建筑执行出售，未重发";
+    case QueueTimeout: return L"曾排入出售任务，未见开始";
+    case Interrupted: return L"出售任务已结束，建筑仍在";
+    case StillSelling: return L"仍在出售中，未确认完成";
+    default: return {};
+  }
 }
 }  // namespace
 
@@ -186,6 +223,44 @@ void BuildingSale::Release(int x, int y) {
   click_.Release();
 }
 
+void BuildingSale::Poll(uint32_t epoch, uint32_t original) {
+  if (tracking_.empty()) return;
+  const auto id = tracking_.front().watch.id;
+  if (id.epoch != epoch || id.player != original || !Player(original)) {
+    Reset();
+    return;
+  }
+  const int frame = Unsorted::CurrentFrame;
+  if (frame == last_frame_) return;
+  last_frame_ = frame;
+  const auto& out = EventClass::OutList.get();
+  constexpr int selling = static_cast<int>(Mission::Selling);
+  for (auto it = tracking_.begin(); it != tracking_.end();) {
+    auto& item = *it;
+    auto& watch = item.watch;
+    // Leaving the local queue does not establish acceptance by the game.
+    const auto receipt = watch.receipt;
+    auto local = item.local;
+    if (local != sale::Local::Left && receipt.Valid()) {
+      local = receipt.Read(out.Head, out.Tail, out.Count, out.Timings[receipt.slot]);
+    }
+    const auto sample = Snapshot(watch.id);
+    const auto result = watch.Observe(sample.id, sample.current == selling,
+                                     sample.queued == selling, frame);
+    if (result != sale::Result::Waiting || local != item.local) {
+      LOG_F(INFO, "AI sale stage={} building={} submitted={} frame={} local={} current={} queued={}",
+            Stage(result), watch.id.building, watch.submitted, frame,
+            local == sale::Local::Left ? "left" : local == sale::Local::Pending ? "pending" : "unknown",
+            sample.current, sample.queued);
+    }
+    item.local = local;
+    auto message = Feedback(result, local, watch.started);
+    if (!message.empty()) report_ = item.name + L"  ·  " + message;
+    if (sale::Done(result)) it = tracking_.erase(it);
+    else ++it;
+  }
+}
+
 std::wstring BuildingSale::Tick(uint32_t epoch, uint32_t original, bool reveal,
                                Clock::time_point now) {
   if (!player_) return {};
@@ -197,34 +272,37 @@ std::wstring BuildingSale::Tick(uint32_t epoch, uint32_t original, bool reveal,
   }
   if (!Pending() && now < next_) return {};
   next_ = now + 45ms;
-  if (watch_) {
-    const auto observed = Observe(watch_, submitted_);
-    if (observed == sale::Result::Waiting) return {};
-    Cancel();
-    if (observed == sale::Result::Started) return L"AI 建筑已开始出售";
-    return observed == sale::Result::Lost ? L"目标已离场或变化，未确认出售"
-                                         : L"未观察到出售，未重发";
-  }
   if (!battlefield::PlainMap() || !Cooperative(player)) {
     Cancel();
     return L"操作模式或玩家关系已变化，已取消出售";
   }
   reveal_ = reveal;
   if (Pending()) {
-    const auto current = Inspect(release_, player, epoch_, reveal);
+    std::wstring name;
+    const auto current = Inspect(release_, player, epoch_, reveal, nullptr, &name);
     if (!click_.Confirm(current)) {
       const auto why = sale::Check(current);
       Cancel();
       return why == Reason::Allowed ? L"未锁定同一建筑，已取消出售" : Explain(why);
     }
+    const auto& out = EventClass::OutList.get();
+    const int slot = out.Tail;
+    const int frame = Unsorted::CurrentFrame;
+    const auto code = InspectionText(name.c_str(), name.size());
     if (!Post(release_, current.id)) {
+      LOG_F(WARNING, "AI sale stage=not_enqueued building={} type={} frame={}",
+            current.id.building, code, frame);
       Cancel();
-      return L"出售指令未能提交";
+      return L"出售指令未能进入本机队列";
     }
-    watch_ = current.id;
-    submitted_ = yrpp::Unsorted::CurrentFrame;
-    markers_.clear();
-    return L"已提交 AI 建筑出售指令  ·  等待游戏确认";
+    // Post validated the slot. Keep only the timestamp and stable object IDs.
+    sale::Receipt receipt{slot};
+    if (receipt.Valid()) receipt.timestamp = out.Timings[slot];
+    tracking_.push_back({{current.id, frame, receipt}, name});
+    LOG_F(INFO, "AI sale stage=local_queue building={} type={} submitted={} mode={}",
+          current.id.building, code, frame, SessionClass::IsMultiplayer() ? "MP" : "SP");
+    Cancel();
+    return name + L"  ·  已入本机队列，等待建筑响应";
   }
   if (Pressed()) return {};
   markers_.clear();

@@ -8,7 +8,14 @@
 #include "base/macro.h"
 __YRTR_BEGIN_THIRD_PARTY_HEADERS
 #include <objbase.h>
+#include "absl/container/flat_hash_set.h"
+#include "AircraftClass.h"
 #include "BuildingClass.h"
+#include "HouseClass.h"
+#include "HouseTypeClass.h"
+#include "InfantryClass.h"
+#include "UnitClass.h"
+#include "WeaponTypeClass.h"
 #include "CellClass.h"
 #include "TacticalClass.h"
 __YRTR_END_THIRD_PARTY_HEADERS
@@ -35,14 +42,14 @@ std::span<T* const> Live(const yrpp::DynamicVectorClass<T*>& list) {
 
 }  // namespace
 
-std::vector<size_t> decoy::FindTypes(std::span<const Definition> buildings) {
+std::vector<size_t> decoy::FindTypes(std::span<const Definition> types) {
   std::unordered_set<std::string> ids;
-  for (const auto& def : buildings)
+  for (const auto& def : types)
     if (!def.id.empty()) ids.insert(Key(def.id));
 
   std::vector<size_t> slots;
-  for (size_t i = 0; i < buildings.size(); ++i) {
-    const auto& def = buildings[i];
+  for (size_t i = 0; i < types.size(); ++i) {
+    const auto& def = types[i];
     const auto& value = def.map ? def.map : def.rule;
     if (!value || def.id.empty()) continue;
     const auto target = Key(*value);
@@ -59,52 +66,123 @@ void FakeBuildings::Clear() noexcept {
   slots_.clear();
   next_ = {};
   badges_.clear();
+  alerts_.clear();
 }
 
 void FakeBuildings::Update(bool enabled, uint64_t epoch, bool reveal) {
   if (epoch_ != epoch) Clear();
   if (!enabled || !epoch) {
     badges_.clear();
+    alerts_.clear();
     next_ = {};
     return;
   }
 
   const auto now = std::chrono::steady_clock::now();
-  if (now < next_) return;
+  if (reveal == reveal_ && now < next_) return;
+  reveal_ = reveal;
+  alerts_.clear();
   next_ = now + std::chrono::milliseconds(60);
   badges_.clear();
   const auto* view = yrpp::TacticalClass::Instance.get();
-  const auto types = Live(*yrpp::BuildingTypeClass::Array);
+  const auto types = Live(*yrpp::TechnoTypeClass::Array);
   if (!view || types.empty()) return;
   if (epoch_ != epoch || type_count_ != types.size()) {
     slots_ = decoy::ReadTypes();
     epoch_ = epoch;
     type_count_ = types.size();
   }
-  if (slots_.empty()) return;
+  absl::flat_hash_set<const yrpp::TechnoTypeClass*> fakes;
+  for (size_t i : slots_)
+    if (i < types.size() && types[i]) fakes.insert(types[i]);
 
-  // Resolve indices against this tick's live array before reading the type.
-  // The draw pass only sees world pixels, never a building or type pointer.
+  const auto houses = Live(*yrpp::HouseClass::Array);
+  const auto countries = Live(*yrpp::HouseTypeClass::Array);
+  const auto* player = yrpp::HouseClass::CurrentPlayer.get();
+  absl::flat_hash_set<const yrpp::HouseClass*> enemies, hazards;
+  if (player && std::ranges::contains(houses, player) && player->Type &&
+      std::ranges::contains(countries, player->Type) && !player->IsObserver()) {
+    for (auto* h : houses) {
+      if (!h || h == player || !h->Type || !std::ranges::contains(countries, h->Type) ||
+          h->IsObserver() || player->IsAlliedWith(h)) continue;
+      hazards.insert(h);
+      if (!h->IsNeutral()) enemies.insert(h);
+    }
+  }
+  const auto visible = [reveal](const yrpp::TechnoClass* obj) {
+    if (reveal) return true;
+    auto* cell = obj->GetCell();
+    return cell && !cell->IsShrouded() && !cell->IsFogged();
+  };
+  const auto project = [view](const yrpp::CoordStruct& coord) {
+    yrpp::Point2D p{};
+    view->CoordsToClient(coord, &p);
+    return intent::Point{p.X + view->TacticalPos.X, p.Y + view->TacticalPos.Y};
+  };
+  const auto mark = [&](intent::Point p, int lift) {
+    p.y -= lift;
+    if (!std::ranges::contains(badges_, p)) badges_.push_back(p);
+  };
+  const auto warn = [&](intent::Point p, disguise::Role role) {
+    alerts_.push_back({p.x, p.y, &disguise::GetLabel(role)});
+  };
+
+  // A selectable camouflaged emplacement is distinct from an area mine.
+  // Classify by loaded type so firing cannot make its marker flicker.
+  const auto weapons = Live(*yrpp::WeaponTypeClass::Array);
+  absl::flat_hash_set<const yrpp::BuildingTypeClass*> traps, pillboxes;
+  for (const auto* t : Live(*yrpp::BuildingTypeClass::Array)) {
+    if (!t || !t->Cloakable) continue;
+    if (decoy::Pillbox({t->Cloakable, t->RadarInvisible, t->Selectable,
+                        t->Insignificant, t->BaseNormal, t->IsBaseDefense})) {
+      pillboxes.insert(t);
+      continue;
+    }
+    if (!t->Insignificant || t->Selectable || t->BaseNormal) continue;
+    for (int i = 0; i < std::clamp(t->WeaponCount, 2, int(t->MaxWeapons)); ++i) {
+      const auto* w = t->GetWeapon(i, false).WeaponType;
+      if (!w || !std::ranges::contains(weapons, w)) continue;
+      if (decoy::Trap({t->Cloakable, t->Insignificant, t->Selectable, t->BaseNormal,
+                       t->IsBaseDefense, t->SensorArray, w->AreaFire,
+                       w->NeverUse || w->Camera, w->Damage, w->Range})) {
+        traps.insert(t);
+        break;
+      }
+    }
+  }
   for (const auto* b : Live(*yrpp::BuildingClass::Array)) {
     if (!b || !b->Type || !b->IsOnMap || !b->IsAlive || b->InLimbo ||
         b->Health <= 0 || b->IsSinking || b->IsCrashing) continue;
-    if (!std::ranges::any_of(slots_, [&](size_t index) {
-          return index < types.size() && types[index] == b->Type;
-        }) || b->Type->InvisibleInGame) continue;
-    if (!reveal) {
-      auto* cell = b->GetCell();
-      if (!cell || cell->IsShrouded() || cell->IsFogged()) continue;
-    }
+    const bool fake = fakes.contains(b->Type);
+    const bool trap = traps.contains(b->Type) && hazards.contains(b->Owner);
+    const bool pillbox = pillboxes.contains(b->Type) && enemies.contains(b->Owner);
+    if ((!fake && !trap && !pillbox) || b->Type->InvisibleInGame || !visible(b)) continue;
     auto center = b->GetCenterCoords();
-    // Project the footprint center at ground level. Height is in art levels,
-    // approximately 15 screen pixels each on the MO tactical surface.
     center.Z = b->Location.Z;
-    yrpp::Point2D p{};
-    view->CoordsToClient(center, &p);
-    const int lift = 12 + 15 * std::clamp(b->Type->Height, 1, 20);
-    const intent::Point roof{p.X + view->TacticalPos.X,
-                             p.Y + view->TacticalPos.Y - lift};
-    if (!std::ranges::contains(badges_, roof)) badges_.push_back(roof);
+    const auto p = project(center);
+    if (fake) mark(p, 12 + 15 * std::clamp(b->Type->Height, 1, 20));
+    if (trap) warn(p, disguise::Role::Trap);
+    if (pillbox && !fake) warn(p, disguise::Role::Pillbox);
+  }
+
+  const auto unit_types = Live(*yrpp::UnitTypeClass::Array);
+  const auto mobile = [&](const auto* u, bool vehicle) {
+    if (!u || !u->Type || !u->IsAlive || u->Health <= 0 || u->InLimbo ||
+        u->Transporter || u->IsSinking || u->IsCrashing || u->BeingWarpedOut ||
+        u->WarpingOut) return;
+    const bool fake = fakes.contains(u->Type);
+    const bool tunnel = vehicle && !u->IsOnMap && enemies.contains(u->Owner) &&
+        std::ranges::contains(unit_types, static_cast<const yrpp::TechnoTypeClass*>(u->Type)) &&
+        u->InWhichLayer() == yrpp::Layer::Underground;
+    if ((!fake && !tunnel) || (!u->IsOnMap && !tunnel) || !visible(u)) return;
+    const auto p = project(u->GetRenderCoords());
+    if (fake) mark(p, 26);
+    else if (tunnel) warn(p, disguise::Role::Tunnel);
+  };
+  for (const auto* u : Live(*yrpp::UnitClass::Array)) mobile(u, true);
+  if (!fakes.empty()) {
+    for (const auto* u : Live(*yrpp::InfantryClass::Array)) mobile(u, false);
+    for (const auto* u : Live(*yrpp::AircraftClass::Array)) mobile(u, false);
   }
 }
 

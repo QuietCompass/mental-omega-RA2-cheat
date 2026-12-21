@@ -301,6 +301,14 @@ if (-not $backendSession.Contains("type: 'control_house'") -or
 
 foreach ($requiredGarrisonRepairGuard in @(
     'kHpGarrisonRepairOwner',
+    'kHpGarrisonRepairCursor',
+    'object->GetOwningHouse()',
+    'object->CanBeRepaired()',
+    'object->WhatAmI() != yrpp::AbstractType::Building',
+    'type->ClickRepairable',
+    'type->Repairable',
+    'building->IsStrange()',
+    'Contains(*yrpp::InfantryClass::Array, occupant)',
     'owner->IsNeutral()',
     'building->Occupants',
     'occupant->Owner == current',
@@ -320,6 +328,7 @@ foreach ($forbiddenGarrisonRepairMutation in @(
   }
 }
 foreach ($ownerAssignment in @(
+    'type->(?:ClickRepairable|Repairable)\s*=(?!=)',
     'building->Owner\s*=(?!=)',
     'occupant->Owner\s*=(?!=)')) {
   if ([regex]::IsMatch($garrisonRepair, $ownerAssignment)) {
@@ -338,6 +347,15 @@ foreach ($requiredProxyGuard in @(
     'kHpProxyMegaMissionCall',
     'kHpProxyTargetEventHouse',
     'kHpProxyUnitCellActionHouse01',
+    'kHpProxyObjectCursor',
+    'kHpProxyCellCursor',
+    'EnemyComputer(first->Owner)',
+    'house->IsHumanPlayer',
+    'house->LostConnection',
+    'u->Owner == first->Owner',
+    'proxy::Resolve(',
+    'MouseOverCell(cell, fog, ignore_force)',
+    'MouseOverObject(target, ignore_force)',
     'kUnitActionHouseHooks',
     'RestoreAll')) {
   if (-not $unitProxyControl.Contains($requiredProxyGuard)) {
@@ -349,6 +367,10 @@ foreach ($forbiddenProxyMutation in @(
     'SetOwningHouse',
     'QueueMission',
     'ForceMission',
+    'EventClass::AddEvent(',
+    'PostMove(',
+    'CellClickedAction(',
+    'ObjectClickedAction(',
     'SetRepairState',
     'IsBeingRepaired =',
     'Health =',
@@ -595,12 +617,31 @@ if (!$overlay.Contains('fake_buildings.Update(visible && impl_->hidden_units.ena
     $fakeBuildings -match 'HookJump|HookCall|WriteMemory|AddEvent\(|SetTarget\(|SetDestination\(|SetOwningHouse|->Select\(|->(Disguise|Owner|Type|IsAlive|Health|Location|CloakState)\s*=(?!=)') {
   throw 'Fake-building badges must follow hidden display and only paint local pixels.'
 }
-Write-Output '[OK] FakeOf building markers share hidden display and the existing battlefield layer.'
+if (!$fakeBuildings.Contains('Live(*yrpp::TechnoTypeClass::Array)') -or
+    !$fakeBuildings.Contains('Live(*yrpp::AircraftClass::Array)') -or
+    !$fakeBuildings.Contains('Live(*yrpp::InfantryClass::Array)') -or
+    !$fakeBuildings.Contains('Live(*yrpp::UnitClass::Array)') -or
+    !$fakeBuildings.Contains('decoy::Pillbox(') -or
+    !$fakeBuildings.Contains('pillboxes.contains(b->Type) && enemies.contains(b->Owner)') -or
+    !$fakeBuildings.Contains('disguise::Role::Pillbox') -or
+    !$fakeBuildings.Contains('decoy::Trap(') -or !$fakeBuildings.Contains('Layer::Underground') -or
+    !$overlay.Contains('impl_->fake_buildings.Alerts()') -or
+    !$overlay.Contains('impl_->intents.Forecast()') -or !$overlay.Contains('impl_->intents.Alerts()') -or
+    !$intent.Contains('ForecastLandings(') -or !$intent.Contains('event->NextEvent') -or
+    !$intent.Contains('!t->Enabled || t->Destroyed || t->OccuredEvents') -or
+    !$intent.Contains('at_sea(team)') -or !$intent.Contains('enemies.contains(owner)') -or
+    !$intent.Contains('intent::LandingWaypoint(') -or !$intent.Contains('intent::LandingSeconds(') -or
+    !$intent.Contains('role.bomb |= ground && effect->IvanBomb') -or
+    !$intent.Contains('role.parasite |= ground && effect->Parasite') -or
+    $intent -match '->(FireActions|CreateTeam|GetHouse|ResetTimers|DestroyAllInstances)\(|->(Timer|Enabled|OccuredEvents|Destroyed)\s*=(?!=)') {
+  throw 'Keep mobile decoys, traps and timed enemy landings on read-only tactical layers.'
+}
+Write-Output '[OK] FakeOf markers, hazards and timed landings share the existing battlefield layer.'
 
 $disguises = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\disguise_badges.cc') -Raw -Encoding UTF8
 $alertTypes = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\disguise_badges.h') -Raw -Encoding UTF8
 if (!$overlay.Contains('disguises.Update(visible && impl_->hidden_units.enabled()') -or
-    !$overlay.Contains('self->disguises.Items()') -or
+    !$overlay.Contains('impl_->disguises.Items()') -or !$overlay.Contains('self->alerts)') -or
     !$disguises.Contains('Live(*yrpp::InfantryClass::Array)') -or
     !$disguises.Contains('Live(*yrpp::InfantryTypeClass::Array)') -or
     !$disguises.Contains('enemies.contains(u->Owner)') -or
@@ -625,9 +666,28 @@ if (($intent + $intentRules) -match '(?:->|\.)\s*(?:ID|UIName|Name)\b|\bSiegeTyp
     !$intent.Contains('effects_.contains(effect)') -or
     !$intent.Contains('GroundRoles roles(valid)') -or
     !$intent.Contains('intent::SiegeSlotMatches(') -or
+    !$intent.Contains('role.slots.Add(i,') -or !$intent.Contains('item->NeverUse') -or
+    !$intent.Contains('item->Camera') -or !$intent.Contains('shot->AA') -or
+    !$intent.Contains('!item->AreaFire') -or !$intent.Contains('spawn->MissileSpawn') -or
+    !$intent.Contains('if (!slots.mask) target = nullptr;') -or
+    !$intent.Contains('item.slots.Attacks(') -or !$intentRules.Contains('!Offensive(w)') -or
+    $intent -match 'std::max\([^,]*range,\s*item->Range\)' -or
     !$intentRules.Contains('unit.range > kLongRange')) {
   throw 'Siege classification must use current scenario data without name or ID lookups.'
 }
+$crates = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\crate_display.cc') -Raw -Encoding UTF8
+$crateTypes = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\crate_display.h') -Raw -Encoding UTF8
+if ($enumByName['CrateDisplay'] -ne 47 -or !$defaultByName['CrateDisplay'] -or
+    !$menu.Contains('FnLabel::kCrateDisplay, Action::Toggle') -or
+    !$trainerSource.Contains('case FnLabel::kCrateDisplay:') -or
+    !$overlay.Contains('impl_->crates.Update(visible &&') -or !$overlay.Contains('impl_->crates.Items()') -or
+    !$crates.Contains('map->Crates') -or !$crates.Contains('cell->OverlayData') -or
+    !$crates.Contains('type->Crate') -or !$crates.Contains('SessionClass::IsCampaign()') -or
+    !$crates.Contains('Kind::Random') -or !$crateTypes.Contains('cursor_ + 4096') -or
+    ($crates + $crateTypes) -match 'HookJump|HookCall|WriteMemory|AddEvent\(|CollectCrate\(|CreateCrate\(|RandomRanged\(|RandomDouble\(|->(OverlayData|OverlayTypeIndex|CrateTimer|Location|Owner|Health)\s*=(?!=)') {
+  throw 'Crate labels must use the read-only live overlay, preserve random outcomes and default on.'
+}
+Write-Output '[OK] Fixed crate rewards and unresolved draws use a separate default-on display.'
 if ($enumByName['EnemyIntentLines'] -ne 43 -or
     !$defaultByName.ContainsKey('EnemyIntentLines') -or !$defaultByName['EnemyIntentLines'] -or
     !$defaultByName['HiddenUnitDisplay'] -or !$overlay.Contains('self->intents.Draw(') -or
@@ -657,7 +717,7 @@ $routing = Get-Content -Raw -Encoding UTF8 -LiteralPath (
   Join-Path $repoRoot 'src\backend\features\retreat_plan.cc')
 $spin = Get-Content -Raw -Encoding UTF8 -LiteralPath (
   Join-Path $repoRoot 'src\backend\features\tank_spin.cc')
-if ($enumByName['AutoRetreat'] -ne 44 -or $defaultByName['AutoRetreat'] -or
+if ($enumByName['AutoRetreat'] -ne 44 -or !$defaultByName['AutoRetreat'] -or
     !$retreat.Contains('player->UniqueID != original_house') -or
     !$retreat.Contains('u->Owner != player') -or !$retreat.Contains('Pending(u)') -or
     !$retreat.Contains('rules->ConditionRed') -or !$retreat.Contains('rules->ConditionYellow') -or
@@ -746,15 +806,24 @@ if ($enumByName['AutoClear'] -ne 46 -or $defaultByName['AutoClear'] -or
   throw 'Clearing requires a captured own group, object guards and native orders only.'
 }
 Write-Output '[OK] Continuous clearing, independent takeover and guarded civilian objects.'
-Write-Output '[OK] Eleven action hotkeys, three tab hotkeys, 18 click-only actions, native square and coast movement.'
+Write-Output '[OK] Eleven action hotkeys, three tab hotkeys, 19 click-only actions, native square and coast movement.'
 
 
+$overlayModel = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\overlay_model.h') -Raw -Encoding UTF8
+if (!$overlayModel.Contains('bool red = true;')) { throw 'Red health markers should start enabled' }
 $field = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\field_assist.cc') -Raw -Encoding UTF8
 $pattern = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\pattern_plan.cc') -Raw -Encoding UTF8
 if (!$field.Contains('source->Owner != player') -or
     !$field.Contains('source->ObjectClickedAction(Action::Enter') -or
     !$field.Contains('u->Passengers.GetTotalSize()') -or
     !$field.Contains('unit.CellClickedAction(Action::Harvest') -or
+    !$field.Contains('activity::MinerAvailable(*u, plans)') -or
+    !$field.Contains('u->Tiberium.GetTotalAmount()') -or
+    !$field.Contains('unit.MouseOverCell(&dest, false, false) == Action::Harvest') -or
+    !$field.Contains('unit.IsInSameZoneAsCoords') -or
+    !$field.Contains('survey.Step(frame,') -or
+    !$field.Contains('state.TakeOver()') -or
+    !$field.Contains('ore_.Reset()') -or
     !$field.Contains('support::LowHealth(') -or
     !$field.Contains('b->Owner != f->Owner') -or
     !$field.Contains('b->Factory == f') -or
@@ -763,6 +832,26 @@ if (!$field.Contains('source->Owner != player') -or
     ($field + $pattern) -match 'SetDestination\(|SetTarget\(|WriteMemory|AddPassenger\(|EnterAsPassenger\(|SetOwningHouse|ForceMission|QueueMission|HookJump|HookCall|->(Owner|CurrentMission|Health|Production|Destination|Target|IsSelected)\s*=(?!=)' -or
     $pattern -match 'yrpp::|EventClass|SendInput') {
   throw 'Local field tools require validated player actions, read-only factory sampling and offline pattern generation.'
+}
+$transport = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\transport_plan.cc') -Raw -Encoding UTF8
+$supportPlan = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\support_plan.h') -Raw -Encoding UTF8
+if (!$field.Contains('current_objects.contains(entry)') -or
+    !$field.Contains('entry = entry->NextObject') -or
+    !$field.Contains('seat.aboard.push_back(kind(type))') -or
+    !$field.Contains('p.size, distance, p.kind') -or
+    !$field.Contains('source->MouseOverObject(target, true) != Action::Enter') -or
+    !$supportPlan.Contains('if (!garrison)') -or !$supportPlan.Contains('return PlanTransport(') -or
+    !$transport.Contains('std::ranges::count(seat.aboard, c.kind)') -or
+    !$transport.Contains('seat.space -= size') -or
+    $transport -match 'yrpp::|EventClass|MouseOverObject|ObjectClickedAction|HookCall|HookJump|WriteMemory|\.ini\b' -or
+    $field -match '->(NextObject|Transporter|Passengers\.(FirstPassenger|NumPassengers))\s*=(?!=)|RemoveFirstPassenger\(') {
+  throw 'Balanced transport must use checked, read-only cargo and native-compatible orders.'
+}
+Write-Output '[OK] Proportional transport uses current passenger kinds and preloaded cargo without changing garrison rules.'
+
+if (!$retreat.Contains('else pressure->UseCache();') -or
+    !$routing.Contains('slot.key != key') -or !$routing.Contains('cache_.clear();')) {
+  throw 'Share same-tick danger scores only after the first retreat, validating full cell keys.'
 }
 if (!$retreat.Contains('u->Deselect()') -or !$retreat.Contains('u->Group = -1') -or
     $retreat.IndexOf('if (!accepted) continue;') -lt 0 -or
@@ -794,6 +883,10 @@ if (!$formationKeys.Contains("mode_ == Formation::Coast && key == 'B'") -or
     !$sale.Contains('cell->AttachedTag') -or !$sale.Contains('b->Type->Unsellable') -or
     !$sale.Contains('!b->AI_Sellable') -or !$sale.Contains('click_.Confirm(current)') -or
     !$sale.Contains('EventType::SELL,') -or !$sale.Contains('Mission::Selling') -or
+    !$overlay.Contains('sale.Poll(epoch, state.house_control.original_house_id)') -or
+    !$overlay.Contains('sale.TakeReport()') -or !$overlay.Contains('sale.Reset()') -or
+    !$sale.Contains('AI sale stage=local_queue') -or !$sale.Contains('watch.Observe(') -or
+    !$salePlan.Contains('Result::QueueTimeout') -or !$salePlan.Contains('Result::Interrupted') -or
     ([regex]::Matches($sale, 'EventClass::AddEvent\(')).Count -ne 1 -or
     $salePlan -match 'yrpp::|EventClass' -or
     ($sale + $salePlan) -match 'HookJump|HookCall|WriteMemory|SetOwningHouse|->Sell\(|SellBack\(|QueueMission|ForceMission|SELLCELL|Fire_Sale|CurrentPlayer\s*=(?!=)|->(IsHumanPlayer|AI_Sellable|Owner|CurrentMission|Health|Production|Money|Credits)\s*=(?!=)') {
@@ -833,8 +926,8 @@ $productVersions = @(
 if (@($productVersions | Select-Object -Unique).Count -ne 1) {
   throw "Product versions differ: $($productVersions -join ', ')"
 }
-if ($productVersions[0] -ne '7.40.1') {
-  throw "Unexpected product version: $($productVersions[0]); expected 7.40.1"
+if ($productVersions[0] -ne '7.40.11') {
+  throw "Unexpected product version: $($productVersions[0]); expected 7.40.11"
 }
 foreach ($placeholder in @(
     '@PROJECT_VERSION_MAJOR@',

@@ -43,8 +43,12 @@ class Pressure {
  public:
   void Add(Cell position, int radius);
   int At(Cell position) const;
+  void UseCache();
 
  private:
+  int Raw(Cell position) const;
+  struct Entry { int key = -1, value = 0; };
+  mutable std::vector<Entry> cache_;
   struct Source { Cell center; int radius; };
   static constexpr int kSide = 32;
   std::vector<std::vector<Source>> bins_{kSide * kSide};

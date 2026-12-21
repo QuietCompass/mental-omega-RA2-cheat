@@ -6,10 +6,21 @@ class MemoryAPI;
 
 namespace yrtr::backend::features {
 
-// Extends only the local repair-mode ownership lookup. A neutral building
-// occupied by CurrentPlayer's infantry is presented to the native UI as
-// locally controlled, after which the game emits its ordinary REPAIR event.
-// The building and its occupants keep their real owners at all times.
+namespace garrison {
+// The two UI queries may run separately. Neither keeps a target or a
+// passenger pointer, and the second one must recheck the current garrison.
+struct CursorFacts {
+  bool occupied_by_player, click_repairable, repairable, strange;
+  int health, strength;
+};
+constexpr bool OfferWrench(CursorFacts f) {
+  return f.occupied_by_player && !f.click_repairable && f.repairable &&
+         !f.strange && f.health > 0 && f.health < f.strength;
+}
+}  // namespace garrison
+
+// Only affects the local wrench cursor. The native click, REPAIR event,
+// cost and actual repair remain under the game's control.
 class GarrisonedBuildingRepair {
  public:
   explicit GarrisonedBuildingRepair(hook::MemoryAPI* memory);

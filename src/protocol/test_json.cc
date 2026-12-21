@@ -141,7 +141,10 @@ int main() {
            static_cast<int>(FnLabel::kInvalid));
 
   State original = MakeDefaultState();
-  CHECK_EQ(original.ckbox_states.size(), 14);
+  CHECK_EQ(original.ckbox_states.size(), 15);
+  CHECK_EQ(static_cast<int>(FnLabel::kCrateDisplay), 47);
+  CHECK(StrToFnLabel(StrFnLabel(FnLabel::kCrateDisplay)) == FnLabel::kCrateDisplay);
+  CHECK(original.ckbox_states.at(FnLabel::kCrateDisplay).activate);
   CHECK_EQ(original.clearing_count, 0u);
   CHECK_EQ(original.spinning_count, 0u);
   CHECK_EQ(static_cast<int>(FnLabel::kAutoClear), 46);
@@ -149,7 +152,7 @@ int main() {
   CHECK_EQ(static_cast<int>(FnLabel::kTankSpin), 45);
   for (const auto label : {FnLabel::kAutoRetreat, FnLabel::kTankSpin, FnLabel::kAutoClear}) {
     CHECK(StrToFnLabel(StrFnLabel(label)) == label);
-    CHECK(!original.ckbox_states.at(label).activate);
+    CHECK_EQ(original.ckbox_states.at(label).activate, label == FnLabel::kAutoRetreat);
   }
   CHECK(original.ckbox_states.at(FnLabel::kEnemyIntentLines).activate);
   CHECK(original.ckbox_states.at(FnLabel::kBuildEveryWhere).activate);
@@ -306,6 +309,10 @@ int main() {
            kHpLocalSelectAllUnitsRectangle.size);
   CHECK_EQ(kHpGarrisonRepairOwner.ExpectedBytes().size(),
            kHpGarrisonRepairOwner.size);
+  CHECK_EQ(kHpGarrisonRepairCursor.ExpectedBytes().size(),
+           kHpGarrisonRepairCursor.size);
+  CHECK_LE(GetJumpBack(kHpGarrisonRepairOwner), kHpProxyCursorCandidateHouse.address);
+  CHECK_LE(GetJumpBack(kHpProxyCursorCandidateHouse), kHpGarrisonRepairCursor.address);
   constexpr std::array proxy_hooks = {
       kHpProxySelectedGroupHouse,
       kHpProxyClickCandidateHouse,

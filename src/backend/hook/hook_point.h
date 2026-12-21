@@ -313,22 +313,33 @@ static constexpr HookPoint kHpLocalSelectAllUnitsRectangle = {
     0x004AC2D9, kBytesLocalSelectAllUnitsRectangle.size(),
     kBytesLocalSelectAllUnitsRectangle.data()};
 
-// DisplayClass::DecideAction's repair-mode path has already verified that the
-// hovered object is a BuildingClass. This is its second GetOwningHouse call,
-// immediately before the local-control predicate. The replacement may return
-// CurrentPlayer only for a neutral building containing CurrentPlayer-owned
-// infantry; the subsequent CanBeRepaired/IsStrange checks and native REPAIR
-// event remain untouched.
+// DisplayClass::DecideAction, RepairMode only. The second owner lookup
+// precedes the unchanged control check. The subsequent virtual query
+// returns AL to the repair / NoRepair branch. Neither site is in SellMode.
 inline constexpr std::array<uint8_t, 5> kBytesGarrisonRepairOwner = {
-    0x8B, 0xCE, 0xFF, 0x52, 0x3C};
+    0x8B, 0xCE, 0xFF, 0x50, 0x3C};
 static constexpr HookPoint kHpGarrisonRepairOwner = {
-    0x006929DE, kBytesGarrisonRepairOwner.size(),
+    0x006927E7, kBytesGarrisonRepairOwner.size(),
     kBytesGarrisonRepairOwner.data()};
+inline constexpr std::array<uint8_t, 6> kBytesGarrisonRepairCursor = {
+    0xFF, 0x92, 0x94, 0x00, 0x00, 0x00};
+static constexpr HookPoint kHpGarrisonRepairCursor = {
+    0x006927FB, kBytesGarrisonRepairCursor.size(),
+    kBytesGarrisonRepairCursor.data()};
 
 // Experimental unit proxy control stays inside local selection/action input
 // and the caller-side construction of native battlefield events. None of
 // these hooks replaces HouseClass::IsControlledByCurrentPlayer globally or
 // writes HouseClass::CurrentPlayer.
+// DisplayClass::DecideAction, selected representative, object / cell cursor.
+inline constexpr std::array<uint8_t, 5> kBytesProxyObjectCursor = {
+    0x8B, 0xC8, 0xFF, 0x52, 0x74};
+inline constexpr std::array<uint8_t, 5> kBytesProxyCellCursor = {
+    0x8B, 0xC8, 0xFF, 0x52, 0x70};
+static constexpr HookPoint kHpProxyObjectCursor = {
+    0x0069263E, kBytesProxyObjectCursor.size(), kBytesProxyObjectCursor.data()};
+static constexpr HookPoint kHpProxyCellCursor = {
+    0x00692664, kBytesProxyCellCursor.size(), kBytesProxyCellCursor.data()};
 inline constexpr std::array<uint8_t, 5> kBytesProxySelectedGroupHouse = {
     0xE8, 0x9B, 0xF9, 0x05, 0x00};
 inline constexpr std::array<uint8_t, 5> kBytesProxyClickCandidateHouse = {

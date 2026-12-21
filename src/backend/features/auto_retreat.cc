@@ -259,6 +259,7 @@ void AutoRetreat::Update(uint32_t epoch, uint32_t original_house) {
                         limits)) continue;
       if (!Lookup(pos)) continue;
       if (!pressure) SamplePressure(player, pressure.emplace());
+      else pressure->UseCache();  // Only a second retreat in this update pays for the cache.
       const SafeBoard board(u, t, reserved_);
       if (!providers) providers = Providers(player);
       std::vector<retreat::Service> services;

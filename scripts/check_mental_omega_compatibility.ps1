@@ -126,7 +126,10 @@ $hooks = @(
   @{ Name='LocalTechRecheckCameos'; Address=0x006A7D33; Hex='E8 C8 28 00 00' },
   @{ Name='LocalTechPreventUnlockedCameoRemoval'; Address=0x006AA7B6; Hex='8B 44 24 2C 39 38' },
   @{ Name='SingleplayerTechFactorySearch'; Address=0x005F79A3; Hex='E8 C8 FE EF FF' },
-  @{ Name='GarrisonRepairOwner'; Address=0x006929DE; Hex='8B CE FF 52 3C' },
+  @{ Name='GarrisonRepairOwner'; Address=0x006927E7; Hex='8B CE FF 50 3C' },
+  @{ Name='GarrisonRepairCursor'; Address=0x006927FB; Hex='FF 92 94 00 00 00' },
+  @{ Name='ProxyObjectCursor'; Address=0x0069263E; Hex='8B C8 FF 52 74' },
+  @{ Name='ProxyCellCursor'; Address=0x00692664; Hex='8B C8 FF 52 70' },
   @{ Name='ProxySelectedGroupHouse'; Address=0x004ABD50; Hex='E8 9B F9 05 00' },
   @{ Name='ProxyClickCandidateHouse'; Address=0x004ABE2A; Hex='E8 C1 F8 05 00' },
   @{ Name='ProxyEligibilityCandidateHouse'; Address=0x004AC2BE; Hex='E8 2D F4 05 00' },
@@ -167,6 +170,11 @@ $hooks = @(
 )
 
 $functionInvariants = @(
+  @{ Name='RepairModeBranch'; Address=0x006927CD; Hex='A0 98 09 88 00 84 C0 74 3F' },
+  @{ Name='RepairCursorResult'; Address=0x00692801; Hex='84 C0 C7 44 24 10 0A 00 00 00 75 08 C7 44 24 10 0F 00 00 00' },
+  @{ Name='SellModeOwnerUnmodified'; Address=0x006929DE; Hex='8B CE FF 52 3C' },
+  @{ Name='ProxyObjectQuery'; Address=0x00692634; Hex='E8 97 2D EA FF 8B 10 6A 00 56' },
+  @{ Name='ProxyCellQuery'; Address=0x00692655; Hex='E8 76 2D EA FF 8B 4C 24 2C 8B 10 6A 00 51 56' },
   @{ Name='TacticalLeftUp'; Address=0x00693276; Hex='8B 54 24 30 50 8D 44 24 10 52 8D 4C 24 24 50 51 B9 E8 F7 87 00' },
   @{ Name='TacticalPress'; Address=0x004AC345; Hex='C6 81 D0 11 00 00 01 8B 10 89 91 D4 11 00 00' },
   @{ Name='TacticalReleaseCleanup'; Address=0x004AC2A0; Hex='5F 5E 5D 5B 83 C4 7C C2 14 00' },

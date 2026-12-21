@@ -113,18 +113,20 @@ void PaintAlerts(const Painter& painter, Point camera, bool rgb565,
                  std::span<const disguise::Badge> alerts) noexcept {
   if (alerts.empty()) return;
   using Label = disguise::Label;
-  constexpr int w = Label::width, h = Label::height;
+  constexpr int h = Label::height;
   struct Plate { int x, y; const Label* label; };
   std::array<Plate, 64> plates;
   int used = 0;
   const auto flush = [&] {
     for (int i = 0; i < used; ++i) {
       const auto& plate = plates[i];
+      const int w = plate.label->Width();
+      const int inset = (Label::width - w) / 2;
       for (int row = 0; row < h; ++row) {
         const int cut = std::max(0, 3 - std::min(row, h - row - 1));
         for (int col = cut; col < w - cut; ++col)
           painter.Dot(plate.x + col, plate.y + row,
-                      AlertColor(plate.label->pixels[row*w + col], rgb565));
+                      AlertColor(plate.label->pixels[row*Label::width + inset + col], rgb565));
       }
     }
     used = 0;
@@ -132,28 +134,51 @@ void PaintAlerts(const Painter& painter, Point camera, bool rgb565,
   for (const auto& alert : alerts) {
     const int64_t sx = int64_t(alert.x) - camera.x + painter.left;
     const int64_t sy = int64_t(alert.y) - camera.y + painter.top;
-    if (!alert.label || sx < painter.left || sx > painter.right ||
-        sy < painter.top || sy > painter.bottom) continue;
-    const int x = static_cast<int>(sx), y = static_cast<int>(sy);
+    if (!alert.label) continue;
+    const bool outside = sx < painter.left || sx > painter.right ||
+                         sy < painter.top || sy > painter.bottom;
+    if (outside && !alert.label->countdown) continue;
+    const int x = static_cast<int>(std::clamp<int64_t>(sx, painter.left, painter.right));
+    const int y = static_cast<int>(std::clamp<int64_t>(sy, painter.top, painter.bottom));
     const uint16_t color = AlertColor(alert.label->accent, rgb565);
-    for (int side : {-1, 1}) {
-      for (int dy = -5; dy <= 5; ++dy) {
-        for (int i = -1; i <= 3; ++i) {
-          const bool edge = i == -1 || i == 3 || std::abs(dy) == 5;
-          painter.Dot(x + side * (9 + std::abs(dy)*2/3 + i), y - 2 + dy,
-                      edge ? painter.shadow : color);
+    if (alert.label->compact) {
+      // A mine field can contain dozens of adjacent cells.
+      for (int row = 0; row <= 17; ++row) {
+        const int half = row * 3 / 5;
+        for (int dx = -half; dx <= half; ++dx) {
+          const bool mark = std::abs(dx) <= 1 &&
+              ((row >= 5 && row <= 10) || row == 12 || row == 13);
+          painter.Dot(x + dx, y + row - 10, mark || row == 17 ||
+                      std::abs(dx) == half ? painter.shadow : color);
+        }
+      }
+      continue;
+    }
+    const int w = alert.label->Width();
+    const bool crate = alert.label->crate;
+    if (!crate) {
+      for (int side : {-1, 1}) {
+        for (int dy = -5; dy <= 5; ++dy) {
+          for (int i = -1; i <= 3; ++i) {
+            const bool edge = i == -1 || i == 3 || std::abs(dy) == 5;
+            painter.Dot(x + side * (9 + std::abs(dy)*2/3 + i), y - 2 + dy,
+                        edge ? painter.shadow : color);
+          }
         }
       }
     }
 
-    // Prefer a short pointer above the head, below it at the top of the view.
-    // If several infantry share a cell, stagger their plates horizontally.
+    // Crates sit closer to the ground than infantry. Stagger nearby plates
+    // using each label's own width and keep the pointer on the source.
     const auto left = [&](int dx) {
       return std::clamp(x - w/2 + dx, painter.left,
                         std::max(painter.left, painter.right - w + 1));
     };
-    const bool below = y - 66 < painter.top;
-    const int top = below ? y + 16 : y - 66;
+    const int lift = crate ? 48 : 66;
+    const bool below = y - lift < painter.top;
+    const int top = outside ? std::clamp(y - h/2, painter.top + 11,
+        std::max(painter.top + 11, painter.bottom - h - 10)) :
+        (below ? y + 16 : y - lift);
     int px = left(0), py = std::clamp(top, painter.top,
         std::max(painter.top, painter.bottom - h + 1));
     bool placed = false;
@@ -161,9 +186,10 @@ void PaintAlerts(const Painter& painter, Point camera, bool rgb565,
       const int ty = top + (below ? 1 : -1) * level * (h + 3);
       if (ty < painter.top || ty + h - 1 > painter.bottom) break;
       for (int dx : {0, w + 3, -w - 3}) {
-        const int tx = left(dx);
+        const int tx = left(dx + (outside && sx != x ? (sx < x ? 38 : -38) : 0));
         if (std::any_of(plates.begin(), plates.begin() + used, [&](const Plate& p) {
-              return std::abs(tx-p.x) < w + 2 && std::abs(ty-p.y) < h + 2;
+              return tx < p.x + p.label->Width() + 2 && p.x < tx + w + 2 &&
+                     std::abs(ty-p.y) < h + 2;
             })) continue;
         px = tx;
         py = ty;
@@ -173,9 +199,20 @@ void PaintAlerts(const Painter& painter, Point camera, bool rgb565,
     }
     if (!placed && used) continue;  // keep the foot markers in a dense crowd
 
+    if (outside) {
+      // Point out of the viewport. An edge reminder is not an on-map location.
+      const int dx = (sx > x) - (sx < x), dy = (sy > y) - (sy < y);
+      for (int d = 0; d <= 9; ++d)
+        for (int i = -d/2; i <= d/2; ++i)
+          painter.Dot(x - dx*d + dy*i, y - dy*d - dx*i,
+                      std::abs(i) == d/2 ? painter.shadow : color);
+      plates[used++] = {px, py, alert.label};
+      if (used == std::ssize(plates)) flush();
+      continue;
+    }
     const int dir = below ? -1 : 1;
     const int join = below ? py : py + h - 1;
-    const int tip = below ? y + 7 : y - 31;
+    const int tip = below ? y + 7 : y - (crate ? 13 : 31);
     const int start = std::clamp(x, px + 8, px + w - 9);
     const int steps = std::max(1, std::max(std::abs(start - x), std::abs(join - tip)));
     for (int pass = 0; pass < 2; ++pass) {

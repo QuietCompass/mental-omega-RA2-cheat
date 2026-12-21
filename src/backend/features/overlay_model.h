@@ -10,14 +10,14 @@ inline constexpr int kPanelWidth = 1000, kPanelHeight = 750;
 inline constexpr int kMinWidth = 464, kMinHeight = 420;
 inline constexpr int kMaxWidth = 1600, kMaxHeight = 1200;
 inline constexpr int kToastHeight = 38;
-inline constexpr int kHomeOptions = 29;
+inline constexpr int kHomeOptions = 30;
 
 enum class Formation { Coast, Square, Heart, Text };
 enum class Boarding { Transport, Garrison };
 
 struct FieldOptions {
   bool production = true;
-  bool red = false;
+  bool red = true;
   bool harvest = true;
 };
 

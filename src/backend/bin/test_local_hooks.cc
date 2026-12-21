@@ -8,10 +8,13 @@
 #include <iostream>
 
 #include "backend/features/build_anywhere.h"
+#include "backend/features/garrisoned_building_repair.h"
 #include "backend/features/hidden_click.h"
 #include "backend/features/hidden_unit_display.h"
 #include "backend/features/local_movement.h"
 #include "backend/features/local_shroud.h"
+#include "backend/features/proxy_cursor.h"
+#include "backend/features/unit_proxy_control.h"
 #include "backend/features/sidebar_cameos.h"
 #include "backend/features/unit_activity.h"
 #include "backend/hook/memory_api.h"
@@ -67,6 +70,110 @@ class Fixture {
   MemoryAPI memory;
 };
 
+void VerifyGarrisonRepair(Fixture& fixture) {
+  using features::garrison::OfferWrench;
+  // Only damaged structures for which ClickRepairable alone is off.
+  for (unsigned mask = 0; mask < 16; ++mask) {
+    for (int hp : {-1, 0, 1, 150, 299, 300, 301}) {
+      const bool offer = OfferWrench({bool(mask & 1), bool(mask & 2), bool(mask & 4),
+                                      bool(mask & 8), hp, 300});
+      CHECK_EQ(offer, mask == 5 && hp > 0 && hp < 300);
+    }
+  }
+  const std::array sites{kHpGarrisonRepairOwner, kHpGarrisonRepairCursor};
+  features::GarrisonedBuildingRepair feature(&fixture.memory);
+  fixture.Verify(sites, [&](bool on) { return feature.SetEnabled(on); }, true);
+  // Both toggles use neighboring instructions. Neither owns the other's site.
+  const auto proxy = kHpProxyCursorCandidateHouse;
+  fixture.Seed(proxy.address, proxy.ExpectedBytes());
+  CHECK(fixture.memory.HookCall(proxy, VerifyGarrisonRepair));
+  CHECK(feature.SetEnabled(true));
+  CHECK(fixture.memory.HasHook(proxy));
+  CHECK_EQ(*TestImageBytes(sites[0].address, 1), 0xE9);
+  CHECK_EQ(*TestImageBytes(sites[1].address, 1), 0xE8);
+  CHECK_EQ(*TestImageBytes(sites[1].address + 5, 1), 0x90);
+  CHECK(!feature.SetEnabled(false));
+  CHECK(fixture.memory.HasHook(proxy));
+  CHECK(fixture.memory.RestoreHook(proxy));
+  std::cout << "[OK] Garrison repair: eligibility, independent cursor, rollback.\n";
+}
+
+void VerifyProxyCursor(Fixture& fixture) {
+  using namespace features::proxy;
+  struct Member { bool valid = true; Action action = Action::None; };
+  Member a, b, c, outside;
+  std::array<Member*, 3> picked{&a, &b, &c};
+  int queries = 0;
+  auto resolve = [&](Action action, bool object = false, const Member* leader = nullptr,
+                     size_t count = 3) {
+    queries = 0;
+    return Resolve(action, object, leader ? leader : &a,
+                   std::span<Member* const>(picked.data(), count),
+                   [](const Member* m) { return m->valid; },
+                   [&](const Member* m) { ++queries; return m->action; });
+  };
+  for (const auto blocked : {Action::None, Action::NoMove}) {
+    b.action = Action::NoMove;
+    c.action = Action::Move;
+    auto result = resolve(blocked);
+    CHECK(result.complete && result.action == Action::Move && queries == 2);
+    CHECK(resolve(blocked, false, &a, 1).action == blocked && queries == 0);
+    CHECK(!resolve(blocked, false, &outside).complete && queries == 0);
+    CHECK(resolve(blocked, true).action == blocked && queries == 2);
+    c.action = Action::None;
+    CHECK(resolve(blocked).action == blocked && queries == 2);
+    b.action = Action::Attack;
+    CHECK(resolve(blocked, true).action == Action::Attack && queries == 1);
+    c.valid = false;
+    CHECK(!resolve(blocked, true).complete && queries == 0);
+    c.valid = true;
+    picked[2] = nullptr;
+    CHECK(!resolve(blocked).complete && queries == 0);
+    picked[2] = &c;
+    a.action = Action::Move;
+    CHECK(resolve(blocked, false, &b).action == Action::Move && queries == 1);
+  }
+  for (unsigned n = 3; n <= 72; ++n) {
+    auto action = static_cast<Action>(n);
+    CHECK(resolve(action, true).action == action && queries == 0);
+  }
+  CHECK(resolve(Action::Move).action == Action::Move && queries == 0);
+  for (unsigned mask = 0; mask < 8; ++mask) {
+    for (unsigned i = 0; i < picked.size(); ++i) picked[i]->valid = (mask >> i) & 1;
+    b.action = Action::Move;
+    const auto result = resolve(Action::None);
+    CHECK((result.action == Action::Move) == (mask == 7));
+    CHECK_EQ(queries, mask == 7 ? 1 : 0);
+  }
+  constexpr std::array points{
+      kHpProxySelectedGroupHouse, kHpProxyClickCandidateHouse,
+      kHpProxyEligibilityCandidateHouse, kHpProxyCursorCandidateHouse,
+      kHpProxyModeCandidateHouse, kHpProxyRectangleCandidateHouse,
+      kHpProxySameTypeSelectedHouse, kHpProxyActionHouse01,
+      kHpProxyActionHouse02, kHpProxyActionHouse03,
+      kHpProxyActionHouse04, kHpProxyActionHouse05,
+      kHpProxyActionHouse06, kHpProxyActionHouse07,
+      kHpProxyActionHouse08, kHpProxyActionHouse09,
+      kHpProxyActionHouse10, kHpProxyActionHouse11,
+      kHpProxyActionHouse12, kHpProxyUnitObjectActionHouse01,
+      kHpProxyUnitObjectActionHouse02, kHpProxyUnitObjectActionHouse03,
+      kHpProxyUnitObjectActionHouse04, kHpProxyUnitObjectActionHouse05,
+      kHpProxyUnitObjectActionHouse06, kHpProxyUnitObjectActionHouse07,
+      kHpProxyUnitCellActionHouse01, kHpProxyUnitCellActionHouse02,
+      kHpProxyUnitCellActionHouse03, kHpProxySelectionGroup,
+      kHpProxySameTypeFilter, kHpProxyActionHousePointer,
+      kHpProxyPlanningHousePointer, kHpProxyMegaMissionCall,
+      kHpProxyMegaMissionHouse, kHpProxyDirectMegaMissionHouse,
+      kHpProxyTargetEventHouse, kHpProxyObjectCursor,
+      kHpProxyCellCursor,
+  };
+  static_assert(points.size() == 39);
+  features::UnitProxyControl proxy(&fixture.memory);
+  fixture.Verify(points, [&](bool enabled) { return proxy.SetEnabled(enabled); }, true);
+  std::cout << "[OK] Proxy cursor: single, mixed, blocked, secondary action, "
+               "leader order, unchanged modes, 39-site rollback.\n";
+}
+
 void VerifyPlanningState() {
   using yrpp::Mission;
   struct Queue { int Count = 0; };
@@ -114,6 +221,33 @@ void VerifyPlanningState() {
     unit.CurrentMission = Mission::Guard;
   }
   CHECK(idle());
+  auto miner = [&] { return features::activity::MinerAvailable(unit, tokens); };
+  CHECK(miner());
+  unit.CurrentMission = Mission::Harvest;
+  unit.Destination = true;
+  CHECK(!idle() && miner());
+  unit.Target = true;
+  CHECK(!miner());
+  unit.Target = false;
+  unit.QueuedMission = Mission::Move;
+  CHECK(!miner());
+  unit.QueuedMission = Mission::None;
+  unit.NavQueue.Count = 1;
+  CHECK(!miner());
+  unit.NavQueue.Count = 0;
+  empty.PlanningNodes.Count = 1;
+  CHECK(!miner());
+  empty.PlanningNodes.Count = 0;
+  unit.PlanningToken = &unknown;
+  CHECK(!miner());
+  unit.PlanningToken = nullptr;
+  unit.Destination = false;
+  for (auto task : {Mission::Stop, Mission::Unload, Mission::Move, Mission::Enter,
+                    Mission::Attack, Mission::AttackMove}) {
+    unit.CurrentMission = task;
+    CHECK(!miner());
+  }
+  std::cout << "[OK] Idle miners: stale harvest, manual and queued orders, plans, unloading.\n";
   std::cout << "[OK] Empty guard token, active nodes, ownership, stale tokens and orders.\n";
 }
 
@@ -428,5 +562,7 @@ int main() {
   VerifyPlacementAndMove(fixture);
   VerifyPlanningState();
   VerifyHiddenFeature(fixture);
+  VerifyGarrisonRepair(fixture);
+  VerifyProxyCursor(fixture);
   std::cout << "[OK] Install, repeated enable, restore and injected mismatch rollback.\n";
 }

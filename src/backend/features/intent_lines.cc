@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include "backend/features/cell_index.h"
+#include "backend/features/native_move.h"
 #include <array>
 #include <optional>
 
@@ -23,6 +24,14 @@ __YRTR_BEGIN_THIRD_PARTY_HEADERS
 #include "RulesClass.h"
 #include "Surface.h"
 #include "TacticalClass.h"
+#include "FPSCounter.h"
+#include "ScenarioClass.h"
+#include "TActionClass.h"
+#include "TEventClass.h"
+#include "TeamClass.h"
+#include "TriggerClass.h"
+#include "TriggerTypeClass.h"
+#include "UnitClass.h"
 #include "UnitTypeClass.h"
 #include "WarheadTypeClass.h"
 #include "WeaponTypeClass.h"
@@ -54,7 +63,8 @@ absl::flat_hash_set<const T*> LiveSet() {
 
 struct GroundRole {
   bool siege = false;
-  int range = 0;
+  bool bomb = false, parasite = false;
+  intent::AttackSlots slots;
 };
 
 // One cache per Sample. These are merged game types, including temporary
@@ -71,7 +81,7 @@ class GroundRoles {
     // A mobile unit can carry only a placeholder before deploying. Resolve
     // exactly one validated building form, without following reverse links.
     const auto* form = type.DeploysInto;
-    if (!role.siege && role.range <= intent::kLongRange && form &&
+    if (!role.siege && role.slots.range <= intent::kLongRange && form &&
         types_.contains(form) && form->WhatAmI() == yrpp::AbstractType::BuildingType)
       role.siege = Scan(*form, elite, true).siege;
     by_rank.emplace(&type, role);
@@ -97,8 +107,27 @@ class GroundRoles {
     return focused;
   }
 
+  // Only inspect a registered child weapon. Do not recurse through nested
+  // spawn or airburst definitions, which may point back to the parent.
+  bool Damaging(const yrpp::WeaponTypeClass* w) const {
+    return w && weapons_.contains(w) && w->Damage > 0 && !w->NeverUse && !w->Camera &&
+           w->Projectile && shots_.contains(w->Projectile) &&
+           w->Warhead && effects_.contains(w->Warhead) &&
+           !w->Warhead->BombDisarm && !w->Warhead->MakesDisguise;
+  }
+
+  bool ArmedSpawn(const yrpp::AircraftTypeClass& spawn, bool elite) const {
+    const int count = std::clamp(spawn.WeaponCount, 2, int(spawn.MaxWeapons));
+    for (int i = 0; i < count; ++i) {
+      const auto* weapon = spawn.GetWeapon(i, elite).WeaponType;
+      if (elite && !weapon) weapon = spawn.GetWeapon(i, false).WeaponType;
+      if (Damaging(weapon)) return true;
+    }
+    return false;
+  }
+
   GroundRole Scan(const yrpp::TechnoTypeClass& type, bool elite, bool deployed) {
-    if (type.Category == yrpp::Category::LRFS) return {.siege = true};
+    static_assert(yrpp::TechnoTypeClass::MaxWeapons <= 32);
     GroundRole role;
     const bool deploy_to_fire = type.WhatAmI() == yrpp::AbstractType::UnitType &&
         static_cast<const yrpp::UnitTypeClass&>(type).DeployToFire;
@@ -107,23 +136,36 @@ class GroundRoles {
       const auto* item = type.GetWeapon(i, elite).WeaponType;
       if (elite && !item) item = type.GetWeapon(i, false).WeaponType;
       if (!item || !weapons_.contains(item)) continue;
-      // Preserve the independent >10-cell filter, even for air-only slots.
-      if (!deployed) {
-        role.range = std::max(role.range, item->Range);
-        if (role.range > intent::kLongRange) break;
-      }
-      if (type.LandTargeting == yrpp::LandTargetingType::Land_Not_OK ||
-          item->NeverUse || item->Camera || item->Range <= 0) continue;
       const auto* shot = item->Projectile;
       const auto* effect = item->Warhead;
-      if (!shot || !shots_.contains(shot) || !shot->AG ||
-          !effect || !effects_.contains(effect)) continue;
-      const bool missile = item->Spawner && type.Spawns && types_.contains(type.Spawns) &&
-          type.Spawns->WhatAmI() == yrpp::AbstractType::AircraftType &&
-          type.Spawns->MissileSpawn;
+      if (!shot || !shots_.contains(shot) || !effect || !effects_.contains(effect)) continue;
+      const auto* spawn = item->Spawner && type.Spawns && types_.contains(type.Spawns) &&
+          type.Spawns->WhatAmI() == yrpp::AbstractType::AircraftType ? type.Spawns : nullptr;
+      const bool missile = spawn && spawn->MissileSpawn;
+      // An area emitter's trigger range is not its payload's attack range.
+      const bool payload = missile || (spawn && ArmedSpawn(*spawn, elite)) ||
+          (!item->AreaFire && shot->Airburst && Damaging(shot->AirburstWeapon));
+      const bool ground = shot->AG && type.LandTargeting != yrpp::LandTargetingType::Land_Not_OK;
+      if (!role.slots.Add(i, {
+              .range = item->Range, .damage = item->Damage,
+              .disabled = item->NeverUse, .camera = item->Camera,
+              .utility = effect->BombDisarm || effect->MakesDisguise,
+              .aimed = ground || shot->AA, .payload = payload,
+              .hostile_effect = item->DrainWeapon || item->IsMagBeam || effect->Airstrike ||
+                  effect->MindControl || effect->Temporal || effect->IsLocomotor ||
+                  effect->Parasite || effect->IvanBomb || effect->Psychedelic ||
+                  effect->EMEffect || effect->Paralyzes > 0})) continue;
+
+      role.bomb |= ground && effect->IvanBomb;
+      role.parasite |= ground && effect->Parasite;
+      // Keep collecting slots for mixed-weapon targets, even after the type
+      // qualifies. A long AA slot alone never implies a ground siege weapon.
+      if (type.Category == yrpp::Category::LRFS) role.siege = true;
+      if (!ground || role.siege || (!deployed && role.slots.range > intent::kLongRange))
+        continue;
       const intent::SiegeSlot slot{
           .range = item->Range,
-          .ground_attack = item->Damage > 0 || missile,
+          .ground_attack = true,
           .indirect = item->Lobber || shot->Arcing || shot->Vertical,
           .minimum = item->MinimumRange,
           .area = effect->CellSpread > 0,
@@ -134,11 +176,8 @@ class GroundRoles {
                       (!shot->SubjectToCliffs && !shot->SubjectToElevation),
           .destroys_walls = effect->WallAbsoluteDestroyer,
           .extra_stage = type.IsGattling && i >= 2};
-      if (intent::SiegeSlotMatches(slot, deploy_to_fire, deployed,
-                                   slot.ground_attack && StructureFocus(effect))) {
+      if (intent::SiegeSlotMatches(slot, deploy_to_fire, deployed, StructureFocus(effect)))
         role.siege = true;
-        break;
-      }
     }
     return role;
   }
@@ -154,8 +193,11 @@ class GroundRoles {
   absl::flat_hash_map<const yrpp::WarheadTypeClass*, bool> focus_;
 };
 
+bool LandingCraft(const yrpp::TechnoTypeClass& t);
+
 bool Matches(const yrpp::TechnoClass& object, const yrpp::TechnoTypeClass& type,
-             bool mobile, GroundRoles& roles) {
+             bool mobile, bool underground, GroundRoles& roles,
+             intent::AttackSlots& slots, disguise::Role& alert) {
   using Loco = yrpp::LocomotionClass::CLSIDs;
   const bool air = mobile && (object.WhatAmI() == yrpp::AbstractType::Aircraft ||
       type.ConsideredAircraft || type.JumpJet || type.BalloonHover ||
@@ -169,9 +211,18 @@ bool Matches(const yrpp::TechnoClass& object, const yrpp::TechnoTypeClass& type,
       type.MovementZone == yrpp::MovementZone::WaterBeach ||
       type.SpeedType == yrpp::SpeedType::Float || type.SpeedType == yrpp::SpeedType::FloatBeach ||
       InlineIsEqualGUID(type.Locomotor, Loco::Ship.get()));
-  const auto role = air || naval ? GroundRole{}
-                                 : roles.Inspect(type, object.Veterancy.IsElite());
-  return intent::Eligible({true, air, naval, role.siege, role.range});
+  const bool tunnel = mobile && (underground || type.IsSubterranean ||
+      type.MovementZone == yrpp::MovementZone::Subterrannean ||
+      InlineIsEqualGUID(type.Locomotor, Loco::Tunnel.get()));
+  const bool cargo = naval && LandingCraft(type) && object.Passengers.NumPassengers > 0;
+  if (cargo) alert = disguise::Role::Landing;
+  // Air and sea movement stays visible even for unarmed transports.
+  if ((air || naval) && !object.Target) return true;
+  const auto role = roles.Inspect(type, object.Veterancy.IsElite());
+  slots = role.slots;
+  alert = intent::Raid(mobile, air, naval, cargo, role.bomb, role.parasite);
+  return tunnel || alert != disguise::Role::None ||
+         intent::Eligible({true, air, naval, role.siege, slots.range});
 }
 
 Point Project(const yrpp::TacticalClass& view, const yrpp::CoordStruct& coord) {
@@ -183,12 +234,112 @@ Point Project(const yrpp::TacticalClass& view, const yrpp::CoordStruct& coord) {
   return {point.X + view.TacticalPos.X, point.Y + view.TacticalPos.Y};
 }
 
+using EnemySet = absl::flat_hash_set<const yrpp::HouseClass*>;
+
+bool LandingCraft(const yrpp::TechnoTypeClass& t) {
+  return t.Naval && t.Category == yrpp::Category::Transport && t.Passengers > 0 &&
+         t.WhatAmI() == yrpp::AbstractType::UnitType;
+}
+
+// Read live timers only. Do not evaluate triggers, create instances, run
+// actions or ask the engine to choose a random house for a reinforcement.
+void ForecastLandings(const yrpp::TacticalClass& view, int fps,
+                      const EnemySet& enemies,
+                      const absl::flat_hash_set<const yrpp::TechnoTypeClass*>& types,
+                      std::vector<disguise::Badge>& out) {
+  using namespace yrpp;
+  const auto* scene = ScenarioClass::Instance.get();
+  const auto triggers = Live(*TriggerClass::Array);
+  if (!scene || triggers.empty() || fps <= 0) return;
+  const int frame = Unsorted::CurrentFrame;
+  const auto trigger_types = LiveSet<TriggerTypeClass>();
+  const auto events = LiveSet<TEventClass>();
+  const auto actions = Live(*TActionClass::Array);
+  const auto teams = Live(*TeamTypeClass::Array);
+  const auto scripts = Live(*ScriptTypeClass::Array);
+  const auto forces = Live(*TaskForceClass::Array);
+  if (actions.empty() || teams.empty() || scripts.empty() || forces.empty()) return;
+
+  // Resolve a team only after its current trigger is inside the warning window.
+  std::optional<absl::flat_hash_set<const TeamTypeClass*>> launched;
+  const auto at_sea = [&](const TeamTypeClass* team) {
+    if (!launched) {
+      launched.emplace();
+      const auto live = LiveSet<TeamClass>();
+      for (const auto* ship : Live(*UnitClass::Array)) {
+        if (!Alive(ship) || !ship->Team || !live.contains(ship->Team) ||
+            !enemies.contains(ship->Owner) || !ship->Type ||
+            !types.contains(ship->Type) || !LandingCraft(*ship->Type)) continue;
+        launched->insert(ship->Team->Type);
+      }
+    }
+    return launched->contains(team);
+  };
+
+  absl::flat_hash_map<int, int> countdowns;
+  for (const auto* t : triggers) {
+    if (!t || !t->Enabled || t->Destroyed || t->OccuredEvents ||
+        !t->Type || !trigger_types.contains(t->Type)) continue;
+    const auto* event = t->Type->FirstEvent;
+    if (!event || !events.contains(event) || event->NextEvent) continue;
+    const auto* timer = event->EventKind == TriggerEvent::ElapsedTime ? &t->Timer :
+        event->EventKind == TriggerEvent::MissionTimerExpired ? &scene->MissionTimer : nullptr;
+    if (!timer) continue;
+    const int seconds = intent::LandingSeconds(frame, timer->StartTime, timer->TimeLeft, fps);
+    if (!seconds) continue;
+
+    auto* a = t->Type->FirstAction;
+    for (size_t i = 0; a && i < std::min<size_t>(actions.size(), 64); ++i, a = a->NextAction) {
+      if (!std::ranges::contains(actions, a)) break;
+      if (a->ActionKind != TriggerAction::Reinforcement &&
+          a->ActionKind != TriggerAction::ReinforcementAt) continue;
+      const auto* team = a->TeamType;
+      if (!team || !std::ranges::contains(teams, team)) continue;
+      const auto* owner = HouseClass::IsPlayerAtType(team->idxHouse) ?
+          HouseClass::FindByPlayerAt(team->idxHouse) : team->Owner;
+      if (!enemies.contains(owner)) continue;
+      const auto* force = team->TaskForce;
+      const auto* script = team->ScriptType;
+      if (!force || !std::ranges::contains(forces, force) || !script ||
+          !std::ranges::contains(scripts, script) || force->CountEntries < 1 ||
+          force->CountEntries > std::ssize(force->Entries) || script->ActionsCount < 2 ||
+          script->ActionsCount > std::ssize(script->ScriptActions)) continue;
+      const int wp = intent::LandingWaypoint(std::span(script->ScriptActions).first(
+          static_cast<size_t>(script->ActionsCount)));
+      if (wp < 0 || wp >= std::ssize(scene->Waypoints)) continue;
+      bool boat = false;
+      for (int k = 0; k < force->CountEntries; ++k) {
+        const auto& entry = force->Entries[k];
+        if (entry.Amount > 0 && entry.Type && types.contains(entry.Type) &&
+            LandingCraft(*entry.Type)) boat = true;
+      }
+      if (!boat || at_sea(team)) continue;
+      const auto tile = scene->Waypoints[wp];
+      const coast::Cell pos{tile.X, tile.Y};
+      if (!pos.Valid() || !pos.Key()) continue;
+      auto [it, inserted] = countdowns.try_emplace(pos.Key(), seconds);
+      if (!inserted) it->second = std::min(it->second, seconds);
+    }
+  }
+  for (const auto& [key, seconds] : countdowns) {
+    const auto* cell = movement::Lookup({key % 512, key / 512});
+    if (!cell) continue;
+    const auto p = Project(view, cell->GetCoordsWithBridge());
+    out.push_back({p.x, p.y, &disguise::LandingLabel(seconds)});
+  }
+}
+
 struct Pending {
   Point start;
-  Reference target, destination;
+  yrpp::AbstractClass* target;
+  Reference destination;
+  const yrpp::TechnoClass* source;
+  intent::AttackSlots slots;
+  disguise::Role alert;
 };
 
-void Sample(std::vector<intent::Line>& lines) {
+void Sample(std::vector<intent::Line>& lines, std::vector<disguise::Badge>& alerts,
+            std::vector<disguise::Badge>* forecast, int fps) {
   const auto* view = yrpp::TacticalClass::Instance.get();
   const auto* player = yrpp::HouseClass::CurrentPlayer.get();
   const auto houses = Live(*yrpp::HouseClass::Array);
@@ -206,21 +357,35 @@ void Sample(std::vector<intent::Line>& lines) {
   if (enemies.empty()) return;
   const auto units = Live(*yrpp::TechnoClass::Array);
   const auto types = Live(*yrpp::TechnoTypeClass::Array);
-  if (units.empty() || types.empty()) return;
+  if (types.empty()) return;
   const absl::flat_hash_set<const yrpp::TechnoTypeClass*> valid(types.begin(), types.end());
+  if (forecast) ForecastLandings(*view, fps, enemies, valid, *forecast);
+  if (units.empty()) return;
   GroundRoles roles(valid);
   std::vector<Pending> requests;
   absl::flat_hash_map<Reference, std::optional<Point>> endpoints;
   for (const auto* unit : units) {
-    if (!Alive(unit) || !enemies.contains(unit->Owner)) continue;
+    if (!unit || !enemies.contains(unit->Owner) || unit->Transporter) continue;
+    const bool underground = !unit->IsOnMap;
+    if (underground) {
+      if (!unit->IsAlive || unit->InLimbo || unit->Health <= 0 || unit->IsSinking ||
+          unit->IsCrashing || unit->WhatAmI() != yrpp::AbstractType::Unit ||
+          !valid.contains(static_cast<const yrpp::UnitClass*>(unit)->Type) ||
+          unit->InWhichLayer() != yrpp::Layer::Underground) continue;
+    } else if (!Alive(unit)) continue;
     const bool mobile = (unit->AbstractFlags & yrpp::AbstractFlags::Foot) !=
                         yrpp::AbstractFlags::None;
     const auto* dest = mobile ? static_cast<const yrpp::FootClass*>(unit)->Destination : nullptr;
-    const auto* target = unit->Target;
+    auto* target = unit->Target;
     if (!target && !dest) continue;
     const auto* type = unit->GetTechnoType();
-    if (!type || !valid.contains(type) || !Matches(*unit, *type, mobile, roles)) continue;
-    requests.push_back({Project(*view, unit->GetRenderCoords()), target, dest});
+    intent::AttackSlots slots;
+    auto alert = disguise::Role::None;
+    if (!type || !valid.contains(type) ||
+        !Matches(*unit, *type, mobile, underground, roles, slots, alert)) continue;
+    if (!slots.mask) target = nullptr;
+    if (!target && !dest) continue;
+    requests.push_back({Project(*view, unit->GetRenderCoords()), target, dest, unit, slots, alert});
     if (target) endpoints.try_emplace(target);
     if (dest) endpoints.try_emplace(dest);
   }
@@ -263,15 +428,30 @@ void Sample(std::vector<intent::Line>& lines) {
     const auto it = endpoints.find(ref);
     return it == endpoints.end() || !it->second ? nullptr : &*it->second;
   };
-  for (const auto& item : requests)
-    intent::Append(lines, item.start, point(item.target), point(item.destination));
+  for (const auto& item : requests) {
+    const auto* attack = point(item.target);
+    // Only mixed types need the same const weapon query used by auto-clear.
+    // Both the source and target have now passed this sample's live checks.
+    if (attack && item.slots.mixed &&
+        !item.slots.Attacks(item.source->SelectWeapon(item.target))) attack = nullptr;
+    const auto* move = point(item.destination);
+    if (item.alert != disguise::Role::None && (move || attack))
+      alerts.push_back({item.start.x, item.start.y, &disguise::GetLabel(item.alert)});
+    intent::Append(lines, item.start, attack, move);
+  }
 }
 }  // namespace
 
 void IntentLines::Clear() noexcept {
   lines_.clear();
+  forecast_.clear();
+  alerts_.clear();
   epoch_ = 0;
   next_ = {};
+  next_forecast_ = {};
+  measured_ = {};
+  last_frame_ = -1;
+  fps_ = 0;
 }
 
 void IntentLines::Update(bool enabled, uint64_t epoch) {
@@ -280,11 +460,28 @@ void IntentLines::Update(bool enabled, uint64_t epoch) {
     return;
   }
   const auto now = std::chrono::steady_clock::now();
-  if (epoch_ == epoch && now < next_) return;
+  const int frame = yrpp::Unsorted::CurrentFrame;
+  if (epoch_ != epoch || frame < last_frame_) Clear();
+  if (now < next_) return;
   lines_.clear();
   epoch_ = epoch;
   next_ = now + std::chrono::milliseconds(45);
-  Sample(lines_);
+  alerts_.clear();
+  const bool due = now >= next_forecast_;
+  if (due) {
+    forecast_.clear();
+    next_forecast_ = now + std::chrono::milliseconds(180);
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - measured_).count();
+    if (last_frame_ < 0 || ms >= 1000) {
+      const int rate = last_frame_ < 0 || ms > 2000 ?
+          static_cast<int>(yrpp::FPSCounter::CurrentFrameRate.get()) :
+          static_cast<int>(((int64_t(frame) - last_frame_) * 1000 + ms / 2) / ms);
+      if (rate > 0 && rate <= 1000) fps_ = rate;
+      measured_ = now;
+      last_frame_ = frame;
+    }
+  }
+  Sample(lines_, alerts_, due ? &forecast_ : nullptr, fps_);
 }
 
 void IntentLines::Draw(yrpp::DSurface* surface,

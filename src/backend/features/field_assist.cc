@@ -6,6 +6,7 @@
 #include <unordered_set>
 #include "backend/features/native_move.h"
 #include "backend/features/unit_activity.h"
+#include "base/logging.h"
 #include "base/macro.h"
 __YRTR_BEGIN_THIRD_PARTY_HEADERS
 #include "absl/container/flat_hash_map.h"
@@ -86,7 +87,7 @@ std::wstring BoardSelected(Boarding mode, uint32_t original_house) {
   const auto selected = Live(ObjectClass::CurrentObjects.get());
   const absl::flat_hash_set<const ObjectClass*> wanted(selected.begin(), selected.end());
   if (wanted.empty()) return civil ? L"请先选中可驻军的步兵" : L"请混选运输工具和乘员";
-  struct Person { FootClass* unit; Cell pos; int size; };
+  struct Person { FootClass* unit; Cell pos; int size; uint32_t kind; };
   struct Target { TechnoClass* unit; Cell pos; double limit; };
   std::vector<Person> people;
   std::vector<Target> targets;
@@ -95,7 +96,33 @@ std::wstring BoardSelected(Boarding mode, uint32_t original_house) {
   const auto houses = Current<HouseClass>();
   const auto countries = Current<HouseTypeClass>();
   const auto infantry = Current<InfantryClass>();
-  for (auto* u : Live(*TechnoClass::Array)) {
+  const auto live = Live(*TechnoClass::Array);
+  // Real runtime types (including map-added ones) share a compact key for
+  // this gesture only. Never retain game pointers in the transport plan.
+  absl::flat_hash_map<const TechnoTypeClass*, uint32_t> kinds;
+  const auto kind = [&](const TechnoTypeClass* type) {
+    return kinds.try_emplace(type, static_cast<uint32_t>(kinds.size())).first->second;
+  };
+  absl::flat_hash_set<const ObjectClass*> current_objects;
+  const auto read_cargo = [&](const TechnoClass& carrier, support::Seat& seat) {
+    const int count = carrier.Passengers.NumPassengers;
+    if (count > std::ssize(live)) return false;
+    if (count && current_objects.empty())
+      current_objects.insert(live.begin(), live.end());
+    // The passenger chain uses ObjectClass::NextObject. Validate membership
+    // before following each link, and reject truncated lists and cycles.
+    const ObjectClass* entry = carrier.Passengers.FirstPassenger;
+    for (int i = 0; i < count; ++i) {
+      if (!entry || !current_objects.contains(entry) || entry == &carrier ||
+          (entry->AbstractFlags & AbstractFlags::Foot) == AbstractFlags::None) return false;
+      const auto* type = static_cast<const FootClass*>(entry)->GetTechnoType();
+      if (!type || !types.contains(type)) return false;
+      seat.aboard.push_back(kind(type));
+      entry = entry->NextObject;
+    }
+    return !entry;
+  };
+  for (auto* u : live) {
     if (!Present(u) || u->Deactivated) continue;
     if (civil && u->WhatAmI() == AbstractType::Building) {
       auto* b = static_cast<BuildingClass*>(u);
@@ -131,14 +158,19 @@ std::wstring BoardSelected(Boarding mode, uint32_t original_house) {
       if (u->InAir || t->IsTrain || t->SizeLimit <= 0 || !std::isfinite(t->SizeLimit) ||
           u->Passengers.NumPassengers < 0 || u->Passengers.NumPassengers >= t->Passengers ||
           (u->Passengers.NumPassengers > 0) != (u->Passengers.FirstPassenger != nullptr)) continue;
+      support::Seat seat{0, !u->Passengers.NumPassengers};
+      if (!read_cargo(*u, seat)) continue;
       const int used = u->Passengers.GetTotalSize();
       if (used < 0 || used >= t->Passengers) continue;
       targets.push_back({u, Position(*u), t->SizeLimit});
-      seats.push_back({t->Passengers - used, !used});
+      seat.space = t->Passengers - used;
+      seat.used = used;
+      seats.push_back(std::move(seat));
     }
     if (!civil && (u->InAir || u->WhatAmI() == AbstractType::Aircraft ||
         !std::isfinite(t->Size) || t->Size <= 0 || t->Size > 65535)) continue;
-    people.push_back({foot, Position(*foot), civil ? 1 : int(std::ceil(t->Size))});
+    people.push_back({foot, Position(*foot), civil ? 1 : int(std::ceil(t->Size)),
+                      civil ? 0u : kind(t)});
   }
   if (people.empty() || targets.empty())
     return civil ? L"没有可驻军步兵或可用民房" : L"请混选乘员和有空位的运输工具，空运需先降落";
@@ -151,7 +183,7 @@ std::wstring BoardSelected(Boarding mode, uint32_t original_house) {
       if (p.unit == t.unit || (civil && distance > 12*12) || p.size > seats[j].space || p.size > t.limit)
         continue;
       if (p.unit->MouseOverObject(t.unit, true) == Action::Enter)
-        pairs.push_back({i, j, p.size, distance});
+        pairs.push_back({i, j, p.size, distance, p.kind});
     }
   }
   if (!civil) {
@@ -161,7 +193,11 @@ std::wstring BoardSelected(Boarding mode, uint32_t original_house) {
     for (auto c : pairs) serving.insert(targets[c.seat].unit);
     std::erase_if(pairs, [&](auto c) { return serving.contains(people[c.unit].unit); });
   }
-  const auto plan = support::Assign(static_cast<int>(people.size()), seats, std::move(pairs), civil);
+  // Balance only as many new orders as fit this click. Room() is checked
+  // again during dispatch because a native action can consume queue space.
+  const int budget = civil ? 0 : (Room() ? 128 - EventClass::OutList->Count : 0);
+  const auto plan = support::Assign(static_cast<int>(people.size()), std::move(seats),
+                                    std::move(pairs), civil, budget);
   int sent = 0;
   std::unordered_set<int> used;
   for (auto item : plan) {
@@ -279,26 +315,69 @@ void FieldAssist::Sample(FieldOptions settings, bool reveal) {
 
 namespace {
 using namespace yrpp;
-// Perform this search only when a miner has been idle for a full interval.
-// Check successive rings, never scan the entire map on a simulation tick.
-bool Restart(UnitClass& unit, Cell start) {
-  if (!Room()) return false;
-  for (int d = 0; d <= 24; ++d) {
-    for (int y = -d; y <= d; ++y) {
-      const int delta = std::abs(y) == d ? 1 : 2*d;
-      for (int x = -d; x <= d; x += delta) {
-        auto* cell = Lookup(start + Cell{x,y});
-        if (!cell || cell->OverlayTypeIndex < 0 || cell->IsShrouded() ||
-            cell->RadLevel > 0 || cell->GetContainedTiberiumIndex() < 0 ||
-            cell->GetContainedTiberiumValue() <= 0 ||
-            !unit.IsInSameZoneAsCoords(cell->GetCoords())) continue;
-        auto dest = cell->MapCoords;
-        if (unit.MouseOverCell(&dest, false, false) != Action::Harvest) continue;
-        return unit.CellClickedAction(Action::Harvest, &dest, &dest, false);
+// Only numeric cell keys survive between passes. The wide pass filters
+// sparse overlay entries first; native zone and cursor tests are per miner.
+Cell OreCell(int key) {
+  return {key % support::OreSurvey::kSide, key / support::OreSurvey::kSide};
+}
+
+bool HasOre(const CellClass* cell) {
+  return cell && cell->OverlayTypeIndex >= 0 &&
+         cell->GetContainedTiberiumIndex() >= 0 &&
+         cell->GetContainedTiberiumValue() > 0;
+}
+
+void ScanOre(support::OreSurvey& survey, int frame) {
+  static_assert(MapClass::MaxCells == support::OreSurvey::kCells);
+  const auto* map = MapClass::Instance.get();
+  if (!map || !map->Cells.IsInitialized || !map->Cells.Items ||
+      map->Cells.Capacity <= 0) return;
+  survey.Step(frame, [&](int key) {
+    if (key >= map->Cells.Capacity) return false;
+    const auto* cell = map->Cells.Items[key];
+    if (!cell || cell->OverlayTypeIndex < 0) return false;
+    const auto pos = OreCell(key);
+    return cell->MapCoords.X == pos.x && cell->MapCoords.Y == pos.y &&
+           HasOre(cell) && !cell->IsShrouded();
+  });
+}
+
+bool Harvestable(UnitClass& unit, Cell pos) {
+  auto* cell = Lookup(pos);
+  if (!HasOre(cell) || cell->IsShrouded() || cell->RadLevel > 0 ||
+      !unit.IsInSameZoneAsCoords(cell->GetCoords())) return false;
+  auto dest = cell->MapCoords;
+  return unit.MouseOverCell(&dest, false, false) == Action::Harvest;
+}
+
+int FindOre(UnitClass& unit, Cell start, support::OreSearch& search,
+            support::OreSurvey& survey) {
+  if (!search.waiting) {
+    // Preserve the normal nearby ring order and avoid starting a survey
+    // if the miner can go to work right away.
+    for (int d = 0; d <= 24; ++d) {
+      for (int y = -d; y <= d; ++y) {
+        const int delta = std::abs(y) == d ? 1 : 2*d;
+        for (int x = -d; x <= d; x += delta) {
+          const auto pos = start + Cell{x, y};
+          if (Harvestable(unit, pos)) return pos.Key();
+        }
       }
     }
+    survey.Start();
+    search.waiting = true;
   }
-  return false;
+  return search.Nearest(survey, start.Key(), [&](int key) {
+    return Harvestable(unit, OreCell(key));
+  });
+}
+
+bool Restart(UnitClass& unit, int key) {
+  if (key < 0 || !Room()) return false;
+  auto* cell = Lookup(OreCell(key));
+  if (!cell) return false;
+  auto dest = cell->MapCoords;
+  return unit.CellClickedAction(Action::Harvest, &dest, &dest, false);
 }
 }  // namespace
 
@@ -308,6 +387,7 @@ std::wstring FieldAssist::Miners(uint32_t owner, int frame, bool visible) {
   const auto& out = EventClass::OutList.get();
   if (!p || frame <= 0 || out.Tail < 0 || out.Tail >= 128 || frame < last_scan_) {
     miners_.clear();
+    ore_.Reset();
     commands_ = {};
     last_scan_ = -1;
     return {};
@@ -332,9 +412,12 @@ std::wstring FieldAssist::Miners(uint32_t owner, int frame, bool visible) {
          e.Data.MegaMission_F.Mission == static_cast<int>(Mission::Harvest));
     if (source && source->m_ID) miners_[source->m_ID].TakeOver(harvest);
   });
-  if (!visible || !CommandsAllowed() || (last_scan_ >= 0 && frame-last_scan_ < 15)) return {};
+  if (!visible || !CommandsAllowed()) return {};
+  ScanOre(ore_, frame);
+  if (last_scan_ >= 0 && frame-last_scan_ < 15) return {};
   last_scan_ = frame;
   int failed = 0, attempts = 0;
+  const auto plans = Live(*PlanningTokenClass::Array);
   const auto types = Current<UnitTypeClass>();
   for (auto* u : Live(*UnitClass::Array)) {
     if (!u || u->Owner != p || !Present(u) || !u->Type ||
@@ -342,22 +425,43 @@ std::wstring FieldAssist::Miners(uint32_t owner, int frame, bool visible) {
     const auto pos = Position(*u);
     if (!pos.Valid()) continue;
     auto& state = miners_[TargetClass(u).m_ID];
-    const bool mining = u->IsHarvesting || u->CurrentMission == Mission::Harvest ||
-                        u->CurrentMission == Mission::Unload;
+    // Harvest can remain active indefinitely on a depleted patch. An
+    // empty, stationary miner with no ore beneath it must still age into
+    // recovery. Do not redirect cargo, active harvesting or a manual job.
     if (u->CurrentMission == Mission::Stop && u->QueuedMission != Mission::Harvest)
       state.TakeOver();
     const bool free = !u->Deactivated && !u->IsImmobilized && !u->Unloading &&
-        !u->Deployed && !u->InAir && !u->IsSelected && !u->Target &&
-        u->QueuedMission == Mission::None && activity::Idle(*u);
-    auto result = state.Observe(frame, pos.Key(), free, mining);
-    if (result == support::Miner::Failed) ++failed;
+        !u->Deployed && !u->Deploying && !u->Undeploying && !u->InAir &&
+        !u->IsSelected && activity::MinerAvailable(*u, plans);
+    const bool working = free && (u->Tiberium.GetTotalAmount() != 0.0f ||
+        ((u->IsHarvesting || u->CurrentMission == Mission::Harvest) &&
+         HasOre(Lookup(pos))));
+    const auto result = state.Observe(frame, pos.Key(), free, working);
+    if (result == support::Miner::Failed) {
+      ++failed;
+      if (miner_logs_ < 32) {
+        ++miner_logs_;
+        LOG_F(INFO, "Miner recovery: unit={} no progress after order", u->UniqueID);
+      }
+    }
     if (result != support::Miner::Try || attempts >= 2 || !Room()) continue;
+    if (state.search.waiting && !ore_.Ready()) continue;
     ++attempts;
-    const bool ok = Restart(*u, pos);
+    const int key = FindOre(*u, pos, state.search, ore_);
+    if (key == support::OreSearch::kPending) continue;
+    const bool ok = Restart(*u, key);
+    if (miner_logs_ < 32) {
+      ++miner_logs_;
+      LOG_F(INFO, "Miner recovery: unit={} mission={} wide={} target={} accepted={}",
+            u->UniqueID, static_cast<int>(u->CurrentMission),
+            state.search.waiting, key, ok);
+    }
     state.Attempt(frame, ok);
     if (!ok) ++failed;
   }
   std::erase_if(miners_, [frame](const auto& e) { return e.second.seen != frame; });
+  if (std::ranges::none_of(miners_, [](const auto& e) { return e.second.search.waiting; }))
+    ore_.Reset();
   if (attempts) commands_.Read(out.Tail, out.Timings, true, [](int) {});
   return failed ? std::format(L"{} 辆矿车复工未成功，请检查矿区或通路", failed) : L"";
 }
@@ -378,6 +482,7 @@ std::wstring FieldAssist::Update(uint32_t epoch, uint32_t owner, FieldOptions se
   }
   if (!settings.harvest && options_.harvest) {
     miners_.clear();
+    ore_.Reset();
     commands_ = {};
     last_scan_ = -1;
   }

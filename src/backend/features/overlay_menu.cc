@@ -43,10 +43,10 @@ constexpr Option kOptions[] = {
      L"红血后离队  ·  优先安全维修点，其次起点和安全空格"},
     {0, L"飞机返航 / 投送", FnLabel::kInvalid, Action::Recall},
     {0, L"心灵意图线", FnLabel::kEnemyIntentLines, Action::Toggle, {},
-     L"攻城、海空或射程 > 10 格   ·   红实线攻击，青虚线移动"},
+     L"攻城、海空、远程与突袭 · 艇后数字为增援倒计时（秒）"},
     {0, L"隐藏迷雾", FnLabel::kLocalClearShroud},
     {0, L"隐身显示与交互", FnLabel::kHiddenUnitDisplay, Action::Toggle, {},
-     L"敌方间谍与伪装步兵高亮 · 假建筑标「假」 · 隐身点击交互"},
+     L"间谍、伪装、钻地与诱饵 · 黄色三角提示地雷和陷阱"},
     {0, L"选择所有非建筑单位", FnLabel::kSelectAllUnits},
     {0, L"解除镜头边界", FnLabel::kLocalMapBoundary},
     {0, L"随意建筑", FnLabel::kBuildEveryWhere},
@@ -56,7 +56,7 @@ constexpr Option kOptions[] = {
     {0, L"确认切换预选阵营", FnLabel::kInvalid, Action::Confirm},
     {0, L"恢复原阵营", FnLabel::kInvalid, Action::Restore},
     {'L', L"自动装载", FnLabel::kInvalid, Action::Load, L"Load",
-     L"混选乘员与己方运输工具  ·  按可进入条件和空位分配"},
+     L"按兵种均分，计入已有乘员  ·  混选乘员和载具"},
     {'G', L"自动驻军", FnLabel::kInvalid, Action::Garrison, L"Garrison",
      L"选择己方步兵  ·  先分占附近空楼，再补齐驻军"},
     {0, L"工厂生产进度", FnLabel::kInvalid, Action::Production, {},
@@ -71,6 +71,8 @@ constexpr Option kOptions[] = {
      L"点击输入文字  ·  回车或再点本行预览"},
     {0, L"出售 AI 建筑", FnLabel::kInvalid, Action::SellAI, {},
      L"实验  ·  仅敌对电脑  ·  左键确认单栋，右键取消"},
+    {0, L"奖励箱显示", FnLabel::kCrateDisplay, Action::Toggle, {},
+     L"固定箱标奖励类别  ·  随为拾取时抽取，危为危险效果"},
 };
 static_assert(std::size(kOptions) == kHomeOptions);
 
