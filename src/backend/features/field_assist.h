@@ -28,6 +28,8 @@ class FieldAssist {
   std::vector<intent::Bar> bars_;
   cameo::Cache icons_;
   int last_scan_ = -1;
+  support::OreSurvey ore_;
+  int miner_logs_ = 0;
   clearing::Outgoing commands_;
   std::unordered_map<uint32_t, support::Miner> miners_;
 };

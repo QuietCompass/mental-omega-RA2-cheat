@@ -80,8 +80,8 @@ export const FEATURES = Object.freeze([
     id: 44,
     protocolLabel: 'AutoRetreat',
     name: '残血自动回撤',
-    description: '己方步兵、地面载具和舰船进入红血时优先返回出发点，危险时寻找较安全的落点',
-    defaultValue: false,
+    description: '己方步兵、地面载具和舰船进入红血时优先寻找安全的维修点，其次返回出发点或较安全的位置。回撤指令受理后离队',
+    defaultValue: true,
   },
   {
     id: 45,
@@ -96,6 +96,13 @@ export const FEATURES = Object.freeze([
     name: '自动清场',
     description: '持续清理布景、不可驻军的中立民房与灯塔及中立民用空车，跳过可驻军建筑和爆炸物，手动下令的单位退出',
     defaultValue: false,
+  },
+  {
+    id: 47,
+    protocolLabel: 'CrateDisplay',
+    name: '奖励箱显示',
+    description: '显示已指定的奖励类别，拾取时抽取的箱子标「随」',
+    defaultValue: true,
   },
 ]);
 

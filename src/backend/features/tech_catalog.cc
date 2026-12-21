@@ -193,7 +193,7 @@ bool HasId(const yrpp::TechnoTypeClass* type) {
 }  // namespace
 
 std::vector<size_t> decoy::ReadTypes() {
-  const auto& types = *yrpp::BuildingTypeClass::Array;
+  const auto& types = *yrpp::TechnoTypeClass::Array;
   if (!ValidList(types)) return {};
   const ScopedIni map = ReadMap();
   const ScopedIni rules(yrpp::CCINIClass::LoadINIFile("rulesmo.ini"));

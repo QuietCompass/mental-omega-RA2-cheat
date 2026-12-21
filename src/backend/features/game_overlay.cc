@@ -19,6 +19,7 @@ __YRTR_END_THIRD_PARTY_HEADERS
 #include "backend/features/coast_deployment.h"
 #include "backend/features/building_sale.h"
 #include "backend/features/fake_buildings.h"
+#include "backend/features/crate_display.h"
 #include "backend/features/disguise_badges.h"
 #include "backend/features/field_assist.h"
 #include "backend/features/hidden_unit_display.h"
@@ -51,7 +52,9 @@ struct GameOverlay::Impl {
   OverlayCanvas canvas;
   IntentLines intents;
   FakeBuildings fake_buildings;
+  CrateDisplay crates;
   disguise::Badges disguises;
+  std::vector<disguise::Badge> alerts;
   FieldAssist field;
   FormationDeployment deployment;
   BuildingSale sale;
@@ -106,7 +109,7 @@ struct GameOverlay::Impl {
     if (visible) {
       self->intents.Draw(yrpp::DSurface::Composite, self->sale.Active() ? self->sale.Markers() : self->deployment.Markers(),
                          self->fake_buildings.Badges(), self->field.Bars(),
-                         self->disguises.Items());
+                         self->alerts);
     }
     messages->Draw();
     if (!visible || !self->prepared) return;
@@ -558,9 +561,11 @@ struct GameOverlay::Impl {
   bool Tick(hook::ITrainer& trainer, State& state) {
     if (epoch != state.tech_epoch) {
       Close();
+      sale.Reset();
       epoch = state.tech_epoch;
       menu.Reset(epoch);
     }
+    sale.Poll(epoch, state.house_control.original_house_id);
     const auto toggle = config.overlay_key() == "Home" ? VK_HOME : VK_INSERT;
     if (!epoch || GetForegroundWindow() != window ||
         yrpp::MessageListClass::Instance->IsEdit) {
@@ -575,7 +580,14 @@ struct GameOverlay::Impl {
     }
     const bool reveal = state.ckbox_states.at(FnLabel::kLocalClearShroud).activate;
     if (auto notice = sale.Tick(epoch, state.house_control.original_house_id, reveal, now);
-        !notice.empty()) Toast(std::move(notice), now);
+        !notice.empty()) {
+      Toast(std::move(notice), now);
+    } else if (!sale.Active() && !deployment.Active() && inputs.empty()) {
+      if (auto report = sale.TakeReport(); !report.empty()) {
+        if (open) menu.Notice(std::move(report), now);
+        else Toast(std::move(report), now);
+      }
+    }
     if (sale.Active()) hidden_units.Take();
     else HandleBattlefieldClick(now);
     // A fullscreen wrapper can consume Insert before dispatching to the HWND.
@@ -646,6 +658,7 @@ struct GameOverlay::Impl {
       if (epoch != state.tech_epoch) {
         const auto notice = menu.frame().notice;
         Close();
+        sale.Reset();
         epoch = state.tech_epoch;
         menu.Reset(epoch);
         if (epoch) Toast(notice, now);
@@ -691,6 +704,16 @@ bool GameOverlay::Update(hook::ITrainer& trainer, State& state) {
     impl_->fake_buildings.Update(visible && impl_->hidden_units.enabled(),
                                  state.tech_epoch,
                                  state.ckbox_states.at(FnLabel::kLocalClearShroud).activate);
+    impl_->crates.Update(visible && state.ckbox_states.at(FnLabel::kCrateDisplay).activate,
+                         state.tech_epoch,
+                         state.ckbox_states.at(FnLabel::kLocalClearShroud).activate);
+    // Assemble owned label references before the tactical surface is locked.
+    auto& alerts = impl_->alerts;
+    alerts.clear();
+    for (auto group : {impl_->disguises.Items(), impl_->intents.Forecast(),
+                       impl_->intents.Alerts(), impl_->fake_buildings.Alerts(),
+                       impl_->crates.Items()})
+      alerts.insert(alerts.end(), group.begin(), group.end());
     auto notice = impl_->field.Update(state.tech_epoch, state.house_control.original_house_id,
         impl_->menu.Fields(), visible, state.ckbox_states.at(FnLabel::kLocalClearShroud).activate);
     if (!notice.empty()) {
@@ -700,10 +723,13 @@ bool GameOverlay::Update(hook::ITrainer& trainer, State& state) {
     }
     return changed;
   } catch (const std::exception& error) {
+    impl_->sale.Reset();
     impl_->field.Clear();
     impl_->intents.Clear();
     impl_->fake_buildings.Clear();
+    impl_->crates.Clear();
     impl_->disguises.Clear();
+    impl_->alerts.clear();
     impl_->Close();
     LOG_F(WARNING, "Game overlay closed: {}", error.what());
     return false;

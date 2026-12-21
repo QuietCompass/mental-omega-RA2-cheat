@@ -30,6 +30,20 @@ bool Idle(const Unit& u, const Plans& plans) {
                     token->OwnerUnit == &u && token->PlanningNodes.Count == 0);
 }
 
+// An empty harvester can keep its Harvest mission and the destination
+// of a depleted field. Only this mission may retain a stale destination.
+// Actual movement and cargo changes are checked by the caller.
+template <class Unit, class Plans>
+bool MinerAvailable(const Unit& u, const Plans& plans) {
+  using yrpp::Mission;
+  if (u.Target || u.NavQueue.Count || u.QueuedMission != Mission::None ||
+      u.CurrentMission == Mission::Stop) return false;
+  if (u.CurrentMission != Mission::Harvest) return Idle(u, plans);
+  const auto* token = u.PlanningToken;
+  return !token || (std::ranges::contains(plans, token) &&
+                    token->OwnerUnit == &u && token->PlanningNodes.Count == 0);
+}
+
 inline bool Idle(const yrpp::FootClass& u) {
   return Idle(u, movement::Live(*yrpp::PlanningTokenClass::Array));
 }

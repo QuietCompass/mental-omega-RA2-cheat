@@ -38,6 +38,7 @@ enum class FnLabel : int {
   kAutoRetreat = 44,
   kTankSpin = 45,
   kAutoClear = 46,
+  kCrateDisplay = 47,
 };
 
 struct FeatureDefinition {
@@ -45,7 +46,7 @@ struct FeatureDefinition {
   bool default_active;
 };
 
-inline constexpr std::array<FeatureDefinition, 14> kFeatureDefinitions = {{
+inline constexpr std::array<FeatureDefinition, 15> kFeatureDefinitions = {{
     {FnLabel::kBuildEveryWhere, true},
     {FnLabel::kForceEnableInput, true},
     {FnLabel::kLocalClearShroud, true},
@@ -57,9 +58,10 @@ inline constexpr std::array<FeatureDefinition, 14> kFeatureDefinitions = {{
     {FnLabel::kRepairGarrisonedBuildings, false},
     {FnLabel::kProxyUnitControl, false},
     {FnLabel::kEnemyIntentLines, true},
-    {FnLabel::kAutoRetreat, false},
+    {FnLabel::kAutoRetreat, true},
     {FnLabel::kTankSpin, false},
     {FnLabel::kAutoClear, false},
+    {FnLabel::kCrateDisplay, true},
 }};
 
 constexpr std::string_view StrFnLabel(FnLabel label) {
@@ -79,6 +81,7 @@ constexpr std::string_view StrFnLabel(FnLabel label) {
       return "ProxyUnitControl";
     case FnLabel::kAutoRetreat: return "AutoRetreat";
     case FnLabel::kAutoClear: return "AutoClear";
+    case FnLabel::kCrateDisplay: return "CrateDisplay";
     case FnLabel::kTankSpin: return "TankSpin";
     case FnLabel::kEnemyIntentLines: return "EnemyIntentLines";
     case FnLabel::kSpecialShroudMovement:
@@ -105,6 +108,7 @@ inline FnLabel StrToFnLabel(std::string_view str) {
     return FnLabel::kProxyUnitControl;
   if (str == "AutoRetreat") return FnLabel::kAutoRetreat;
   if (str == "AutoClear") return FnLabel::kAutoClear;
+  if (str == "CrateDisplay") return FnLabel::kCrateDisplay;
   if (str == "TankSpin") return FnLabel::kTankSpin;
   if (str == "EnemyIntentLines") return FnLabel::kEnemyIntentLines;
   if (str == "SpecialShroudMovement")

@@ -4,7 +4,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-project(MentalOmegaLocalAssist VERSION 7.40.1 LANGUAGES CXX)
+project(MentalOmegaLocalAssist VERSION 7.40.11 LANGUAGES CXX)
 
 if(NOT MSVC)
   message(FATAL_ERROR "The injected backend requires the MSVC x86 toolchain.")
@@ -120,10 +120,12 @@ add_library(yrtr_backend STATIC
   ${YRTR_SOURCE_DIR}/backend/features/disguise_badges.cc
   ${YRTR_SOURCE_DIR}/backend/features/pattern_plan.cc
   ${YRTR_SOURCE_DIR}/backend/features/field_assist.cc
+  ${YRTR_SOURCE_DIR}/backend/features/transport_plan.cc
   ${YRTR_SOURCE_DIR}/backend/features/building_sale.cc
   ${YRTR_SOURCE_DIR}/backend/features/production_art.cc
   ${YRTR_SOURCE_DIR}/backend/features/production_icon.cc
   ${YRTR_SOURCE_DIR}/backend/features/intent_lines.cc
+  ${YRTR_SOURCE_DIR}/backend/features/crate_display.cc
   ${YRTR_SOURCE_DIR}/backend/features/intent_painter.cc
   ${YRTR_SOURCE_DIR}/backend/features/live_inspection.cc
   ${YRTR_SOURCE_DIR}/backend/features/tech_catalog.cc
@@ -178,10 +180,12 @@ if (YRTR_BUILD_TEST)
   # already use any particular low address in an ASLR-enabled test process.
   add_executable(test_local_hooks
     ${YRTR_SOURCE_DIR}/backend/bin/test_local_hooks.cc
+    ${YRTR_SOURCE_DIR}/backend/features/garrisoned_building_repair.cc
     ${YRTR_SOURCE_DIR}/backend/features/build_anywhere.cc
     ${YRTR_SOURCE_DIR}/backend/features/hidden_unit_display.cc
     ${YRTR_SOURCE_DIR}/backend/features/hidden_click.cc
     ${YRTR_SOURCE_DIR}/backend/features/local_shroud.cc
+    ${YRTR_SOURCE_DIR}/backend/features/unit_proxy_control.cc
     ${YRTR_SOURCE_DIR}/backend/hook/memory_api.cc)
   target_compile_definitions(test_local_hooks PRIVATE YRTR_INERT_HOOK_TEST)
   target_compile_options(test_local_hooks PRIVATE /wd4740)
@@ -204,6 +208,7 @@ if (YRTR_BUILD_TEST)
 
   add_executable(test_support
     ${YRTR_SOURCE_DIR}/backend/bin/test_support.cc
+    ${YRTR_SOURCE_DIR}/backend/features/transport_plan.cc
     ${YRTR_SOURCE_DIR}/backend/features/retreat_plan.cc)
   target_include_directories(test_support PRIVATE ${YRTR_SOURCE_DIR})
 

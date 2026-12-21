@@ -235,6 +235,7 @@ void Trainer::ApplyFeatureState(FnLabel label, bool enabled) {
       if (!enabled) auto_retreat_.Reset();
       actual = enabled;
       break;
+    case FnLabel::kCrateDisplay:
     case FnLabel::kEnemyIntentLines:
       // The in-game overlay samples this flag on the game thread.
       actual = enabled;

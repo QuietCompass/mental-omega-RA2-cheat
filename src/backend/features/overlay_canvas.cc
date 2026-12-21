@@ -1,6 +1,7 @@
 #include "backend/features/overlay_canvas.h"
 #include "backend/features/overlay_menu.h"
 #include "backend/features/disguise_badges.h"
+#include "backend/features/crate_display.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -132,7 +133,7 @@ struct Panel {
     Box(12, 9, 44, 27, kTeal);
     Text(L"MO", 12, 9, 44, 27, title, kInk, DT_CENTER);
     Text(L"战术面板", 67, 0, 88, 45, title, kText);
-    if (w >= 525) Text(L"7.40.1", 155, 1, 68, 44, small_font, kMuted);
+    if (w >= 525) Text(L"7.40.11", 155, 1, 68, 44, small_font, kMuted);
     if (w >= 670) {
       for (int i = -1; i <= 1; ++i)
         Box(w / 2 - 48, 22 + i * 4, 38, 1,
@@ -370,7 +371,7 @@ Masks GameMasks() {
 
 // Build each alert on its first sampling pass. The paint loop only blits
 // immutable 16-bit pixels and never creates a DC or selects a font.
-disguise::Label MakeAlert(std::wstring_view text, COLORREF face) {
+disguise::Label MakeAlert(std::wstring_view text, COLORREF face, bool crate = false) {
   disguise::Label label;
   constexpr int w = disguise::Label::width, h = disguise::Label::height;
   label.accent = static_cast<uint16_t>(((GetRValue(face) >> 3) << 11) |
@@ -378,7 +379,8 @@ disguise::Label MakeAlert(std::wstring_view text, COLORREF face) {
   Panel panel;
   if (const auto* pixels = panel.Begin(kRgb565, w, h)) {
     panel.Box(0, 0, w, h, kInk);
-    panel.Box(2, 2, w - 4, h - 4, face);
+    const int inset = crate ? (w - disguise::Label::crate_width) / 2 : 0;
+    panel.Box(2 + inset, 2, w - 4 - 2 * inset, h - 4, face);
     panel.Text(text, 2, 0, w - 4, h, panel.title, RGB(9, 15, 22), DT_CENTER);
     if (GdiFlush() && panel.ok) {
       std::memcpy(label.pixels.data(), pixels, label.pixels.size() * sizeof(uint16_t));
@@ -398,7 +400,56 @@ disguise::Label MakeAlert(std::wstring_view text, COLORREF face) {
 const disguise::Label& disguise::GetLabel(Role role) {
   static const Label spy = MakeAlert(L"间谍", RGB(255, 231, 45));
   static const Label other = MakeAlert(L"伪装", RGB(255, 171, 53));
-  return role == Role::Spy ? spy : other;
+  static const Label bomb = MakeAlert(L"爆破", RGB(255, 125, 78));
+  static const Label parasite = MakeAlert(L"寄生", RGB(255, 135, 152));
+  static const Label tunnel = MakeAlert(L"钻地", RGB(255, 195, 95));
+  static const Label pillbox = MakeAlert(L"地堡", RGB(255, 170, 68));
+  static const Label landing = MakeAlert(L"登陆", RGB(83, 223, 255));
+  static const Label trap{.accent = 0xFDC0, .compact = true};
+  switch (role) {
+    case Role::Spy: return spy;
+    case Role::Demolition: return bomb;
+    case Role::Parasite: return parasite;
+    case Role::Tunnel: return tunnel;
+    case Role::Trap: return trap;
+    case Role::Pillbox: return pillbox;
+    case Role::Landing: return landing;
+    default: return other;
+  }
+}
+
+const disguise::Label& crate::GetLabel(Kind kind) {
+  struct Style { const wchar_t* glyph; COLORREF fill; };
+  static constexpr Style styles[] = {
+      {L"金", RGB(255, 204, 74)},   {L"攻", RGB(255, 121, 100)},
+      {L"防", RGB(106, 187, 255)},  {L"速", RGB(102, 239, 179)},
+      {L"星", RGB(255, 234, 100)},  {L"医", RGB(143, 244, 115)},
+      {L"兵", RGB(201, 166, 255)},  {L"视", RGB(93, 226, 249)},
+      {L"隐", RGB(156, 205, 249)},  {L"盾", RGB(255, 166, 220)},
+      {L"暗", RGB(194, 169, 205)},  {L"危", RGB(255, 91, 78)},
+      {L"随", RGB(211, 226, 235)},  {L"？", RGB(199, 200, 216)}};
+  static_assert(std::size(styles) == static_cast<size_t>(Kind::Count));
+  static std::array<disguise::Label, std::size(styles)> labels{};
+  const size_t i = kind < Kind::Count ? static_cast<size_t>(kind) :
+                                      static_cast<size_t>(Kind::Other);
+  auto& label = labels[i];
+  if (!label.crate) {
+    label = MakeAlert(styles[i].glyph, styles[i].fill, true);
+    label.crate = true;
+  }
+  return label;
+}
+
+const disguise::Label& disguise::LandingLabel(int seconds) {
+  // Populate at most the requested second on the overlay update thread.
+  static std::array<Label, kLandingSeconds> labels{};
+  const int n = std::clamp(seconds, 1, kLandingSeconds);
+  auto& label = labels[n - 1];
+  if (!label.countdown) {
+    label = MakeAlert(std::format(L"艇{}", n), RGB(255, 184, 72));
+    label.countdown = true;
+  }
+  return label;
 }
 
 std::vector<uint16_t> OverlayCanvas::Rasterize(const OverlayFrame& frame,

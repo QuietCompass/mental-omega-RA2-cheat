@@ -102,6 +102,24 @@ void CheckRoutes() {
   std::cout << "[OK] Safe return, occupied and lost origins, missing start, zone, "
                "radiation, spacing, dangerous corridor and no escape.\n";
 }
+void CheckCache() {
+  Pressure direct, shared;
+  for (auto* p : {&direct, &shared}) {
+    p->Add({29, 12}, 9);
+    p->Add({64, 21}, 55);
+  }
+  shared.UseCache();
+  for (int round = 0; round < 2; ++round)
+    for (int y = 0; y < 100; ++y)
+      for (int x = -1; x < 100; ++x)
+        Require(shared.At({x,y}) == direct.At({x,y}), "risk cache collision");
+  const Cell here{50, 50};
+  const int score = shared.At(here);
+  shared.Add(here, 1);
+  shared.UseCache();
+  Require(shared.At(here) > score, "risk invalidated after add");
+  std::cout << "[OK] Same-update risk cache collisions, boundaries and invalidation.\n";
+}
 void CheckGroup() {
   int total = 0;
   for (int x = -1; x <= 1; ++x) {
@@ -113,6 +131,7 @@ void CheckGroup() {
         enemies.Add({center.x + x * 2, center.y + y * 2}, radius);
         Map m;
         for (int i = 0; i < 12; ++i) {
+          if (i == 1) enemies.UseCache();
           auto p = Choose(center, {}, m, enemies);
           Require(p && p->Valid() && m.CanStop(*p) &&
                   enemies.At(*p) < enemies.At(center), "group fallback and spacing");
@@ -129,5 +148,6 @@ void CheckGroup() {
 int main() {
   CheckTrip();
   CheckRoutes();
+  CheckCache();
   CheckGroup();
 }

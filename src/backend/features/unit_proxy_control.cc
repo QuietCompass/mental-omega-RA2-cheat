@@ -1,11 +1,17 @@
 #include "backend/features/unit_proxy_control.h"
 
+#include <algorithm>
 #include <array>
+
+#include "backend/features/battlefield_pick.h"
+#include "backend/features/proxy_cursor.h"
 
 #include "base/macro.h"
 __YRTR_BEGIN_THIRD_PARTY_HEADERS
 #include "BuildingClass.h"
 #include "HouseClass.h"
+#include "HouseTypeClass.h"
+#include "InputManagerClass.h"
 #include "MapClass.h"
 #include "ObjectClass.h"
 #include "SessionClass.h"
@@ -78,6 +84,108 @@ bool IsProxySource(const yrpp::TechnoClass* source) {
     return false;
   }
   return SelectedGroupOwner() == source->Owner;
+}
+
+// Additional queries are local to the tactical cursor and only apply to
+// a homogeneous selection of live mobile units from one hostile computer.
+bool EnemyComputer(const yrpp::HouseClass* house) {
+  const auto* player = yrpp::HouseClass::CurrentPlayer.get();
+  if (!player || !house || house == player || !IsHouseInCurrentArray(player) ||
+      !IsHouseInCurrentArray(house) || player->IsObserver() || player->Defeated ||
+      player->IsGameOver || house->IsHumanPlayer || house->IsInPlayerControl ||
+      house->LostConnection || house->IsResigner || house->IsGameOver ||
+      house->Defeated || house->IsObserver() || !house->Type ||
+      !std::ranges::contains(movement::Live(*yrpp::HouseTypeClass::Array), house->Type))
+    return false;
+  return !house->IsNeutral() && !player->IsAlliedWith(house) && !house->IsAlliedWith(player);
+}
+
+struct CursorTrace {
+  int count = 0, remaining = 16;
+  bool object = false;
+  yrpp::Action original = yrpp::Action::None;
+  proxy::GroupResult result{};
+};
+CursorTrace cursor_trace;
+
+void TraceCursor(int count, bool object, yrpp::Action original, proxy::GroupResult result) {
+  auto& last = cursor_trace;
+  if (last.remaining <= 0 || (last.count == count && last.object == object &&
+      last.original == original && last.result.action == result.action &&
+      last.result.checked == result.checked && last.result.complete == result.complete)) return;
+  last = {count, last.remaining - 1, object, original, result};
+  LOG_F(INFO, "Proxy cursor: selected={} object={} original={} resolved={} others={} valid={}",
+        count, object, static_cast<unsigned>(original), static_cast<unsigned>(result.action),
+        result.checked, result.complete);
+}
+
+template<class Query>
+yrpp::Action GroupCursor(const yrpp::ObjectClass* leader, yrpp::Action original,
+                         const yrpp::ObjectClass* target, const yrpp::CellStruct* cell,
+                         bool ignore_force, Query query) {
+  if (ignore_force || !proxy::NeedsGroup(original)) return original;
+  const auto selected = movement::Live(yrpp::ObjectClass::CurrentObjects.get());
+  if (selected.size() < 2 || !battlefield::PlainMap()) return original;
+  const auto* first = AsTechno(leader);
+  if (!first || !EnemyComputer(first->Owner)) return original;
+  const auto* input = yrpp::InputManagerClass::Instance.get();
+  if (!input || input->IsForceSelectKeyPressed() || input->IsForceFireKeyPressed() ||
+      input->IsForceMoveKeyPressed()) return original;
+  const auto units = movement::Live(*yrpp::TechnoClass::Array);
+  if (target) {
+    const auto it = std::ranges::find(units, target);
+    if (it == units.end() || !(*it)->IsAlive || !(*it)->IsOnMap || (*it)->InLimbo ||
+        (*it)->Health <= 0) return original;
+  } else if (!cell || !movement::Lookup({cell->X, cell->Y})) {
+    return original;
+  }
+  auto eligible = [&](const yrpp::ObjectClass* member) {
+    const auto it = std::ranges::find(units, member);
+    if (it == units.end()) return false;
+    const auto* u = *it;
+    return u->Owner == first->Owner && u->IsSelected && u->IsOnMap && u->IsAlive &&
+           u->Health > 0 && !u->InLimbo && !u->IsSinking && !u->IsCrashing &&
+           (u->AbstractFlags & yrpp::AbstractFlags::Foot) != yrpp::AbstractFlags::None;
+  };
+  const auto result = proxy::Resolve(original, target != nullptr, leader, selected, eligible, query);
+  TraceCursor(static_cast<int>(selected.size()), target != nullptr, original, result);
+  return result.action;
+}
+
+// DisplayClass::DecideAction passes the representative in EAX. Replay the
+// covered mov ecx,eax and tail-call a fastcall adapter (EDX unused), matching
+// the original virtual __thiscall stack cleanup, ret 0Ch / ret 8 respectively.
+// No orders are issued here. Native click handling still queries each member.
+yrpp::Action __fastcall GroupCell(const yrpp::ObjectClass* leader, void*,
+                                   const yrpp::CellStruct* cell, bool fog, bool ignore_force) {
+  if (!leader || !cell) return yrpp::Action::None;
+  auto query = [&](const yrpp::ObjectClass* u) {
+    return u->MouseOverCell(cell, fog, ignore_force);
+  };
+  return GroupCursor(leader, query(leader), nullptr, cell, ignore_force, query);
+}
+
+yrpp::Action __fastcall GroupObject(const yrpp::ObjectClass* leader, void*,
+                                     const yrpp::ObjectClass* target, bool ignore_force) {
+  if (!leader || !target) return yrpp::Action::None;
+  auto query = [&](const yrpp::ObjectClass* u) {
+    return u->MouseOverObject(target, ignore_force);
+  };
+  return GroupCursor(leader, query(leader), target, nullptr, ignore_force, query);
+}
+
+void __declspec(naked) __cdecl QueryGroupCell() {
+  __asm {
+    mov ecx, eax
+    jmp GroupCell
+  }
+}
+
+void __declspec(naked) __cdecl QueryGroupObject() {
+  __asm {
+    mov ecx, eax
+    jmp GroupObject
+  }
 }
 
 bool __cdecl SelectionHouseIsLocallyControllable(
@@ -335,7 +443,8 @@ constexpr std::array<hook::HookPoint, 10> kUnitActionHouseHooks = {
     hook::kHpProxyUnitCellActionHouse03,
 };
 
-constexpr std::array<hook::HookPoint, 7> kOtherHooks = {
+constexpr std::array<hook::HookPoint, 9> kOtherHooks = {
+    hook::kHpProxyObjectCursor,           hook::kHpProxyCellCursor,
     hook::kHpProxySelectionGroup,         hook::kHpProxySameTypeFilter,
     hook::kHpProxyActionHousePointer,     hook::kHpProxyPlanningHousePointer,
     hook::kHpProxyMegaMissionCall,        hook::kHpProxyMegaMissionHouse,
@@ -381,6 +490,7 @@ void RestoreAll(hook::MemoryAPI* memory) {
   }
   memory->RestoreHook(hook::kHpProxyTargetEventHouse);
   g_command_house_index = kNativeCommandHouse;
+  cursor_trace = {};
 }
 
 }  // namespace
@@ -390,16 +500,20 @@ UnitProxyControl::UnitProxyControl(hook::MemoryAPI* memory) : memory_(memory) {
 }
 
 UnitProxyControl::~UnitProxyControl() {
+#ifndef YRTR_INERT_HOOK_TEST
   if (enabled_ && yrpp::Game::IsActive) {
     yrpp::MapClass::UnselectAll();
   }
+#endif
 }
 
 bool UnitProxyControl::SetEnabled(bool enabled) {
   if (!enabled) {
+#ifndef YRTR_INERT_HOOK_TEST
     if (enabled_ && yrpp::Game::IsActive) {
       yrpp::MapClass::UnselectAll();
     }
+#endif
     RestoreAll(memory_);
     enabled_ = false;
     return false;
@@ -431,6 +545,9 @@ bool UnitProxyControl::SetEnabled(bool enabled) {
   ok &= memory_->HookJump(hook::kHpProxyDirectMegaMissionHouse,
                           ReadDirectMegaMissionHouse);
   ok &= memory_->HookJump(hook::kHpProxyTargetEventHouse, ReadTargetEventHouse);
+
+  ok &= memory_->HookCall(hook::kHpProxyObjectCursor, QueryGroupObject);
+  ok &= memory_->HookCall(hook::kHpProxyCellCursor, QueryGroupCell);
 
   if (!ok || !AllInstalled(memory_)) {
     LOG_F(WARNING, "Failed to install unit-proxy control transaction");

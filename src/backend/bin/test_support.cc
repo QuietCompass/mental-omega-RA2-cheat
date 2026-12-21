@@ -58,7 +58,7 @@ void SaleChecks() {
     c.Press(other);
     c.Release();
     Require(!c.Confirm(good), "identity changed at press");
-    Require(Observe(good.id,other.id,true,40) == Result::Lost, "unrelated animation");
+    Require(Watch{good.id}.Observe(other.id,true,true,40) == Result::Lost, "unrelated animation");
   }
   Click c;
   c.Press(good);
@@ -69,11 +69,140 @@ void SaleChecks() {
   c = {};
   c.Release();
   Require(!c.Pending() && !c.Confirm(good), "cancelled");
-  Require(Observe(good.id,good.id,false,149)==Result::Waiting, "queue is not success");
-  Require(Observe(good.id,good.id,false,150)==Result::TimedOut, "no retry");
-  Require(Observe(good.id,good.id,true,12)==Result::Started, "selling observed");
-  Require(Observe(good.id,{},false,10)==Result::Lost, "disappearance is inconclusive");
-  std::cout << "[OK] AI sale: 256 flag combinations, three-stage identity, cancel, timeout and feedback.\n";
+  Watch quiet{good.id, 100};
+  Require(quiet.Observe(good.id,false,false,249)==Result::Waiting, "local queue is not success");
+  Require(quiet.Observe(good.id,false,false,250)==Result::TimedOut, "no retry");
+  Require(Watch{good.id,100}.Observe(good.id,true,false,99)==Result::Lost, "frame rewind");
+  Require(Watch{good.id}.Observe({},false,false,10)==Result::Lost, "disappearance is inconclusive");
+  Watch pending{good.id, 200};
+  Require(pending.Observe(good.id,false,true,201)==Result::Queued, "queued only");
+  Require(pending.Observe(good.id,false,true,202)==Result::Waiting, "report only transitions");
+  Require(pending.Observe(good.id,false,false,350)==Result::QueueTimeout, "queue cleared without start");
+  Watch running{good.id, 120};
+  Require(running.Observe(good.id,true,true,125)==Result::Started, "current mission wins");
+  Require(running.Observe(good.id,true,false,126)==Result::Waiting, "continue after start");
+  auto remains = running;
+  Require(running.Observe(good.id,false,false,127)==Result::Interrupted, "building still present");
+  Require(remains.Observe(good.id,true,false,270)==Result::StillSelling, "still selling at deadline");
+  Require(!Done(Result::Queued) && !Done(Result::Started) && !Done(Result::Waiting) &&
+          Done(Result::TimedOut) && Done(Result::Lost) && Done(Result::QueueTimeout) &&
+          Done(Result::StillSelling) && Done(Result::Interrupted), "terminal observations");
+  for (int head = 0; head < 128; ++head) {
+    for (int count = 0; count <= 128; ++count) {
+      const int tail = (head + count) % 128;
+      for (int i = 0; i < 128; ++i) {
+        Receipt item{(head+i)%128, 99};
+        Require(item.Read(head,tail,count,99) == (i < count ? Local::Pending : Local::Left),
+                "receipt wraps and distinguishes full from empty");
+        Require(item.Read(head,tail,count,100) == Local::Left, "slot reused");
+      }
+    }
+  }
+  Receipt slot{0, 99};
+  Require(slot.Read(-1,1,1,99)==Local::Unknown && slot.Read(0,128,1,99)==Local::Unknown &&
+          slot.Read(0,0,129,99)==Local::Unknown && slot.Read(0,0,1,99)==Local::Unknown &&
+          Receipt{}.Read(0,1,1,99)==Local::Unknown, "invalid snapshot is inconclusive");
+  std::cout << "[OK] AI sale: 256 flag combinations, click identity, local receipts, queued, started, interrupted and timeout.\n";
+}
+
+// Test the final contents, not just the number of accepted passengers.
+void TransportChecks() {
+  using Contents = std::vector<std::vector<uint32_t>>;
+  auto simulate = [](std::vector<Seat> seats, std::vector<uint32_t> kinds,
+                     int budget = 128, uint32_t bulky = 0) {
+    std::vector<Choice> links;
+    for (int i=0; i<std::ssize(kinds); ++i) {
+      for (int j=0; j<std::ssize(seats); ++j) {
+        // Deliberately cluster the passengers at the first vehicle.
+        links.push_back({i,j,kinds[i]==bulky?2:1, j*100+i, kinds[i]});
+      }
+    }
+    const auto plan = Assign(static_cast<int>(kinds.size()),seats,std::move(links),false,budget);
+    Require(std::ssize(plan)<=budget,"order budget");
+    std::vector<bool> taken(kinds.size());
+    for (auto p : plan) {
+      Require(!taken[p.unit] && p.kind==kinds[p.unit],"distinct real passenger");
+      taken[p.unit] = true;
+      auto& seat = seats[p.seat];
+      seat.space -= p.size;
+      Require(seat.space>=0,"no overfilling");
+      seat.aboard.push_back(p.kind);
+    }
+    Contents result;
+    for (auto& seat : seats) {
+      std::ranges::sort(seat.aboard);
+      result.push_back(seat.aboard);
+    }
+    return result;
+  };
+  const std::vector<Seat> two(2,Seat{4,true});
+  Require(simulate(two,{1,1,1,1,1,1,2,2}) == Contents{{1,1,1,2},{1,1,1,2}},
+          "three to one");
+  Require(simulate(two,{1,1,2,2,3,3,4,4}) == Contents{{1,2,3,4},{1,2,3,4}},
+          "four different types");
+  Require(simulate({{2,false,2,{1,1}},{4,true}},{1,1,2,2,2,2}) ==
+          Contents{{1,1,2,2},{1,1,2,2}}, "existing passengers count");
+  Require(simulate({{2,false,2,{1,4}},{3,false,1,{2}},{3,false,1,{3}}},
+                   {1,1,2,2,3,3,4,4}) ==
+          Contents{{1,2,3,4},{1,2,3,4},{1,2,3,4}}, "different partial crews");
+  Require(simulate(two,{1,1,2,2}) == Contents{{1,2},{1,2}}, "spread before filling");
+  Require(simulate(two,{1,2,3,4,1,2,3,4,1,2,3,4}) ==
+          Contents{{1,2,3,4},{1,2,3,4}}, "proportional when oversubscribed");
+  Require(simulate(two,{1,1,1,1,2,2,2,2},4) == Contents{{1,2},{1,2}},
+          "short queue still balanced");
+  Require(simulate(two,{1,2},0) == Contents{{},{}}, "full queue");
+  Require(simulate({{4,true},{8,true}}, {1,1,1,2,2,2}) ==
+          Contents{{1,2},{1,1,2,2}}, "proportional capacity");
+  Require(simulate(two,{9,9,1,1,2,2},128,9) == Contents{{1,2,9},{1,2,9}},
+          "mixed passenger sizes");
+  Require(simulate({{2,false,2,{9}},{4,true}},{9,1,1,2,2},128,9) ==
+          Contents{{1,2,9},{1,2,9}}, "occupied volume is not passenger count");
+  Require(simulate({{0,false,4,{1,1,1,1}},{4,true}}, {1,2,3,4}) ==
+          Contents{{1,1,1,1},{1,2,3,4}}, "never dislodge previous passengers");
+  Require(simulate({{4,false,2,{9}},{3,false,3,{1,2,3}}},
+                   {9,1,2,3,4,4},128,9) == Contents(2,{1,2,3,4,9}),
+          "different-size partial crews can converge");
+  Require(simulate({{3,false,1,{1}},{3,false,1,{2}}},{1,2,3,3,4,4}) ==
+          Contents{{1,2,3,4},{1,2,3,4}}, "fill holes in four-type mixes");
+  Require(simulate({{2,false,2,{1,1}},{4,true}},{1,1,1,1,2,2,2,2}) ==
+          Contents{{1,1,2,2},{1,1,2,2}}, "existing passengers with surplus");
+  auto constrained=Assign(2,{{1,true},{1,true}},
+      {{0,0,1,1,1},{0,1,1,2,1},{1,0,1,30,2}},false);
+  Require(constrained.size()==2 && constrained[0].seat==1 && constrained[1].seat==0,
+          "respect exclusive entrances");
+  auto nearby=Assign(2,{{1,true},{1,true}},
+      {{0,0,1,12,1},{0,1,1,1,1},{1,0,1,1,1},{1,1,1,16,1}},false);
+  Require(nearby.size()==2 && nearby[0].seat==1 && nearby[1].seat==0,
+          "distance breaks ties");
+  // Every partition of four distinct types between two half/full/empty
+  // fortresses can be completed using only the missing passengers.
+  for (int mask=0; mask<256; ++mask) {
+    auto seats=two;
+    std::vector<uint32_t> missing;
+    for (int j=0;j<2;++j) for (int k=0;k<4;++k) {
+      const uint32_t kind=1000+17*k;
+      if (mask & (1<<(4*j+k))) {
+        --seats[j].space;
+        ++seats[j].used;
+        seats[j].empty=false;
+        seats[j].aboard.push_back(kind);
+      } else missing.push_back(kind);
+    }
+    std::ranges::sort(missing);
+    Require(simulate(seats,missing)==Contents(2,{1000,1017,1034,1051}), "all partial crews");
+  }
+  for(int n=1;n<=12;++n) {
+    std::vector<uint32_t> kinds;
+    for(int i=0;i<n;++i) kinds.push_back(1+i%5);
+    auto result=simulate(std::vector<Seat>(3,Seat{4,true}),kinds);
+    for(const auto& a:result) for(const auto& b:result) {
+      Require(std::abs(int(a.size())-int(b.size()))<=1,"uneven load");
+      for(int k=1;k<=5;++k)
+        Require(std::abs(std::ranges::count(a,k)-std::ranges::count(b,k))<=1,
+                "uneven type");
+    }
+  }
+  std::cout << "[OK] Proportional transport, 256 partial crews, arbitrary kinds, sizes, capacity and queue.\n";
 }
 
 void BoardingChecks() {
@@ -100,6 +229,19 @@ void BoardingChecks() {
       }
       best=std::max(best,std::popcount(unsigned(houses)));
     }
+    for (bool one_kind : {false,true}) {
+      auto candidate = links;
+      for (auto& c : candidate) c.kind = one_kind ? 1 : 1+c.unit%2;
+      const auto matched = Assign(3,{{1,true},{1,true},{1,true}},candidate,false);
+      Require(std::ssize(matched)==best, "maximum compatible boarding");
+      int used_units = 0, used_seats = 0;
+      for (auto c : matched) {
+        Require((mask & (1<<(3*c.unit+c.seat))) && !(used_units & (1<<c.unit)) &&
+                !(used_seats & (1<<c.seat)), "eligible and unique boarding");
+        used_units |= 1<<c.unit;
+        used_seats |= 1<<c.seat;
+      }
+    }
     int seen = 0, assigned = 0;
     for (const auto& order : orders) {
       if (std::popcount(unsigned(seen)) < best)
@@ -110,7 +252,89 @@ void BoardingChecks() {
     }
     Require(std::popcount(unsigned(seen)) == best, "maximum coverage");
   }
-  std::cout << "[OK] Passenger sizes and 512 garrison compatibility graphs.\n";
+  std::cout << "[OK] 1024 transport compatibility checks and 512 garrison graphs.\n";
+}
+
+void MineralRecovery() {
+  constexpr auto cell = [](int x, int y) { return y*512+x; };
+  constexpr int miner = cell(100, 100);
+  constexpr int a = cell(51, 98), b = cell(100, 198), c = cell(126, 100);
+  OreSurvey survey;
+  int reads = 0;
+  auto sample = [&](int key) {
+    ++reads;
+    return key == a || key == b || key == c;
+  };
+  survey.Step(1, sample);
+  Require(reads == 0, "no background scan");
+  survey.Start();
+  OreSearch first, second;
+  Require(first.Nearest(survey, miner, [](int) { return true; }) ==
+          OreSearch::kPending, "incomplete survey is not failure");
+  for (int frame = 0; frame < 64; ++frame) {
+    const int before = reads;
+    survey.Step(frame, sample);
+    survey.Start();  // A second miner must not restart the pass.
+    survey.Step(frame, sample);
+    Require(reads-before == OreSurvey::kPage, "one shared page per frame");
+  }
+  Require(survey.Ready() && reads == 262144 && survey.keys.size() == 3, "wide scan");
+  Require(first.Nearest(survey, miner, [](int key){return key != c;}) == a,
+          "inaccessible closer patch is skipped");
+  Require(second.Nearest(survey, miner, [](int){return true;}) == c,
+          "different movement zone, closest ore beyond old radius");
+  survey.Reset();
+  Require(survey.keys.empty() && !survey.Ready(), "map reset");
+  survey.Start();
+  for (int i = 0; !survey.Ready(); ++i)
+    survey.Step(i, [](int k) {return k == OreSurvey::kCells-1;});
+  OreSearch edge;
+  Require(edge.Nearest(survey, 0, [](int){return true;}) == 262143,
+          "far corner reachable");
+  survey.Reset();
+  survey.Start();
+  for (int i = 0; !survey.Ready(); ++i) survey.Step(i, [](int){return false;});
+  OreSearch empty;
+  Require(empty.Nearest(survey, miner, [](int){return true;}) == OreSearch::kNone,
+          "no ore only after survey");
+
+  // The first target depletes while a long list of closer, inaccessible
+  // tiles is examined. Its previous acceptance must not trigger a click.
+  for (int i = 0; i < 360; ++i) survey.keys.push_back(i);
+  OreSearch stale;
+  int checks = 0;
+  auto accept = [&](int key) { ++checks; return key == 0; };
+  Require(stale.Nearest(survey, 511, accept) == OreSearch::kPending &&
+          checks == OreSearch::kProbes, "native query budget");
+  // The only replacement was previously skipped on the first page.
+  auto changed = [](int key) { return key == 100; };
+  int chosen = OreSearch::kPending;
+  for (int i = 0; i < 12 && chosen == OreSearch::kPending; ++i)
+    chosen = stale.Nearest(survey, 511, changed);
+  Require(chosen == 100, "depleted candidate revalidated");
+
+  Miner idle;
+  idle.Observe(1, miner, true, false);
+  idle.Observe(16, miner, true, false);
+  Require(idle.Observe(241, miner, true, false) == Miner::Try,
+          "empty, stalled harvest after depletion");
+  idle.search.waiting = true;
+  idle.TakeOver();
+  Require(!idle.search.waiting && idle.Observe(900, miner, true, false) == Miner::Wait,
+          "manual takeover during survey");
+  idle.TakeOver(true);
+  idle.Observe(915, miner, true, false);
+  idle.search.waiting = true;
+  Require(idle.Observe(1140, miner, true, true) == Miner::Wait && !idle.search.waiting,
+          "cargo acquired during survey");
+  idle.search.waiting = true;
+  Require(idle.Observe(1155, miner+1, true, false) == Miner::Wait && !idle.search.waiting,
+          "normal movement cancels search");
+  idle.search.waiting = true;
+  Require(idle.Observe(1170, miner+1, false, false) == Miner::Wait && !idle.search.waiting,
+          "selection or other job cancels search");
+  std::cout << "[OK] Ore survey: 64 shared pages, bounded queries, exhaustion, "
+               "different zones, manual takeover and map reset.\n";
 }
 
 void States() {
@@ -214,8 +438,10 @@ void LookupStress() {
 
 int main() {
   SaleChecks();
+  TransportChecks();
   BoardingChecks();
   States();
+  MineralRecovery();
   Repair();
   LookupStress();
 }

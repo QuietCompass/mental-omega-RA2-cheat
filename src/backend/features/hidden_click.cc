@@ -172,9 +172,10 @@ void __fastcall Release(DisplayClass* display, void*, const CoordStruct* world,
             if (!sample) return release(display, world, cell, object, original, extra);
             const auto& out = yrpp::EventClass::OutList.get();
             const int tail = out.Tail, count = out.Count;
+            const auto selected = Live(ObjectClass::CurrentObjects.get()).size();
             release(display, world, cell, object, original, extra);
-            LOG_F(INFO, "Proxy move: native release, local queue changed={}",
-                  out.Tail != tail || out.Count != count);
+            LOG_F(INFO, "Proxy move: native release, selected={} local queue changed={}",
+                  selected, out.Tail != tail || out.Count != count);
           })) return;
   auto click = PickAt(*display, object);
   if (click.result == Result::Native) {

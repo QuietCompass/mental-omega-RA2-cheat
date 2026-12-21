@@ -7,6 +7,7 @@
 #include <iostream>
 #include <thread>
 #include "backend/features/coast_plan.h"
+#include "backend/features/crate_display.h"
 #include "backend/features/fake_buildings.h"
 #include "backend/features/disguise_badges.h"
 #include "backend/features/square_plan.h"
@@ -234,6 +235,50 @@ class DemoTrainer final : public backend::hook::ITrainer {
   std::shared_ptr<const TechCatalog> catalog_;
 };
 
+void TestIntentWeapons() {
+  using namespace backend::features::intent;
+  const WeaponUse field{.range = 384 * kCell, .aimed = true};
+  const WeaponUse gun{.range = 9 * kCell, .damage = 45, .aimed = true};
+  const WeaponUse aa{.range = 12 * kCell, .damage = 24, .aimed = true};
+  AttackSlots support;
+  CHECK(!support.Add(0, {.range = 18 * kCell, .damage = 10, .disabled = true, .aimed = true}));
+  CHECK(!support.Add(1, field));
+  CHECK(!support.mask && !support.range);
+  CHECK(!support.Add(2, {.range = field.range, .damage = -20, .aimed = true}));
+  CHECK(!support.Add(3, {.range = field.range, .damage = 1, .camera = true, .aimed = true}));
+  CHECK(!support.Add(4, {.range = field.range, .damage = 1, .utility = true, .aimed = true}));
+  CHECK(!support.Add(5, {.range = field.range, .damage = 1}));
+  CHECK(!support.Add(6, {.damage = 1, .aimed = true}));
+  CHECK(!support.mask && !support.range);
+  CHECK(Eligible({true, true, false, false, support.range}));
+  CHECK(Eligible({true, false, true, false, support.range}));
+
+  for (int live : {0, 1, 17}) {
+    const int other = live == 0 ? 1 : 0;
+    AttackSlots mixed;
+    CHECK(!mixed.Add(other, field));
+    CHECK(mixed.Add(live, gun));
+    CHECK(mixed.mixed && mixed.Attacks(live) && !mixed.Attacks(other));
+    CHECK_EQ(mixed.range, gun.range);
+    CHECK(!Eligible({true, false, false, false, mixed.range}));
+    CHECK(!mixed.Attacks(-1) && !mixed.Attacks(32));
+    AttackSlots upgraded;
+    CHECK(upgraded.Add(live, aa));
+    CHECK(!upgraded.Add(other, field));
+    CHECK(upgraded.mixed && upgraded.Attacks(live) && !upgraded.Attacks(other));
+    CHECK_EQ(upgraded.range, aa.range);
+    CHECK(Eligible({true, false, false, false, upgraded.range}));
+  }
+  CHECK(Offensive({.range = 20 * kCell, .payload = true}));
+  CHECK(Offensive({.range = 14 * kCell, .aimed = true, .hostile_effect = true}));
+  CHECK(!Offensive({.range = 20 * kCell, .disabled = true, .payload = true}));
+  CHECK(!Offensive({.range = 20 * kCell, .damage = -1, .aimed = true, .hostile_effect = true}));
+  CHECK(!Offensive({.range = 20 * kCell, .camera = true, .payload = true}));
+  CHECK(!Offensive({.range = 20 * kCell, .utility = true, .payload = true}));
+  std::cout << "[OK] Intent weapons: passive fields, placeholders, repairs, mixed slots, "
+               "AA, payloads, hostile effects and unarmed movement.\n";
+}
+
 void TestDynamicSiege() {
   using namespace backend::features::intent;
   // A new campaign type has no known name or ID. Its short-range slot
@@ -307,6 +352,7 @@ void TestIntentLines(bool save) {
       CHECK_EQ(Eligible(t), bool(mask & 1) && ((mask & 14) != 0 || range > 2560));
     }
   }
+  TestIntentWeapons();
   TestDynamicSiege();
   std::vector<Line> lines;
   constexpr Point origin{12, 20}, target{70, 20}, dest{12, 51};
@@ -517,6 +563,191 @@ void TestSquarePreview(bool save) {
       CHECK(out.good());
     }
   }
+}
+
+void TestCrates(bool save) {
+  using namespace backend::features;
+  using crate::Kind;
+  using crate::Decode;
+  using crate::GetLabel;
+  constexpr Kind fixed[] = {
+    Kind::Money, Kind::Unit, Kind::Heal, Kind::Cloak, Kind::Danger,
+    Kind::Danger, Kind::Money, Kind::Darkness, Kind::Reveal, Kind::Armor,
+    Kind::Speed, Kind::Firepower, Kind::Other, Kind::Shield, Kind::Veteran,
+    Kind::Danger, Kind::Danger, Kind::Other, Kind::Other};
+  for (unsigned i = 0; i < 256; ++i) {
+    const auto k = i < std::size(fixed) ? fixed[i] : Kind::Random;
+    CHECK(Decode(i) == k);
+    CHECK(GetLabel(k).crate && !GetLabel(k).countdown && !GetLabel(k).compact);
+    CHECK(&GetLabel(k) == &GetLabel(Decode(i)));
+  }
+
+  struct Slot { struct { int X, Y; } Location; };
+  std::array<Slot, 256> slots{};
+  slots[0] = {{-1, 2}};
+  slots[1] = {{512, 5}};
+  slots[2] = {{4, 5}};
+  slots[3] = {{4, 5}};
+  slots.back() = {{511, 511}};
+  std::vector<int> overlays(512*512, -1);
+  overlays[5*512+4] = 11;
+  overlays[7000] = 14;
+  overlays.back() = 255;
+  crate::Locations cells;
+  int reads = 0;
+  auto sample = [&] {
+    reads = 0;
+    return cells.Sample(slots, static_cast<int>(overlays.size()), [&](int key) {
+      CHECK(key >= 0 && key < std::ssize(overlays));
+      ++reads;
+      return overlays[key] >= 0;
+    });
+  };
+  auto first = sample();
+  CHECK_EQ(first.size(), 2u);
+  CHECK_EQ(first.front(), 5*512+4);
+  CHECK_EQ(first.back(), 512*512-1);
+  CHECK_LT(reads, 4110);
+  auto second = sample();
+  CHECK_EQ(second.size(), 3u);
+  CHECK_EQ(second[1], 7000);
+  overlays[5*512+4] = -1;  // picked up while the old slot is still present
+  CHECK_EQ(sample().size(), 2u);
+  overlays[7000] = -1;
+  overlays.back() = -1;
+  CHECK(sample().empty());
+  for (int i = 0; i < 64; ++i) sample();
+  CHECK_LT(reads, 10);
+  slots[4] = {{3, 3}};
+  overlays[1539] = 0;
+  CHECK_EQ(sample().size(), 1u);
+  slots = {};
+  cells.Clear();
+  overlays[1539] = -1;
+  overlays[5] = 10;
+  const auto fresh = sample();
+  CHECK_EQ(fresh.size(), 1u);
+  CHECK_EQ(fresh.front(), 5);
+
+  constexpr int w = 512, h = 170;
+  std::vector<disguise::Badge> labels;
+  for (int i = 0; i < int(Kind::Count); ++i)
+    labels.push_back({40 + (i%7)*72, 62 + (i/7)*78, &GetLabel(static_cast<Kind>(i))});
+  for (bool rgb565 : {true, false}) {
+    std::vector<uint16_t> pixels(w*h, 0x1105);
+    const auto paint = [&](intent::Point camera) {
+      intent::Paint(pixels, w, {0,0,w,h}, camera, rgb565, {}, {}, {}, {}, labels);
+    };
+    paint({});
+    for (auto& item : labels) {
+      const auto accent = item.label->accent;
+      const auto ink = rgb565 ? accent : uint16_t(((accent & 0xFFC0) >> 1) | (accent & 31));
+      CHECK_EQ(pixels[(item.y-40)*w+item.x-12], ink);
+      CHECK_EQ(pixels[item.y*w+item.x], 0x1105);
+    }
+    if (save && rgb565) {
+      std::ofstream out("crate-labels.rgb565",std::ios::binary);
+      out.write(reinterpret_cast<const char*>(pixels.data()),pixels.size()*2);
+      CHECK(out.good());
+    }
+    std::ranges::fill(pixels, 0x1105);
+    paint({1000,1000});
+    CHECK(std::ranges::all_of(pixels, [](auto p){return p == 0x1105;}));
+  }
+  std::cout << "[OK] Crates: 256 values, fixed and random, preplaced, duplicate, pickup, map change, RGB565/555.\n";
+}
+
+void TestThreatAlerts(bool save) {
+  using namespace backend::features;
+  using namespace intent;
+  using disguise::Role;
+  CHECK(Raid(true, false, false, false, true, false) == Role::Demolition);
+  CHECK(Raid(true, false, false, false, false, true) == Role::Parasite);
+  CHECK(Raid(true, false, true, false, false, true) == Role::None);
+  CHECK(Raid(true, false, true, true, false, false) == Role::Landing);
+  CHECK(Raid(false, false, false, false, true, false) == Role::None);
+  const decoy::Definition fakes[] = {
+    {"PCV"}, {"XPCV", "PCV"}, {"LIBRA"}, {"LIBRC", "LIBRA"},
+    {"CUSTOM"}, {"D_TEST", {}, "custom"}, {"disabled", "LIBRA", ""}};
+  const std::vector<size_t> selected{1, 3, 5};
+  CHECK(decoy::FindTypes(fakes) == selected);
+  for (int bits = 0; bits < 64; ++bits) {
+    const decoy::Defense d{bool(bits & 1), bool(bits & 2), bool(bits & 4),
+                           bool(bits & 8), bool(bits & 16), bool(bits & 32)};
+    CHECK(decoy::Pillbox(d) == (bits == (1 | 2 | 4 | 32)));
+  }
+  const auto& pillbox = disguise::GetLabel(Role::Pillbox);
+  CHECK(!pillbox.compact && pillbox.pixels != disguise::GetLabel(Role::Trap).pixels);
+  decoy::Hazard trap{true,true,false,false,true,false,true,false,1,896};
+  CHECK(decoy::Trap(trap));
+  trap.defense = false;
+  CHECK(!decoy::Trap(trap));
+  trap.sensor = true;
+  CHECK(decoy::Trap(trap));
+  trap.selectable = true;
+  CHECK(!decoy::Trap(trap));
+  trap.selectable = false;
+  trap.damage = 0;
+  CHECK(!decoy::Trap(trap));
+  trap.damage = 1;
+  trap.area = false;
+  CHECK(!decoy::Trap(trap));
+
+  struct Step { int Action, Argument; };
+  const auto wp = [](std::initializer_list<Step> steps) {
+    return LandingWaypoint(std::span<const Step>(steps.begin(), steps.size()));
+  };
+  const auto verify = [&](std::initializer_list<Step> route, int expected) {
+    CHECK_EQ(wp(route), expected);
+  };
+  verify({{3,219},{8,0},{16,224}}, 219);
+  verify({{3,149},{3,150},{3,151},{8,2}}, 151);
+  verify({{8,0}}, -1);
+  verify({{3,54},{31,0}}, -1);
+  verify({{3,10},{6,1},{8,0}}, -1);
+  verify({{3,702},{8,0}}, -1);
+  for (int rate : {15,30,45,60,120}) {
+    CHECK_EQ(LandingSeconds(100,100,rate*30+1,rate),0);
+    CHECK_EQ(LandingSeconds(101,100,rate*30+1,rate),30);
+    CHECK_EQ(LandingSeconds(100+rate*30,100,rate*30+1,rate),1);
+    CHECK_EQ(LandingSeconds(101+rate*30,100,rate*30+1,rate),0);
+    CHECK_EQ(LandingSeconds(102+rate*30,100,rate*30+1,rate),0);
+    CHECK_EQ(LandingSeconds(100,-1,10,rate),0);
+    CHECK_EQ(LandingSeconds(99,100,10,rate),0);
+  }
+  CHECK_EQ(LandingSeconds(100,100,10,0),0);
+  CHECK(&disguise::LandingLabel(30) == &disguise::LandingLabel(30));
+  CHECK(disguise::LandingLabel(30).pixels != disguise::LandingLabel(3).pixels);
+  const disguise::Badge sample[] = {
+    {80,101,&disguise::GetLabel(Role::Demolition)},
+    {210,101,&disguise::GetLabel(Role::Parasite)},
+    {340,101,&disguise::GetLabel(Role::Tunnel)},
+    {470,101,&disguise::GetLabel(Role::Landing)},
+    {548,101,&pillbox},
+    {80,221,&disguise::LandingLabel(30)},
+    {210,221,&disguise::LandingLabel(9)},
+    {470,201,&disguise::GetLabel(Role::Trap)},
+    {500,216,&disguise::GetLabel(Role::Trap)},
+    {470,231,&disguise::GetLabel(Role::Trap)},
+    {950,143,&disguise::LandingLabel(16)}};
+  const Point decoys[] = {{340,192}};
+  const Line lines[] = {{{80,101},{136,140},Kind::Attack},
+                        {{340,101},{395,144},Kind::Move}};
+  constexpr int w = 600, h = 266;
+  for (bool rgb565 : {true, false}) {
+    std::vector<uint16_t> pixels(w*h, 0x1105);
+    Paint(pixels,w,{0,0,w,h},{},rgb565,lines,{},decoys,{},sample);
+    CHECK_NE(pixels[99*w+557],0x1105);
+    CHECK_NE(pixels[201*w+467],0x1105);
+    CHECK_NE(pixels[143*w+593],0x1105);
+    CHECK_NE(pixels[159*w+61],0x1105);
+    if (save && rgb565) {
+      std::ofstream out("raid-alerts.rgb565",std::ios::binary);
+      out.write(reinterpret_cast<const char*>(pixels.data()),pixels.size()*2);
+      CHECK(out.good());
+    }
+  }
+  std::cout << "[OK] Mobile decoys, traps, raids, unload routes, timer window and edge warnings.\n";
 }
 
 void TestDisguiseAlerts(bool save) {
@@ -837,6 +1068,8 @@ void TestMenu(DemoTrainer& demo, bool save) {
   TestFieldPreview(save);
   TestFakeBuildings(save);
   TestDisguiseAlerts(save);
+  TestThreatAlerts(save);
+  TestCrates(save);
   TestSquarePreview(save);
   TestCoastPreview(save);
   TestIntentLines(save);
@@ -921,7 +1154,7 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK_EQ(f.tab, 3);
   update({MenuInput::Cycle, 1});
   CHECK_EQ(f.tab, 0);
-  CHECK_EQ(f.rows.size(), 29u);
+  CHECK_EQ(f.rows.size(), 30u);
   CHECK_EQ(layout.Lines(0), 15);
   constexpr std::string_view common = "PUFCSRBLGHT";
   constexpr int rows[] = {0, 1, 2, 3, 4, 5, 7, 21, 22, 26, 27};
@@ -948,8 +1181,8 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK(!f.Scrolls());
   for (int i=0; i<std::ssize(f.rows); ++i)
     if (!std::ranges::contains(rows, i)) CHECK(f.rows[i].shortcut.empty());
-  CHECK(f.rows[23].active && !f.rows[24].active && f.rows[25].active);
-  CHECK(menu.Fields().production && !menu.Fields().red && menu.Fields().harvest);
+  CHECK(f.rows[23].active && f.rows[24].active && f.rows[25].active);
+  CHECK(menu.Fields().production && menu.Fields().red && menu.Fields().harvest);
   CHECK(f.rows[10].label == L"心灵意图线" && f.rows[10].active);
   CHECK(f.rows[12].label == L"隐身显示与交互" && f.rows[12].active);
   for (int i = 0; i < std::ssize(f.rows); ++i) {
@@ -965,6 +1198,12 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK(hit(layout.Grip()).kind == Control::Grip);
   preview("menu-home.rgb565");
   auto home = [&](int row) { return click(layout.Row(0, row, false)); };
+  CHECK(f.rows[29].label == L"奖励箱显示" && f.rows[29].active);
+  home(29);
+  CHECK(!f.rows[29].active && !demo.state().ckbox_states.at(FnLabel::kCrateDisplay).activate);
+  CHECK(f.rows[10].active && f.rows[12].active);
+  home(29);
+  CHECK(f.rows[29].active && demo.state().ckbox_states.at(FnLabel::kCrateDisplay).activate);
   home(10);
   CHECK(!demo.state().ckbox_states.at(FnLabel::kEnemyIntentLines).activate);
   update({MenuInput::Confirm});
@@ -998,7 +1237,7 @@ void TestMenu(DemoTrainer& demo, bool save) {
     home(row);
     CHECK_EQ(f.rows[row].active, !before);
   }
-  CHECK(!menu.Fields().production && menu.Fields().red && !menu.Fields().harvest);
+  CHECK(!menu.Fields().production && !menu.Fields().red && !menu.Fields().harvest);
   for (int row : {23,24,25}) home(row);
   home(26);
   CHECK(menu.TakeFormationRequest()==Formation::Heart);
@@ -1018,7 +1257,7 @@ void TestMenu(DemoTrainer& demo, bool save) {
   update({MenuInput::Type, 'O'});
   home(27);
   CHECK(menu.TakeFormationRequest()==Formation::Text && menu.Motto()==L"MO");
-  CHECK(menu.Fields().production && !menu.Fields().red && menu.Fields().harvest);
+  CHECK(menu.Fields().production && menu.Fields().red && menu.Fields().harvest);
   home(7);
   CHECK(menu.TakeFormationRequest() == Formation::Coast);
   CHECK(!menu.TakeFormationRequest());
@@ -1029,10 +1268,12 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK(demo.state().ckbox_states.at(FnLabel::kUnlockSelectedTech).activate);
   home(6);
   CHECK(!demo.state().ckbox_states.at(FnLabel::kUnlockSelectedTech).activate);
+  CHECK(f.rows[8].active && demo.state().ckbox_states.at(FnLabel::kAutoRetreat).activate);
   home(8);
-  CHECK(demo.state().ckbox_states.at(FnLabel::kAutoRetreat).activate);
+  CHECK(!f.rows[8].active && !demo.state().ckbox_states.at(FnLabel::kAutoRetreat).activate);
   home(8);
-  CHECK(!demo.state().ckbox_states.at(FnLabel::kAutoRetreat).activate);
+  CHECK(f.rows[8].active && demo.state().ckbox_states.at(FnLabel::kAutoRetreat).activate);
+  CHECK(menu.Fields().red);
   home(5);
   CHECK(f.rows[5].label == L"坦克旋转 · 4 辆");
   CHECK_EQ(demo.state().spinning_count, 4u);
@@ -1054,7 +1295,7 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK(demo.state().ckbox_states.at(FnLabel::kProxyUnitControl).activate);
   home(0);
   CHECK(!demo.state().ckbox_states.at(FnLabel::kProxyUnitControl).activate);
-  std::cout << "[OK] Eleven mnemonic actions, three tab keys, 18 click-only rows, factory/miners on.\n";
+  std::cout << "[OK] Eleven mnemonic actions, three tab keys, 19 click-only rows, factory/miners/crates/red markers on.\n";
   menu.Layout({464, 420});
   update({MenuInput::Tab, 0});
   CHECK(f.Scrolls());
@@ -1064,6 +1305,9 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK_EQ(f.first, 0);
   preview("compact.rgb565");
   update({MenuInput::Jump, 1});
+  CHECK_EQ(f.first + f.cursor, 29);
+  CHECK(f.rows[f.cursor].label == L"奖励箱显示" && f.rows[f.cursor].active);
+  update({MenuInput::Move, -1});
   CHECK_EQ(f.first + f.cursor, 28);
   CHECK(f.rows[f.cursor].label == L"出售 AI 建筑");
   preview("compact-sale.rgb565");
@@ -1110,7 +1354,7 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK(menu.TakeBoarding() == Boarding::Garrison && !menu.TakeBoarding());
   shortcut('H');
   CHECK(menu.TakeFormationRequest() == Formation::Heart && !menu.TakeFormationRequest());
-  CHECK(menu.Fields().production && menu.Fields().harvest && !menu.Fields().red);
+  CHECK(menu.Fields().production && menu.Fields().harvest && menu.Fields().red);
   shortcut('C');
   CHECK(demo.state().ckbox_states.at(FnLabel::kAutoClear).activate);
   CHECK(menu.frame().notice.find(L"Alt+C") != std::wstring::npos);
@@ -1315,6 +1559,7 @@ void TestMenu(DemoTrainer& demo, bool save) {
   another_match.tech_epoch++;
   update({MenuInput::Tab, 0});
   home(23);
+  home(24);
   home(25);
   CHECK(!menu.Fields().production && !menu.Fields().harvest);
   CHECK(!menu.Update(demo, another_match, MenuInput{MenuInput::Confirm}, now));

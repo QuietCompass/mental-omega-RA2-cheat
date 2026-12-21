@@ -54,6 +54,7 @@ bool Trip::Observe(Sample s, Thresholds thresholds) {
 
 void Pressure::Add(Cell p, int radius) {
   if (!p.Valid() || radius < 0) return;
+  cache_.clear();
   radius = std::min(radius, 725);
   // Some scenario types have a map-wide range. Store those once instead
   // of allocating an entry in every spatial bin on the 32-bit game heap.
@@ -68,7 +69,20 @@ void Pressure::Add(Cell p, int radius) {
       bins_[y * kSide + x].push_back({p, radius});
 }
 
+void Pressure::UseCache() {
+  if (cache_.empty()) cache_.resize(4096);
+}
+
 int Pressure::At(Cell p) const {
+  if (cache_.empty() || !p.Valid()) return Raw(p);
+  // Keep only the score. Passability and reservations vary by unit.
+  const int key = p.Key();
+  auto& slot = cache_[(static_cast<uint32_t>(key) * 2654435761u) >> 20];
+  if (slot.key != key) slot = Entry{key, Raw(p)};
+  return slot.value;
+}
+
+int Pressure::Raw(Cell p) const {
   if (!p.Valid()) return std::numeric_limits<int>::max();
   int risk = 0;
   auto add = [&](const Source& source) {

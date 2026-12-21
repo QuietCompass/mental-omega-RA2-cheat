@@ -8,7 +8,7 @@
 
 namespace yrtr::backend::features::disguise {
 
-enum class Role { None, Spy, Other };
+enum class Role { None, Spy, Other, Demolition, Parasite, Tunnel, Trap, Landing, Pillbox };
 
 struct Traits {
   bool enemy, agent, disguised, on_map, carried, obscured, reveal;
@@ -27,9 +27,16 @@ struct Label {
   static constexpr int width = 50, height = 26;
   std::array<uint16_t, width * height> pixels{};
   uint16_t accent = 0;
+  bool compact = false;
+  bool countdown = false;
+  bool crate = false;
+  static constexpr int crate_width = 30;
+  int Width() const noexcept { return crate ? crate_width : width; }
 };
 
 const Label& GetLabel(Role role);
+inline constexpr int kLandingSeconds = 30;
+const Label& LandingLabel(int seconds);
 
 struct Badge {
   int x, y;

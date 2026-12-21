@@ -69,10 +69,49 @@ class Click {
   bool pressed_ = false, pending_ = false;
 };
 
-enum class Result { Waiting, Started, Lost, TimedOut };
-constexpr Result Observe(Identity expected, Identity current, bool selling, int elapsed) {
-  if (!expected || expected != current || elapsed < 0) return Result::Lost;
-  if (selling) return Result::Started;
-  return elapsed >= 150 ? Result::TimedOut : Result::Waiting;
+// A slot can wrap before the next sample. Only report the original local
+// entry while its index and enqueue timestamp still agree with the live ring.
+enum class Local { Unknown, Pending, Left };
+struct Receipt {
+  int slot = -1, timestamp = 0;
+  constexpr bool Valid() const { return slot >= 0 && slot < 128; }
+  constexpr Local Read(int head, int tail, int count, int stamp) const {
+    if (!Valid() || head < 0 || head >= 128 ||
+        tail < 0 || tail >= 128 || count < 0 || count > 128 ||
+        ((head + count) & 127) != tail) return Local::Unknown;
+    return stamp == timestamp && ((slot - head + 128) & 127) < count
+               ? Local::Pending : Local::Left;
+  }
+};
+
+enum class Result {
+  Waiting, Queued, Started, Lost, TimedOut, QueueTimeout, Interrupted, StillSelling
+};
+
+constexpr bool Done(Result result) {
+  return result != Result::Waiting && result != Result::Queued && result != Result::Started;
 }
+
+struct Watch {
+  Identity id;
+  int submitted = 0;
+  Receipt receipt;
+  bool queued = false, started = false;
+
+  constexpr Result Observe(Identity current, bool selling, bool pending, int frame) {
+    if (!id || id != current || frame < submitted) return Result::Lost;
+    const bool timeout = frame - submitted >= 150;
+    if (selling) {
+      if (timeout) return Result::StillSelling;
+      if (started) return Result::Waiting;
+      started = true;
+      return Result::Started;
+    }
+    if (started) return Result::Interrupted;
+    const bool first = pending && !queued;
+    queued |= pending;
+    if (timeout) return queued ? Result::QueueTimeout : Result::TimedOut;
+    return first ? Result::Queued : Result::Waiting;
+  }
+};
 }  // namespace yrtr::backend::features::sale
