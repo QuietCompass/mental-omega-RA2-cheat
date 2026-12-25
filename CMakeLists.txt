@@ -4,7 +4,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-project(MentalOmegaLocalAssist VERSION 7.40.11 LANGUAGES CXX)
+project(MentalOmegaLocalAssist VERSION 7.40.17 LANGUAGES CXX)
 
 if(NOT MSVC)
   message(FATAL_ERROR "The injected backend requires the MSVC x86 toolchain.")
@@ -98,6 +98,8 @@ add_library(yrtr_backend STATIC
   ${YRTR_SOURCE_DIR}/backend/features/aircraft_recall.cc
   ${YRTR_SOURCE_DIR}/backend/features/build_anywhere.cc
   ${YRTR_SOURCE_DIR}/backend/features/force_input.cc
+  ${YRTR_SOURCE_DIR}/backend/features/instant_build.cc
+  ${YRTR_SOURCE_DIR}/backend/features/auto_repair.cc
   ${YRTR_SOURCE_DIR}/backend/features/garrisoned_building_repair.cc
   ${YRTR_SOURCE_DIR}/backend/features/hidden_unit_display.cc
   ${YRTR_SOURCE_DIR}/backend/features/hidden_click.cc
@@ -126,6 +128,8 @@ add_library(yrtr_backend STATIC
   ${YRTR_SOURCE_DIR}/backend/features/production_icon.cc
   ${YRTR_SOURCE_DIR}/backend/features/intent_lines.cc
   ${YRTR_SOURCE_DIR}/backend/features/crate_display.cc
+  ${YRTR_SOURCE_DIR}/backend/features/ballistic_display.cc
+  ${YRTR_SOURCE_DIR}/backend/features/ore_display.cc
   ${YRTR_SOURCE_DIR}/backend/features/intent_painter.cc
   ${YRTR_SOURCE_DIR}/backend/features/live_inspection.cc
   ${YRTR_SOURCE_DIR}/backend/features/tech_catalog.cc
@@ -178,8 +182,12 @@ add_custom_command(TARGET ra2_trainer_backend POST_BUILD
 if (YRTR_BUILD_TEST)
   # Compile the same transactions with private test storage. Windows may
   # already use any particular low address in an ASLR-enabled test process.
+  # The retired AA ground experiment stays in the inert harness only.
   add_executable(test_local_hooks
     ${YRTR_SOURCE_DIR}/backend/bin/test_local_hooks.cc
+    ${YRTR_SOURCE_DIR}/backend/features/air_ground.cc
+    ${YRTR_SOURCE_DIR}/backend/features/air_plan.cc
+    ${YRTR_SOURCE_DIR}/backend/features/instant_build.cc
     ${YRTR_SOURCE_DIR}/backend/features/garrisoned_building_repair.cc
     ${YRTR_SOURCE_DIR}/backend/features/build_anywhere.cc
     ${YRTR_SOURCE_DIR}/backend/features/hidden_unit_display.cc

@@ -13,7 +13,7 @@ using namespace std::chrono_literals;
 
 enum class Action {
   Toggle, Unit, ClearUnits, Square, Coast, Recall, Next, Confirm, Restore,
-  Load, Garrison, Production, Red, Harvest, Heart, Text, SellAI
+  Load, Garrison, Production, Red, Harvest, Heart, Text, SellAI, Ballistics, OreValue, InstantBuild, AutoRepair
 };
 
 struct Option {
@@ -36,7 +36,8 @@ constexpr Option kOptions[] = {
      L"3×3 起自动扩展  ·  左键确认中心  ·  右键取消"},
     {'R', L"坦克旋转", FnLabel::kTankSpin, Action::Toggle, L"Rotate",
      L"转向后自动停止  ·  可能挪动  ·  单独下令退出，再按全停"},
-    {0, L"清空所选解锁", FnLabel::kUnlockSelectedTech, Action::ClearUnits},
+    {0, L"清空所选解锁", FnLabel::kInvalid, Action::ClearUnits, {},
+     L"清空 Alt+U 和科技库解锁  ·  保留阵营科技和生产队列"},
     {'B', L"沿岸布阵", FnLabel::kInvalid, Action::Coast, L"Beach",
      L"单击或拖选岸段  ·  载具优先，步兵补位"},
     {0, L"残血自动回撤", FnLabel::kAutoRetreat, Action::Toggle, {},
@@ -58,7 +59,7 @@ constexpr Option kOptions[] = {
     {'L', L"自动装载", FnLabel::kInvalid, Action::Load, L"Load",
      L"按兵种均分，计入已有乘员  ·  混选乘员和载具"},
     {'G', L"自动驻军", FnLabel::kInvalid, Action::Garrison, L"Garrison",
-     L"选择己方步兵  ·  先分占附近空楼，再补齐驻军"},
+     L"全图寻找可达民房  ·  先分占空楼，再补齐驻军"},
     {0, L"工厂生产进度", FnLabel::kInvalid, Action::Production, {},
      L"在玩家和 AI 的工厂上方显示在产项目图标与进度"},
     {0, L"红血单位标记", FnLabel::kInvalid, Action::Red, {},
@@ -73,6 +74,14 @@ constexpr Option kOptions[] = {
      L"实验  ·  仅敌对电脑  ·  左键确认单栋，右键取消"},
     {0, L"奖励箱显示", FnLabel::kCrateDisplay, Action::Toggle, {},
      L"固定箱标奖励类别  ·  随为拾取时抽取，危为危险效果"},
+    {0, L"弹道辅助", FnLabel::kInvalid, Action::Ballistics, {},
+     L"按住 Ctrl 预览  ·  橙叉为落点，绿框为推荐格，红圈为敌弹"},
+    {0, L"矿区收益", FnLabel::kInvalid, Action::OreValue, {},
+     L"鼠标指向矿石  ·  查看单格、整片矿区及当前精炼加成"},
+    {0, L"瞬间建造（单机）", FnLabel::kInvalid, Action::InstantBuild, {},
+     L"仅己方  ·  正常扣费  ·  建筑手动放置  ·  换局关闭"},
+    {0, L"自动维修建筑", FnLabel::kInvalid, Action::AutoRepair, {},
+     L"资金 > 3000  ·  己方与驻军建筑  ·  手动取消后本次不再启动"},
 };
 static_assert(std::size(kOptions) == kHomeOptions);
 
@@ -327,6 +336,10 @@ bool OverlayMenu::RunOption(hook::ITrainer& trainer, const State& state, int ind
     return false;
   }
   typing_ = false;
+  if (action == Action::InstantBuild) {
+    instant_requested_ = true;
+    return false;
+  }
   if (action == Action::SellAI) {
     sale_requested_ = true;
     return false;
@@ -341,7 +354,10 @@ bool OverlayMenu::RunOption(hook::ITrainer& trainer, const State& state, int ind
   }
   bool* local = action == Action::Production ? &fields_.production :
                 action == Action::Red ? &fields_.red :
-                action == Action::Harvest ? &fields_.harvest : nullptr;
+                action == Action::Harvest ? &fields_.harvest :
+                action == Action::OreValue ? &fields_.ore_value :
+                action == Action::AutoRepair ? &fields_.auto_repair :
+                action == Action::Ballistics ? &fields_.ballistics : nullptr;
   if (local) {
     *local = !*local;
     frame_.notice = std::wstring(option.name) + (*local ? L"已开启" : L"已关闭");
@@ -352,11 +368,18 @@ bool OverlayMenu::RunOption(hook::ITrainer& trainer, const State& state, int ind
     return false;
   }
   if (action == Action::Unit) return Activate(trainer, state, true);
+  if (action == Action::ClearUnits) {
+    const int count = trainer.OnClearManualTech(epoch_);
+    frame_.notice = count < 0 ? L"对局已变化，请重新操作"
+                  : count == 0 ? L"没有所选单位或科技库解锁可清空"
+                  : std::format(L"已清空所选和科技库解锁，共 {} 项  ·  阵营科技保留", count);
+    return count > 0;
+  }
   if (option.label != FnLabel::kInvalid) {
     const auto label = option.label;
     const bool active = state.ckbox_states.at(label).activate;
-    const bool desired = action != Action::ClearUnits && !active;
-    if (active != desired) trainer.OnCheckboxEvent(label, desired);
+    const bool desired = !active;
+    trainer.OnCheckboxEvent(label, desired);
     const auto after = trainer.state();
     const bool actual = after.ckbox_states.at(label).activate;
     if (label == FnLabel::kAutoClear) {
@@ -367,8 +390,7 @@ bool OverlayMenu::RunOption(hook::ITrainer& trainer, const State& state, int ind
       return false;
     }
     frame_.notice = actual != desired ? L"未能切换，请检查当前对局"
-                    : action == Action::ClearUnits ? L"已清空所选解锁，列表解锁不受影响"
-                                 : std::wstring(option.name) +
+                    : std::wstring(option.name) +
                                        (actual ? L" · 已开启" : L" · 已关闭");
     if (label == FnLabel::kAutoRetreat && desired && actual)
       frame_.notice = L"回撤已开启 · 成功下令后离队，优先安全维修点";
@@ -791,10 +813,16 @@ void OverlayMenu::Compose(const State& state) {
       const auto& option = kOptions[i];
       const auto action = option.action;
       const bool toggle = action == Action::Toggle || action == Action::Production ||
-                          action == Action::Red || action == Action::Harvest;
+                          action == Action::Red || action == Action::Harvest ||
+                          action == Action::Ballistics || action == Action::OreValue ||
+                          action == Action::InstantBuild || action == Action::AutoRepair;
       const bool active = action == Action::Production ? fields_.production :
                           action == Action::Red ? fields_.red :
                           action == Action::Harvest ? fields_.harvest :
+                          action == Action::Ballistics ? fields_.ballistics :
+                          action == Action::OreValue ? fields_.ore_value :
+                          action == Action::InstantBuild ? instant_build_ :
+                          action == Action::AutoRepair ? fields_.auto_repair :
                           action == Action::Toggle && state.ckbox_states.at(option.label).activate;
       const bool bound = option.key && (option.action != Action::Unit || state.selection_shortcut);
       std::wstring shortcut;

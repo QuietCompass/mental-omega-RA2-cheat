@@ -1,5 +1,10 @@
 #pragma once
 
+namespace yrpp {
+class BuildingClass;
+class HouseClass;
+}
+
 namespace yrtr::backend::hook {
 class MemoryAPI;
 }
@@ -7,6 +12,7 @@ class MemoryAPI;
 namespace yrtr::backend::features {
 
 namespace garrison {
+bool OccupiedWrench(const yrpp::BuildingClass* building, const yrpp::HouseClass* player);
 // The two UI queries may run separately. Neither keeps a target or a
 // passenger pointer, and the second one must recheck the current garrison.
 struct CursorFacts {

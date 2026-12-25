@@ -7,7 +7,44 @@
 #include <utility>
 #include <vector>
 
+#include "backend/features/coast_plan.h"
+
 namespace yrtr::backend::features::support {
+
+// Civilian occupation is reported as Capture by the infantry cursor.
+// Some occupiable structures also accept Enter. This check is only for an
+// Occupier paired with a validated CanBeOccupied building with free seats.
+template<class Action>
+constexpr bool GarrisonCursor(Action a) {
+  return a == Action::Capture || a == Action::Enter;
+}
+
+// Locate the eight-neighbour perimeter of the actual foundation. A building
+// centre is usually blocked and cannot establish a path to the building.
+// A click samples each footprint once, regardless of the number of soldiers.
+template<class Occupies>
+std::vector<coast::Cell> GarrisonEdges(coast::Cell center, int w, int h, Occupies occupies) {
+  std::vector<coast::Cell> edge;
+  if (!center.Valid() || w <= 0 || h <= 0 || w > 512 || h > 512) return edge;
+  const int left = std::max(0, center.x - w), top = std::max(0, center.y - h);
+  const int right = std::min(511, center.x + w), bottom = std::min(511, center.y + h);
+  const int stride = right - left + 1;
+  std::vector<unsigned char> mask(stride * (bottom - top + 1));
+  for (int y = top; y <= bottom; ++y) {
+    for (int x = left; x <= right; ++x) {
+      if (!occupies(coast::Cell{x,y})) continue;
+      mask[(y-top)*stride + x-left] = 2;
+      for (int j = std::max(top,y-1); j <= std::min(bottom,y+1); ++j)
+        for (int i = std::max(left,x-1); i <= std::min(right,x+1); ++i) {
+          auto& value = mask[(j-top)*stride + i-left];
+          if (!value) value = 1;
+        }
+    }
+  }
+  for (int i = 0; i < std::ssize(mask); ++i)
+    if (mask[i] == 1) edge.push_back({left+i%stride, top+i/stride});
+  return edge;
+}
 
 struct Seat {
   int space;

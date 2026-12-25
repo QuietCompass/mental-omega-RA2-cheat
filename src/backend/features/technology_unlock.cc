@@ -867,6 +867,17 @@ bool TechnologyUnlock::SetFactionEnabled(bool enabled, bool game_active) {
   return true;
 }
 
+int TechnologyUnlock::ClearManualUnlocks() {
+  // Drain both manual sources before checking any sidebar entry. A shared
+  // type is retired once. Relock still honours factions and active orders.
+  if (selected_ids_.empty() && catalog_ids_.empty()) return 0;
+  selected_ids_.insert(catalog_ids_.begin(), catalog_ids_.end());
+  catalog_ids_.clear();
+  const int count = static_cast<int>(selected_ids_.size());
+  Relock(selected_ids_, true);
+  return count;
+}
+
 bool TechnologyUnlock::SetSelectedEnabled(bool enabled, bool game_active) {
   if (!enabled) {
     Relock(selected_ids_, game_active);

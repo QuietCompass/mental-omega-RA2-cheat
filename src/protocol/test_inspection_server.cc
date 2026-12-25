@@ -7,6 +7,8 @@
 #include <iostream>
 #include <thread>
 #include "backend/features/coast_plan.h"
+#include "backend/features/ballistics.h"
+#include "backend/features/ore_plan.h"
 #include "backend/features/crate_display.h"
 #include "backend/features/fake_buildings.h"
 #include "backend/features/disguise_badges.h"
@@ -52,6 +54,16 @@ class DemoTrainer final : public backend::hook::ITrainer {
   }
   void OnRecallEnemyAircraftEvent() override {
     ++state_.aircraft_recall.request_serial;
+  }
+
+  int OnClearManualTech(uint32_t epoch) override {
+    if (!epoch || epoch != state_.tech_epoch) return -1;
+    auto& selected = state_.ckbox_states.at(FnLabel::kUnlockSelectedTech).activate;
+    const int count = static_cast<int>(state_.catalog_unlocks.size()) +
+                      (selected && !std::ranges::contains(state_.catalog_unlocks, "ABRM"));
+    selected = false;
+    state_.catalog_unlocks.clear();
+    return count;
   }
 
   TechActionResult OnTechAction(const TechAction& request) override {
@@ -657,6 +669,208 @@ void TestCrates(bool save) {
   std::cout << "[OK] Crates: 256 values, fixed and random, preplaced, duplicate, pickup, map change, RGB565/555.\n";
 }
 
+void TestOre(bool save) {
+  using namespace backend::features;
+  using namespace ore;
+  const auto normal = Price(750, {1, 750}, 1., 0, .25);
+  CHECK(normal && normal->tile == 750 && normal->patch == 750 && !normal->bonus);
+  const auto custom = Price(75, {4, 900}, 1.2, 2, .25);
+  CHECK(custom && custom->tile == 135 && custom->patch == 1620 && custom->bonus == .5);
+  CHECK(custom->tile_base == 90 && custom->patch_base == 1080);
+  CHECK(!Price(0, {}, 1., 0, .25));
+  CHECK(!Price(1, {}, 1., -1, .25));
+  CHECK(!Price(1, {}, 1e100, 1, .25));
+  CHECK(!Price(1, {}, 1., 1, NAN));
+  const auto rounded = Price(75, {2, 150}, 1., 1, .25);
+  CHECK(rounded && rounded->patch == 188 && rounded->patch - rounded->patch_base == 38);
+  const auto fractional = Price(75, {1, 75}, 1.1, 1, .25);
+  CHECK(fractional && fractional->tile_base == 83 && fractional->tile == 103);
+
+  Survey survey;
+  const Cell start{10, 10};
+  auto read = [&](Cell p) {
+    if (p == start) return 50;
+    if (p == Cell{11, 11}) return 75;
+    if (p == Cell{11, 12}) return 525;
+    if (p == Cell{13, 12}) return 750;
+    return 0;
+  };
+  survey.Start(start, read(start));
+  survey.Step(read, 1);
+  CHECK(!survey.Ready() && !survey.Total().cells);
+  survey.Step(read);
+  CHECK(survey.Ready() && survey.Contains({11, 12}) && !survey.Contains({13, 12}));
+  CHECK_EQ(survey.Total().cells, 3);
+  CHECK_EQ(survey.Total().value, 650);
+  survey.Start(start, read(start));
+  survey.Step([&](Cell p) { return p == Cell{11, 11} ? 0 : read(p); });
+  CHECK_EQ(survey.Total().value, 50);  // Mined out or shrouded link.
+  survey.Start({511, 1}, 50);
+  survey.Step([](Cell p) { return p == Cell{0, 2} ? 75 : 0; });
+  CHECK_EQ(survey.Total().cells, 1);
+  survey.Start({0, 0}, 50);
+  const auto dense = [](Cell p) { return p.x < 64 && p.y < 64 ? 50 : 0; };
+  for (int pass = 0; pass < 4; ++pass) {
+    CHECK(!survey.Ready());
+    survey.Step(dense);
+  }
+  CHECK_EQ(survey.Total().value, 4096 * 50);
+  survey.Refresh({1, 1}, 50);
+  survey.Step(dense);
+  CHECK(!survey.Ready() && survey.Total().cells == 4096);
+  survey.Step([](Cell) { return 0; }, 4096);
+  CHECK(survey.Ready() && survey.Total().cells < 4096);
+  survey.Refresh({127, 127}, 50);
+  CHECK(!survey.Total().cells);
+  survey.Clear();
+  CHECK(!survey.Ready() && !survey.Contains({0, 0}));
+  CHECK_EQ(Place(20, 20, 640, kWidth), 40);
+  CHECK_LT(Place(659, 20, 640, kWidth) + kWidth, 659);
+  CHECK_EQ(Place(5, 0, kHeight, kHeight), 0);
+  const auto price = Price(600, {24, 13600}, 1., 1, .25);
+  CHECK(price && price->tile == 750 && price->patch == 17000);
+  CHECK(price->tile_base == 600 && price->tile - price->tile_base == 150);
+  CHECK(price->patch_base == 13600 && price->patch - price->patch_base == 3400);
+  const OverlayFrame compact{.ore_tip = Price(600, {24, 13600}, 1., 0, .25)};
+  const auto plain = OverlayCanvas::Rasterize(compact);
+  CHECK_EQ(plain.size(), kCompactWidth * kCompactHeight);
+  CHECK(plain != OverlayCanvas::Rasterize(compact, 0x7C00, 0x03E0, 31));
+  const OverlayFrame frame{.ore_tip = price};
+  const auto pixels = OverlayCanvas::Rasterize(frame);
+  CHECK_EQ(pixels.size(), kWidth * kHeight);
+  CHECK(pixels != OverlayCanvas::Rasterize(frame, 0x7C00, 0x03E0, 31));
+  if (save) {
+    std::ofstream no_bonus("ore-plain.rgb565", std::ios::binary);
+    no_bonus.write(reinterpret_cast<const char*>(plain.data()), plain.size() * 2);
+    CHECK(no_bonus.good());
+    std::ofstream file("ore-tip.rgb565", std::ios::binary);
+    file.write(reinterpret_cast<const char*>(pixels.data()), pixels.size() * 2);
+    CHECK(file.good());
+  }
+  std::cout << "[OK] Hover ore, mixed veins, gaps, survey budget, live bonuses and 565/555 tip.\n";
+}
+
+void TestBallistics(bool save) {
+  using namespace backend::features;
+  using namespace arc;
+  CHECK(Supported(true, false, 0, false, false, false));
+  CHECK(!Supported(false, false, 0, false, false, false));
+  CHECK(!Supported(true, true, 0, false, false, false));
+  CHECK(!Supported(true, false, 2, false, false, false));
+  CHECK(!Supported(true, false, 0, false, true, false));
+  constexpr int start = 10*cell + 128;
+  const Gun gun{{start,start,0},{start,start,300},5*cell,14*cell,6,true};
+  CHECK(!Launch(gun,{start+4*cell,start,0}));
+  CHECK(!Launch(gun,{start+15*cell,start,0}));
+  CHECK(Launch(gun,{start+14*cell,start,0}));
+  CHECK(Launch(gun,{start+5*cell,start,0}));
+  auto turret = gun;
+  turret.barrel = 170;
+  const Coord east{start+10*cell,start,0}, north{start,start-10*cell,0};
+  CHECK((Origin(turret,east) == Coord{start+170,start,300}));
+  CHECK((Origin(turret,north) == Coord{start,start-170,300}));
+  auto aligned = gun;
+  aligned.muzzle.x += 170;
+  CHECK_EQ(Launch(turret,east)->x, Launch(aligned,east)->x);
+  CHECK(!Supported(true, false, 0, true, false, false));
+  CHECK(!Supported(true, false, 0, false, false, true));
+  auto flat = [](Coord) { return std::optional{Ground{0}}; };
+  auto deck = [](Coord) { return std::optional{Ground{0,416}}; };
+  auto missing = [](Coord) -> std::optional<Ground> { return {}; };
+  CHECK(!Predict(gun.muzzle, {0,0,0}, 6, missing));
+  CHECK(!Predict(gun.muzzle, {0,0,0}, 0, flat));
+  CHECK(!Predict(gun.muzzle, {std::numeric_limits<double>::quiet_NaN(),0,0}, 6, flat));
+  CHECK(!Predict({5,5,12}, {-40,0,1}, 6, flat));
+  auto bridge = Predict({500,500,420}, {1,0,-8}, 6, deck);
+  CHECK(bridge && bridge->at.z == 416 && bridge->frames == 1);
+  auto under = Predict({500,500,200}, {1,0,-8}, 6, deck);
+  CHECK(under && under->at.z == 0);
+  const auto descent = Predict({500,500,20}, {10,0,0}, 6, flat);
+  CHECK(descent && descent->at.x == 530 && descent->frames == 3);
+  const auto low = Launch(Gun{gun.center,gun.muzzle,0,gun.range,6,false},
+                          {start+10*cell,start,0});
+  const auto high = Launch(gun,{start+10*cell,start,0});
+  CHECK(low && high && high->z > low->z);
+
+  // Two plateaus at the same horizontal distance require opposite corrections.
+  std::vector<Mark> marks;
+  for (int h : {416,832}) {
+    auto terrain = [h](Coord p) {
+      return std::optional{Ground{p.x < 15*cell ? 0 : h}};
+    };
+    auto pick = [&](int x, int y) -> std::optional<Coord> {
+      Coord p{x*cell+128,y*cell+128,0};
+      p.z = terrain(p)->floor;
+      return p;
+    };
+    const Coord goal = *pick(20,10);
+    const auto launch = Launch(gun, goal);
+    CHECK(launch);
+    const int y = h == 416 ? 185 : 395;
+    auto project = [=](Coord p, Symbol symbol, int r = 0, bool spread = false) {
+      return Mark{50 + int((p.x-start)*42./cell), y - int((p.z-h)*0.14), symbol, r, spread};
+    };
+    auto hit = Predict(gun.muzzle, *launch, gun.gravity, terrain,
+                       [&](Coord p) { marks.push_back(project(p, Symbol::Path)); });
+    CHECK(hit && hit->at.z == h);
+    const double miss = Error(hit->at,goal);
+    CHECK(miss > 128*128);
+    const Gun guns[] = {gun,gun};
+    const auto aim = Recommend(guns,goal,2*miss,terrain,pick);
+    CHECK_EQ(aim.x, goal.x + (h == 416 ? -cell : cell));
+    CHECK_EQ(aim.y, goal.y);
+    const auto corrected = Launch(gun,aim);
+    CHECK(corrected);
+    const auto result = Predict(gun.muzzle,*corrected,gun.gravity,terrain);
+    CHECK(result && Error(result->at,goal) < miss && Error(result->at,goal) < 128*128);
+    CHECK(Recommend(guns,goal,0,terrain,pick) == goal);
+    CHECK(Recommend(guns,goal,2*miss,terrain,pick,[](Coord) { return false; }) == goal);
+    std::vector<Gun> battery(64, gun);
+    CHECK(Recommend(battery,goal,battery.size()*miss,terrain,pick) == aim);
+    const Gun restricted[] = {gun, Gun{gun.center,gun.muzzle,10*cell,10*cell,6,true}};
+    CHECK(Recommend(restricted,goal,2*miss,terrain,pick) == goal);
+    // Resume from a measured in-flight state, without the original target.
+    auto p = gun.muzzle;
+    auto v = *launch;
+    for (int n=0; n<6; ++n) {
+      v.z -= gun.gravity;
+      p = {int(p.x+v.x), int(p.y+v.y), int(p.z+v.z)};
+    }
+    auto tracked = Predict(p,v,gun.gravity,terrain);
+    CHECK(tracked && tracked->at == hit->at && tracked->frames+6 == hit->frames);
+    marks.push_back(project(goal,Symbol::Target));
+    marks.push_back(project(hit->at,Symbol::Estimate,30,true));
+    marks.push_back(project(aim,Symbol::Aim));
+    std::cout << "[OK] plateau=" << h << " original error=" << std::sqrt(miss)/cell
+              << " corrected=" << std::sqrt(Error(result->at,goal))/cell << " cells\n";
+  }
+  marks.push_back({115,480,Symbol::Friendly,36});
+  marks.push_back({290,480,Symbol::Enemy,36});
+  marks.push_back({465,480,Symbol::Other,36,true});
+  constexpr int w=600,h=540;
+  for (bool rgb565 : {true,false}) {
+    constexpr uint16_t empty=0x1105;
+    std::vector<uint16_t> pixels(w*h,empty);
+    intent::Paint(pixels,w,{0,0,w,h},{},rgb565,{}, {}, {}, {}, {},marks);
+    CHECK_NE(pixels[480*w+290],pixels[480*w+115]);
+    CHECK_EQ(pixels[480*w+290],rgb565 ? 0xFAC9 : 0x7D69);
+    CHECK_NE(pixels[185*w+470+6],empty);
+    CHECK_NE(pixels[185*w+428+29],empty);
+    if (save && rgb565) {
+      std::ofstream file("ballistics.rgb565",std::ios::binary);
+      file.write(reinterpret_cast<const char*>(pixels.data()),pixels.size()*2);
+      CHECK(file.good());
+    }
+    std::fill(pixels.begin(),pixels.end(),empty);
+    intent::Paint(pixels,w,{5,4,110,90},{285,480},rgb565,{}, {}, {}, {}, {},marks);
+    CHECK_NE(pixels[4*w+10],empty);
+    for (int y=0;y<h;++y)
+      for (int x=0;x<w;++x)
+        if (x<5 || x>=115 || y<4 || y>=94) CHECK_EQ(pixels[y*w+x],empty);
+  }
+  std::cout << "[OK] Arcing, group aim, continued flight, bridge, bounds and RGB565/555.\n";
+}
+
 void TestThreatAlerts(bool save) {
   using namespace backend::features;
   using namespace intent;
@@ -1069,6 +1283,8 @@ void TestMenu(DemoTrainer& demo, bool save) {
   TestFakeBuildings(save);
   TestDisguiseAlerts(save);
   TestThreatAlerts(save);
+  TestOre(save);
+  TestBallistics(save);
   TestCrates(save);
   TestSquarePreview(save);
   TestCoastPreview(save);
@@ -1154,8 +1370,8 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK_EQ(f.tab, 3);
   update({MenuInput::Cycle, 1});
   CHECK_EQ(f.tab, 0);
-  CHECK_EQ(f.rows.size(), 30u);
-  CHECK_EQ(layout.Lines(0), 15);
+  CHECK_EQ(f.rows.size(), 34u);
+  CHECK_EQ(layout.Lines(0), 17);
   constexpr std::string_view common = "PUFCSRBLGHT";
   constexpr int rows[] = {0, 1, 2, 3, 4, 5, 7, 21, 22, 26, 27};
   for (int key = 'A'; key <= 'Z'; ++key) {
@@ -1198,6 +1414,35 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK(hit(layout.Grip()).kind == Control::Grip);
   preview("menu-home.rgb565");
   auto home = [&](int row) { return click(layout.Row(0, row, false)); };
+  CHECK(f.rows[16].label == L"驻军中立建筑可维修" && f.rows[16].active);
+  home(16);
+  CHECK(!f.rows[16].active);
+  home(16);
+  CHECK(f.rows[16].active);
+  CHECK(f.rows[32].label == L"瞬间建造（单机）" && !f.rows[32].active);
+  CHECK(f.rows[33].label == L"自动维修建筑" && f.rows[33].active && menu.Fields().auto_repair);
+  home(32);
+  CHECK(menu.TakeInstantBuildRequest() && !menu.TakeInstantBuildRequest());
+  CHECK(!f.rows[32].active);  // Only the backend can acknowledge a successful toggle.
+  menu.SetInstantBuild(true, demo.state());
+  CHECK(f.rows[32].active);
+  home(32);
+  CHECK(menu.TakeInstantBuildRequest());
+  menu.SetInstantBuild(false, demo.state());
+  home(33);
+  CHECK(!menu.Fields().auto_repair && !f.rows[33].active && !f.rows[32].active);
+  home(33);
+  CHECK(menu.Fields().auto_repair && f.rows[33].active);
+  CHECK(f.rows[31].label == L"矿区收益" && f.rows[31].active && menu.Fields().ore_value);
+  home(31);
+  CHECK(!f.rows[31].active && !menu.Fields().ore_value);
+  home(31);
+  CHECK(f.rows[31].active && menu.Fields().ore_value);
+  CHECK(f.rows[30].label == L"弹道辅助" && f.rows[30].active && menu.Fields().ballistics);
+  home(30);
+  CHECK(!f.rows[30].active && !menu.Fields().ballistics && f.rows[10].active);
+  home(30);
+  CHECK(f.rows[30].active && menu.Fields().ballistics);
   CHECK(f.rows[29].label == L"奖励箱显示" && f.rows[29].active);
   home(29);
   CHECK(!f.rows[29].active && !demo.state().ckbox_states.at(FnLabel::kCrateDisplay).activate);
@@ -1217,7 +1462,7 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK(demo.state().ckbox_states.at(FnLabel::kHiddenUnitDisplay).activate);
   CHECK(f.rows[12].active);
   update({MenuInput::Navigate, 1});
-  CHECK_EQ(f.cursor, 27);
+  CHECK_EQ(f.cursor, 12 + layout.Lines(0));
   update({MenuInput::Navigate, -1});
   CHECK_EQ(f.cursor, 12);
   CHECK(f.rows[7].label == L"沿岸布阵");
@@ -1295,7 +1540,7 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK(demo.state().ckbox_states.at(FnLabel::kProxyUnitControl).activate);
   home(0);
   CHECK(!demo.state().ckbox_states.at(FnLabel::kProxyUnitControl).activate);
-  std::cout << "[OK] Eleven mnemonic actions, three tab keys, 19 click-only rows, factory/miners/crates/red markers on.\n";
+  std::cout << "[OK] Eleven mnemonic actions, three tab keys, 23 click-only rows, instant build off, auto repair on, factory/miners/crates/red markers/ballistics/repair/ore on.\n";
   menu.Layout({464, 420});
   update({MenuInput::Tab, 0});
   CHECK(f.Scrolls());
@@ -1305,6 +1550,17 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK_EQ(f.first, 0);
   preview("compact.rgb565");
   update({MenuInput::Jump, 1});
+  CHECK_EQ(f.first + f.cursor, 33);
+  CHECK(f.rows[f.cursor].label == L"自动维修建筑" && f.rows[f.cursor].active);
+  update({MenuInput::Move, -1});
+  CHECK(f.rows[f.cursor].label == L"瞬间建造（单机）" && !f.rows[f.cursor].active);
+  update({MenuInput::Move, -1});
+  CHECK_EQ(f.first + f.cursor, 31);
+  CHECK(f.rows[f.cursor].label == L"矿区收益" && f.rows[f.cursor].active);
+  update({MenuInput::Move, -1});
+  CHECK_EQ(f.first + f.cursor, 30);
+  CHECK(f.rows[f.cursor].label == L"弹道辅助" && f.rows[f.cursor].active);
+  update({MenuInput::Move, -1});
   CHECK_EQ(f.first + f.cursor, 29);
   CHECK(f.rows[f.cursor].label == L"奖励箱显示" && f.rows[f.cursor].active);
   update({MenuInput::Move, -1});
@@ -1364,7 +1620,7 @@ void TestMenu(DemoTrainer& demo, bool save) {
   shortcut('R');
   CHECK(demo.state().ckbox_states.at(FnLabel::kTankSpin).activate);
   CHECK(menu.frame().notice.find(L"Alt+R") != std::wstring::npos);
-  CHECK(!demo.state().ckbox_states.at(FnLabel::kRepairGarrisonedBuildings).activate);
+  CHECK(demo.state().ckbox_states.at(FnLabel::kRepairGarrisonedBuildings).activate);
   shortcut('R');
   CHECK(!demo.state().ckbox_states.at(FnLabel::kTankSpin).activate);
   shortcut('S');
@@ -1458,15 +1714,30 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK(menu.frame().action.starts_with(L"解锁建造"));
   CHECK(click(layout.Action()));
   CHECK(menu.frame().action.starts_with(L"撤销列表解锁"));
+  CHECK(!update({MenuInput::Click, 0}));
+  CHECK(click(layout.Action()));
+  CHECK_EQ(demo.state().catalog_unlocks.size(), 2u);
   CHECK(shortcut('U'));
   CHECK(shortcut('U'));
   CHECK(demo.state().ckbox_states.at(FnLabel::kUnlockSelectedTech).activate);
   click(layout.Tab(0));
-  home(6);
+  CHECK(home(6));
+  CHECK(menu.frame().notice.find(L"共 2 项") != std::wstring::npos);
   click(layout.Tab(1));
   CHECK(demo.state().ckbox_states.at(FnLabel::kUnlockPlayerFactionTech).activate);
   CHECK(!demo.state().ckbox_states.at(FnLabel::kUnlockSelectedTech).activate);
+  CHECK(demo.state().catalog_unlocks.empty());
+  CHECK(!update({MenuInput::Click, 1}));
+  CHECK(click(layout.Action()));
   CHECK_EQ(demo.state().catalog_unlocks.at(0), "ABRMSTORYB");
+  CHECK_EQ(demo.OnClearManualTech(demo.state().tech_epoch + 1), -1);
+  click(layout.Tab(0));
+  CHECK(home(6));  // Catalog only, selection toggle already off.
+  CHECK(demo.state().catalog_unlocks.empty());
+  CHECK(!home(6));
+  click(layout.Tab(1));
+  CHECK(!update({MenuInput::Click, 1}));
+  CHECK(click(layout.Action()));
   update({MenuInput::Scope});
   CHECK_EQ(menu.frame().rows.size(), 1u);
   CHECK(!update({MenuInput::Click, 0}));

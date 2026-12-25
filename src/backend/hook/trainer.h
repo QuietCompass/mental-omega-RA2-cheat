@@ -40,6 +40,8 @@ class ITrainer {
   virtual void OnRecallEnemyAircraftEvent() = 0;
   virtual InspectionReply Inspect(const InspectionRequest& request) = 0;
   virtual TechActionResult OnTechAction(const TechAction& request) = 0;
+  // Panel command. A stale session returns -1, otherwise the distinct count.
+  virtual int OnClearManualTech(uint32_t epoch) = 0;
 };
 
 // Coordinates public feature state. Game-specific implementation details live
@@ -66,6 +68,7 @@ class Trainer final : public ITrainer {
   void OnRecallEnemyAircraftEvent() final;
   InspectionReply Inspect(const InspectionRequest& request) final;
   TechActionResult OnTechAction(const TechAction& request) final;
+  int OnClearManualTech(uint32_t epoch) final;
 
  private:
   void ApplyFeatureState(FnLabel label, bool enabled);

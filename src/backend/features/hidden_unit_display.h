@@ -11,6 +11,17 @@ class MemoryAPI;
 
 namespace yrtr::backend::features {
 
+namespace hidden {
+
+// Runtime art decides the drawing path. A SHP body has a second visual
+// check after UnitClass::DrawIt. Voxel units keep their existing renderer.
+template<class Visual>
+bool SupplementUnitShape(bool carried, bool warping, bool voxel, Visual hidden) {
+  return !carried && !warping && !voxel && hidden();
+}
+
+}  // namespace hidden
+
 // One panel control owns the complete display and mouse transaction. Preview events
 // carry values only and never become a game selection.
 class HiddenUnitDisplay {

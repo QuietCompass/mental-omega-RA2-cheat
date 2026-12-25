@@ -1,7 +1,9 @@
 #pragma once
 
 #include <algorithm>
+#include <optional>
 #include <string>
+#include "backend/features/ore_plan.h"
 #include <vector>
 
 namespace yrtr::backend::features {
@@ -10,7 +12,7 @@ inline constexpr int kPanelWidth = 1000, kPanelHeight = 750;
 inline constexpr int kMinWidth = 464, kMinHeight = 420;
 inline constexpr int kMaxWidth = 1600, kMaxHeight = 1200;
 inline constexpr int kToastHeight = 38;
-inline constexpr int kHomeOptions = 30;
+inline constexpr int kHomeOptions = 34;
 
 enum class Formation { Coast, Square, Heart, Text };
 enum class Boarding { Transport, Garrison };
@@ -19,6 +21,9 @@ struct FieldOptions {
   bool production = true;
   bool red = true;
   bool harvest = true;
+  bool ballistics = true;
+  bool ore_value = true;
+  bool auto_repair = true;
 };
 
 struct OverlayBox {
@@ -97,7 +102,8 @@ struct OverlayLayout {
     if (tab == 2) return 9;
     if (tab == 0) {
       const int cols = Columns(tab);
-      return std::min((kHomeOptions + cols - 1) / cols, space / 25);
+      // Keep all 34 options on the default two-column panel.
+      return std::min((kHomeOptions + cols - 1) / cols, space / (cols == 2 ? 23 : 25));
     }
     return std::max(1, space / 28);
   }
@@ -111,7 +117,7 @@ struct OverlayLayout {
     const int line = i % Lines(tab), col = i / Lines(tab);
     const int stride = (W() - 18 - (scroll ? 15 : 0)) / Columns(tab);
     return {12 + col * stride, ListY(tab) + line * RowHeight(tab), stride - 6,
-            RowHeight(tab) - (tab == 0 ? 4 : 1)};
+            RowHeight(tab) - (tab == 0 ? (RowHeight(tab) < 25 ? 2 : 4) : 1)};
   }
   OverlayBox Tab(int index) const {
     int w = (W() - 24) / 4;
@@ -230,14 +236,17 @@ struct OverlayFrame {
   int dropdown = -1, drop_first = 0, drop_selected = 0, drop_count = 0;
   std::vector<std::wstring> choices;
   bool toast = false, docked = false;
+  std::optional<ore::Estimate> ore_tip;
   bool operator==(const OverlayFrame&) const = default;
   bool Scrolls() const {
     return tab != 2 && total > layout.Capacity(tab);
   }
   int PixelWidth() const {
+    if (ore_tip) return ore_tip->Width();
     return docked ? 72 : toast ? std::min(layout.width, 560) : layout.width;
   }
   int PixelHeight() const {
+    if (ore_tip) return ore_tip->Height();
     return (docked || toast) ? kToastHeight : layout.height;
   }
   Hit Pick(int x, int y) const {

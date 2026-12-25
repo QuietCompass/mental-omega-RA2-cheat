@@ -85,6 +85,7 @@ $hooks = @(
   @{ Name='ShroudSpecialMove'; Address=0x004DDE85; Hex='8A 88 8D 0C 00 00' },
   @{ Name='ShroudMoveClick'; Address=0x004DE26B; Hex='38 98 8D 0C 00 00' },
   @{ Name='GameOverlay'; Address=0x004F455D; Hex='E8 3E 04 0E 00' },
+  @{ Name='InstantBuild'; Address=0x004C9B63; Hex='8D 7E 2C 8B CF' },
   @{ Name='HiddenRelease'; Address=0x0069328B; Hex='E8 20 87 E1 FF' },
   @{ Name='HiddenForceKey'; Address=0x00700668; Hex='E8 53 EF E4 FF' },
   @{ Name='HiddenCellAction'; Address=0x004AE927; Hex='FF 95 40 01 00 00' },
@@ -170,6 +171,12 @@ $hooks = @(
 )
 
 $functionInvariants = @(
+  @{ Name='RepairWrenchEvent'; Address=0x004AC0E7; Hex='6A 15 89 11 88 41 04 8B 0D 4C 3D A8 00 8B 51 30' },
+  @{ Name='RepairWrenchState'; Address=0x00450813; Hex='8A 86 E8 06 00 00 84 C0' },
+  @{ Name='FactoryStepTimer'; Address=0x004C9B68; Hex='E8 C3 CA F5 FF 85 C0 75 49 8B 46 38 85 C0 74 42 8B 4E 3C' },
+  @{ Name='FactoryApplyStep'; Address=0x004C9B7B; Hex='8B 56 24 03 D1 B3 01 89 56 24' },
+  @{ Name='FactoryFinalCharge'; Address=0x004C9BC5; Hex='8B 7E 60 EB 02' },
+  @{ Name='FactoryDebit'; Address=0x004C9BF1; Hex='8B 4E 6C 57 E8 96 FB 02 00' },
   @{ Name='RepairModeBranch'; Address=0x006927CD; Hex='A0 98 09 88 00 84 C0 74 3F' },
   @{ Name='RepairCursorResult'; Address=0x00692801; Hex='84 C0 C7 44 24 10 0A 00 00 00 75 08 C7 44 24 10 0F 00 00 00' },
   @{ Name='SellModeOwnerUnmodified'; Address=0x006929DE; Hex='8B CE FF 52 3C' },

@@ -205,6 +205,50 @@ void TransportChecks() {
   std::cout << "[OK] Proportional transport, 256 partial crews, arbitrary kinds, sizes, capacity and queue.\n";
 }
 
+void GarrisonChecks() {
+  enum class Cursor { None, Attack, Enter, Capture, NoEnter };
+  Require(GarrisonCursor(Cursor::Capture) && GarrisonCursor(Cursor::Enter) &&
+          !GarrisonCursor(Cursor::Attack) && !GarrisonCursor(Cursor::NoEnter) &&
+          !GarrisonCursor(Cursor::None), "occupation cursor vs transport cursor");
+  using coast::Cell;
+  auto square = [](Cell c) { return (c.x == 50 || c.x == 51) && (c.y == 49 || c.y == 50); };
+  auto edges = GarrisonEdges({51,50}, 2, 2, square);
+  Require(edges.size() == 12 && std::ranges::contains(edges,Cell{49,48}) &&
+          std::ranges::none_of(edges,square), "use walkable perimeter, not blocked centre");
+  const auto irregular = GarrisonEdges({51,50}, 2, 2, [&](Cell c) {
+    return square(c) && c != Cell{51,50};
+  });
+  Require(std::ranges::contains(irregular,Cell{51,50}) &&
+          !std::ranges::contains(irregular,Cell{52,51}), "L-shaped footprint");
+  auto corner = GarrisonEdges({0,0},1,1,[](Cell p) { return p == Cell{0,0}; });
+  Require(corner.size()==3 && GarrisonEdges({0,0},0,1,square).empty(), "map border");
+  // One soldier can reach either bank, the other only the near one. A
+  // farther empty building must win over additional space in the near one.
+  const auto order = Assign(3,{{5,true},{2,true},{4,false},{1,true}},
+      {{0,0,1,1},{0,1,1,160*160},{1,0,1,4},{2,2,1,1}},true);
+  Require(order.size()==3 && order[0].unit==1 && order[0].seat==0 &&
+          order[1].unit==0 && order[1].seat==1 && order[2].seat==2,
+          "reachable before fill, no distance cap or disconnected assignment");
+  // A river divides 67 houses, with one soldier who can reach either bank.
+  // The last building can only be covered if this soldier is reassigned.
+  std::vector<Seat> houses(67, Seat{4,true});
+  std::vector<Choice> links;
+  for (int u = 0; u < 100; ++u)
+    for (int j = 0; j < 67; ++j)
+      if (u == 0 || j < 66)
+        links.push_back({u,j,1,(u-j)*(u-j)});
+  const auto spread = Assign(100, houses, std::move(links), true);
+  Require(spread.size()==100, "assign spare soldiers after coverage");
+  std::vector<int> occupied(67);
+  for (int i = 0; i < std::ssize(spread); ++i) {
+    const auto& c = spread[i];
+    Require(c.seat < 66 || c.unit == 0, "respect disconnected banks");
+    if (i < 67) Require(!occupied[c.seat], "cover all houses before filling");
+    Require(++occupied[c.seat] <= 4, "garrison capacity");
+  }
+  std::cout << "[OK] Garrison Capture, blocked centre, diagonal access, map edge, 160-cell coverage, 100 soldiers/67 houses.\n";
+}
+
 void BoardingChecks() {
   auto a = Assign(3, {{3,true},{2,true}},
       {{0,0,1,1},{0,1,1,2},{1,0,1,3},{2,0,1,5}}, true);
@@ -439,6 +483,7 @@ void LookupStress() {
 int main() {
   SaleChecks();
   TransportChecks();
+  GarrisonChecks();
   BoardingChecks();
   States();
   MineralRecovery();
