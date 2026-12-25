@@ -103,6 +103,54 @@ struct Panel {
     }
   }
 
+  void OreTip(const ore::Estimate& price) {
+    const int w = price.Width(), h = price.Height();
+    Box(0, 0, w, h, kLine);
+    Box(1, 1, w-2, h-2, kBase);
+    Box(0, 0, 3, h, kGold);
+    const auto area = price.cells ? std::format(L"矿区 {} 格", price.cells) : L"矿区";
+    const auto amount = [](int64_t n) { return L"$" + std::to_wstring(n); };
+    if (!price.bonus) {
+      Text(L"单格", 12, 1, 34, 26, small_font, kMuted);
+      Text(amount(price.tile), 49, 1, 92, 26, body, kText);
+      Text(L"精炼 0%", 142, 1, w-153, 26, small_font, kMuted, DT_RIGHT);
+      Box(12, 27, w-24, 1, kLine);
+      Text(area, 12, 28, 103, 27, small_font, kMuted);
+      const auto value = price.cells ? L"约 " + amount(price.patch) : L"统计中…";
+      Text(value, 115, 28, w-126, 27, value.size() > 9 ? small_font : title,
+           kGold, DT_RIGHT);
+      return;
+    }
+
+    auto percent = std::format(L"{:+.2f}", price.bonus * 100.);
+    while (percent.back() == L'0') percent.pop_back();
+    if (percent.back() == L'.') percent.pop_back();
+    Box(3, 1, w-4, 23, kInk);
+    Text(L"矿区收益", 12, 1, 82, 23, small_font, kMuted);
+    Text(L"基础", 96, 1, 60, 23, small_font, kMuted, DT_RIGHT);
+    Text(L"精炼 " + percent + L"%", 158, 1, 85, 23, small_font, kTeal, DT_RIGHT);
+    Text(L"预计到手", 264, 1, w-275, 23, small_font, kGold, DT_RIGHT);
+    const auto row = [&](int y, std::wstring_view label, int64_t base, int64_t total) {
+      Text(label, 12, y, 85, 26, small_font, kMuted);
+      const auto a = std::to_wstring(base);
+      const auto b = std::to_wstring(std::abs(total - base));
+      const auto c = amount(total);
+      Text(a, 94, y, 62, 26, a.size() > 6 ? small_font : body, kText, DT_RIGHT);
+      Text(total < base ? L"−" : L"+", 158, y, 20, 26, body, kTeal, DT_CENTER);
+      Text(b, 179, y, 64, 26, b.size() > 6 ? small_font : body, kTeal, DT_RIGHT);
+      Text(L"=", 245, y, 20, 26, body, kMuted, DT_CENTER);
+      Text(c, 265, y, w-276, 26, c.size() > 7 ? small_font : title, kGold, DT_RIGHT);
+    };
+    row(24, L"单格", price.tile_base, price.tile);
+    Box(12, 50, w-24, 1, kLine);
+    if (price.cells) {
+      row(51, area, price.patch_base, price.patch);
+    } else {
+      Text(L"矿区", 12, 51, 82, 26, small_font, kMuted);
+      Text(L"统计中…", 100, 51, w-111, 26, body, kMuted, DT_RIGHT);
+    }
+  }
+
   void Toast(std::wstring_view notice, int width) {
     Box(0, 0, width, kToastHeight, kLine);
     Box(1, 1, width - 2, kToastHeight - 2, kBase);
@@ -133,7 +181,7 @@ struct Panel {
     Box(12, 9, 44, 27, kTeal);
     Text(L"MO", 12, 9, 44, 27, title, kInk, DT_CENTER);
     Text(L"战术面板", 67, 0, 88, 45, title, kText);
-    if (w >= 525) Text(L"7.40.11", 155, 1, 68, 44, small_font, kMuted);
+    if (w >= 525) Text(L"7.40.17", 155, 1, 68, 44, small_font, kMuted);
     if (w >= 670) {
       for (int i = -1; i <= 1; ++i)
         Box(w / 2 - 48, 22 + i * 4, 38, 1,
@@ -463,7 +511,9 @@ std::vector<uint16_t> OverlayCanvas::Rasterize(const OverlayFrame& frame,
   Panel panel;
   const void* bits = panel.Begin(masks, width, height);
   if (!bits) return {};
-  if (frame.docked) {
+  if (frame.ore_tip) {
+    panel.OreTip(*frame.ore_tip);
+  } else if (frame.docked) {
     panel.Button({0, 0, width, height}, L"MO  ›", false, kTeal, kInk,
                  panel.title);
   } else if (frame.toast) {

@@ -240,6 +240,12 @@ if (-not $hookPoints.Contains('0x006DEDFF') -or
 foreach ($requiredHiddenInfantryGuard in @(
     'InfantryClass::Array',
     'DrawHiddenInfantryLocally',
+    'call DrawHiddenUnitShapesLocally',
+    'hidden::SupplementUnitShape(',
+    'u->CloakState != yrpp::CloakState::Cloaked',
+    'u->Type->Voxel',
+    'cmp esi, dword ptr [supplemental_shape]',
+    'supplemental_shape = outer;',
     'VisualCharacter(VARIANT_FALSE, nullptr)',
     'VisualType::Hidden',
     'DrawIfVisible(bounds, true, 0)',
@@ -563,6 +569,84 @@ if (-not $overlay.Contains('messages->Draw();') -or
     ($overlay + $menu + $canvas) -match 'CreateWindow|SetForegroundWindow|RegisterHotKey|AddEvent\(|WriteMemory|QueueMission|SetOwningHouse|->Owner\s*=(?!=)|CurrentPlayer\s*=(?!=)') {
   throw 'In-game rendering, inspection or native production validation contract failed.'
 }
+$groundTrial = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\air_ground.cc')
+$groundInput = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\air_ground.h')
+$airPlan = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\air_plan.cc')
+$airRules = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\air_plan.h')
+foreach ($term in @('kHpAirGroundCursor','kHpAirGroundMember','kHpAirGroundReceipt',
+    'kHpAirObjectCursor','kHpAirObjectClick','kHpAirWeapon','kHpAirProjectile',
+    'Player.get()', 'EnemyTarget','player->IsAlliedWith(h)','h->IsNeutral()',
+    'Layer::Underground','MovementZone::Subterrannean','type->IsSubterranean',
+    'session.group.Has(source)','PlanClick(cell, nullptr)','SubmitPlan(',
+    'AA ground order','AA ground fire','AA ground acquired','AA ground result',
+    'w.key.Matches','frame - w.start >= 240','w.placed = placed',
+    'memory_.RestoreHook','GetAsyncKeyState(VK_CONTROL)','battlefield::PlainMap()',
+    'hidden::ForceCell::current','u->Owner != HouseClass::CurrentPlayer.get()',
+    'w->Projectile->AA','w->Projectile->AG','w->Damage <= 0','unit.GetWeapon(index)',
+    'u->SelectWeapon(cell)','GetFireErrorWithoutRange(cell, index)',
+    'group != Action::Attack','source->MouseOverCell(pos, ignore, ignore)',
+    'EventClass::OutList.get().Tail != session.tail')) {
+  if (!$groundTrial.Contains($term)) { throw "Missing Ctrl AA ground guard: $term" }
+}
+$backendBuild = ($cmake -split 'add_executable\(test_local_hooks')[0]
+if ($overlay -match 'air_ground|ground_fire|GroundFire' -or
+    $backendBuild -match 'air_(ground|plan)\.cc' -or
+    $menu -match '防空对地|AirGround|GroundFire' -or
+    ($groundTrial + $groundInput) -match 'AddEvent\(|SetTarget\(|SetDestination\(|SetOwningHouse|ForceMission|QueueMission|WriteMemory|->Fire\(|->Detonate\(|ReceiveDamage\(|CellClickedAction\(|ObjectClickedAction\(|\.ini\b|(?:strcmp|_stricmp|FindOrAllocate)\(|->(ID|Owner|Target|CurrentMission|Health|Damage|LandTargeting|NavalTargeting|AA|AG|Ammo|IsSelected|Projectile|WeaponType|Warhead)\s*=(?!=)') {
+  throw 'Ctrl ground fire must remain a local mouse action with no combat or command writes.'
+}
+foreach ($term in @('player != HouseClass::CurrentPlayer.get()', 'u->Owner != player',
+    'u->IsSelected','u->PlanningToken','PlanningNodeClass::PlanningModeActive',
+    'Uncommitted(EventClass::DoList.get(), house)','Uncommitted(out, house)',
+    'RoomForPlan(out.Count, out.Head, out.Tail','Mission::Attack',
+    'm.IsPlanningEvent = true','EventType::PLANCOMMIT','EventClass::AddEvent(commit)',
+    'EventClass::AddEvent(*orders[i])','same_cell && tunnel','shooters <= 127 - count')) {
+  if (!($airPlan + $airRules).Contains($term)) { throw "Missing AA waypoint guard: $term" }
+}
+if (($airPlan + $airRules) -match 'SetTarget\(|SetDestination\(|SetOwningHouse|ForceMission|QueueMission|WriteMemory|->Fire\(|->Detonate\(|ReceiveDamage\(|\.ini\b|HookJump|HookCall|(?:strcmp|_stricmp|FindOrAllocate)\(|->(Owner|Target|CurrentMission|Health|Damage|LandTargeting|AA|AG|Ammo|IsSelected|WeaponType|PlanningToken)\s*=(?!=)' -or
+    [regex]::Matches($airPlan, 'EventClass::AddEvent\(').Count -ne 2 -or
+    $airPlan -match 'Mission::(?!Attack)|EventType::(?!MEGAMISSION|PLANCOMMIT|PLANCONNECT)') {
+  throw 'Only standard own-unit waypoint attack and commit events are allowed.'
+}
+Write-Output '[OK] Retired Ctrl AA experiment absent from the game overlay and release backend.'
+$instantCode = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\instant_build.cc')
+$instantPolicy = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\instant_build.h')
+foreach ($term in @('SessionClass::IsSingleplayer()', 'p->UniqueID == id',
+    'p->IsControlledByHuman()', 'f->Owner != HouseClass::CurrentPlayer.get()',
+    'f->Object->Owner == f->Owner', 'f->Owner->Available_Money()', 'cash < balance',
+    'kFinished - progress', 'f->IsSuspended', 'kHpInstantBuild', 'kFactoryApplyStep',
+    'memory_.RestoreHook', 'AbstractType::Building', 'AbstractType::Unit',
+    'AbstractType::Infantry', 'AbstractType::Aircraft')) {
+  if (!($instantCode + $instantPolicy).Contains($term)) { throw "Missing solo factory guard: $term" }
+}
+if (!$menu.Contains('Action::InstantBuild') -or !$overlay.Contains('instant_build.Sync(') -or
+    !$overlay.Contains('menu.TakeInstantBuildRequest()') -or
+    $instantCode -match 'WriteMemory|AddEvent\(|QueuedObjects|TransactMoney|TakeMoney|SetObject\(|DemandProduction|StartProduction|CompletedProduction|->(Owner|Health|Balance|IsSuspended|IsManual|OnHold)\s*=(?!=)|\.(Rate|Step|Value)\s*=(?!=)') {
+  throw 'Solo acceleration must use the original factory debit and delivery paths.'
+}
+$repairCode = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\auto_repair.cc')
+$repairPolicy = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\auto_repair.h')
+foreach ($term in @('kReserve = 3000', 'cash > kReserve', 'EventType::REPAIR',
+    'player->ArrayIndex, EventType::REPAIR', 'player->UniqueID != original',
+    'b->CanBeRepaired()', 'garrison::OccupiedWrench(b, player)', 'b->IsBeingRepaired',
+    'EventClass::OutList', 'EventClass::DoList', 'EventClass::AddEvent(event)',
+    'item.Submitted(posted)', 'item.covered', 'b->Health >= type->Strength')) {
+  if (!($repairCode + $repairPolicy).Contains($term)) { throw "Missing repair guard: $term" }
+}
+if (!$overlay.Contains('impl_->auto_repair.Update(') -or !$menu.Contains('Action::AutoRepair') -or
+    $repairCode -match 'SetRepairState|SetOwningHouse|HookJump|HookCall|WriteMemory|TransactMoney|TakeMoney|\.ini\b|->(Health|IsBeingRepaired|Owner|Repairable|ClickRepairable)\s*=(?!=)') {
+  throw 'Auto repair may only submit native local-player wrench events.'
+}
+Write-Output '[OK] Solo factory steps and native repair dispatch above 3000 credits.'
+
 $hiddenClick = Get-Content -Raw -Encoding UTF8 -LiteralPath (
   Join-Path $repoRoot 'src\backend\features\hidden_click.cc')
 $hiddenRules = Get-Content -Raw -Encoding UTF8 -LiteralPath (
@@ -641,7 +725,7 @@ Write-Output '[OK] FakeOf markers, hazards and timed landings share the existing
 $disguises = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\disguise_badges.cc') -Raw -Encoding UTF8
 $alertTypes = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\disguise_badges.h') -Raw -Encoding UTF8
 if (!$overlay.Contains('disguises.Update(visible && impl_->hidden_units.enabled()') -or
-    !$overlay.Contains('impl_->disguises.Items()') -or !$overlay.Contains('self->alerts)') -or
+    !$overlay.Contains('impl_->disguises.Items()') -or !$overlay.Contains('self->alerts, self->ballistics.Items())') -or
     !$disguises.Contains('Live(*yrpp::InfantryClass::Array)') -or
     !$disguises.Contains('Live(*yrpp::InfantryTypeClass::Array)') -or
     !$disguises.Contains('enemies.contains(u->Owner)') -or
@@ -806,11 +890,49 @@ if ($enumByName['AutoClear'] -ne 46 -or $defaultByName['AutoClear'] -or
   throw 'Clearing requires a captured own group, object guards and native orders only.'
 }
 Write-Output '[OK] Continuous clearing, independent takeover and guarded civilian objects.'
-Write-Output '[OK] Eleven action hotkeys, three tab hotkeys, 19 click-only actions, native square and coast movement.'
+Write-Output '[OK] Eleven action hotkeys, three tab hotkeys, 23 click-only actions, native square and coast movement.'
 
 
 $overlayModel = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\overlay_model.h') -Raw -Encoding UTF8
+$oreDisplay = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $repoRoot 'src\backend\features\ore_display.cc')
+$orePlan = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $repoRoot 'src\backend\features\ore_plan.h')
+if (!$defaultByName['RepairGarrisonedBuildings'] -or
+    !$menu.Contains('trainer.OnClearManualTech(epoch_)') -or
+    !$technologyUnlock.Contains('selected_ids_.insert(catalog_ids_.begin(), catalog_ids_.end())') -or
+    !$technologyUnlock.Contains('catalog_ids_.clear()') -or
+    !$trainerSource.Contains('technology_unlock_.ClearManualUnlocks()') -or
+    !$trainerSource.Contains('state_.catalog_unlocks.clear()')) {
+  throw 'Repair should start enabled and clearing manual grants should drain both sources.'
+}
+if (!$overlayModel.Contains('bool auto_repair = true;') -or !$overlayModel.Contains('kHomeOptions = 34;')) {
+  throw 'Missing enabled automatic repair or home rows.'
+}
+if (!$overlayModel.Contains('bool ore_value = true;') -or !$menu.Contains('Action::OreValue') -or
+    !$overlay.Contains('ore_hover.Update(visible && impl_->menu.Fields().ore_value') -or
+    !$oreDisplay.Contains('battlefield::Pick(mx, my)') -or !$oreDisplay.Contains('IsFogged()') -or
+    !$oreDisplay.Contains('GetContainedTiberiumValue()') -or !$oreDisplay.Contains('IncomeMult') -or
+    !$oreDisplay.Contains('NumOrePurifiers') -or !$oreDisplay.Contains('PurifierBonus') -or
+    ($oreDisplay + $orePlan) -match 'TransactMoney|GiveTiberium|ReduceTiberium|IncreaseTiberium|WriteMemory|AddEvent\(|\.ini\b|HookJump|HookCall|->(OverlayData|Money|NumOrePurifiers)\s*=(?!=)' -or
+    $orePlan -match 'yrpp::|EventClass') {
+  throw 'Ore estimates must be local, hover-only and use live resource and house values.'
+}
+Write-Output '[OK] Both manual technology sources, repair default, read-only hover ore and live bonus.'
 if (!$overlayModel.Contains('bool red = true;')) { throw 'Red health markers should start enabled' }
+$ballistic = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $repoRoot 'src\backend\features\ballistic_display.cc')
+$physics = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $repoRoot 'src\backend\features\ballistics.h')
+if (!$menu.Contains('Action::Ballistics') -or !$overlayModel.Contains('bool ballistics = true;') -or
+    !$overlay.Contains('impl_->ballistics.Update(visible && impl_->menu.Fields().ballistics') -or
+    !$overlay.Contains('GetAsyncKeyState(VK_CONTROL)') -or
+    !$ballistic.Contains('Live(*BulletClass::Array)') -or !$ballistic.Contains('b->Velocity') -or
+    !$ballistic.Contains('b.Arcing') -or !$ballistic.Contains('u->SelectWeapon(dest)') -or
+    !$ballistic.Contains('u->GetFLH(') -or !$ballistic.Contains('u->GetWeaponRange(') -or
+    !$ballistic.Contains('GetCellFloorHeight(') -or !$ballistic.Contains('IsFogged()') -or
+    !$ballistic.Contains('Symbol::Enemy') -or !$ballistic.Contains('player->IsAlliedWith(owner)') -or
+    !$ballistic.Contains('Recommend(guns') -or !$physics.Contains('v.z -= gravity') -or
+    ($ballistic + $physics) -match 'HookJump|HookCall|WriteMemory|AddEvent\(|QueueMission|SetTarget\(|SetDestination\(|SetOwningHouse|RandomRanged|RandomDouble|->Fire\(|->Detonate\(|FindOrAllocate|\.ini\b|(?-i:(?:\.|->)(ID|UIName)\b)|->(Location|Owner|Health|Target|Velocity|Arcing|Gravity)\s*=(?!=)') {
+  throw 'Ballistic previews and in-flight marks must be local, dynamic and read-only.'
+}
+Write-Output '[OK] Ctrl ballistic preview, local group recommendation and live projectile tracking.'
 $field = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\field_assist.cc') -Raw -Encoding UTF8
 $pattern = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\pattern_plan.cc') -Raw -Encoding UTF8
 if (!$field.Contains('source->Owner != player') -or
@@ -847,7 +969,19 @@ if (!$field.Contains('current_objects.contains(entry)') -or
     $field -match '->(NextObject|Transporter|Passengers\.(FirstPassenger|NumPassengers))\s*=(?!=)|RemoveFirstPassenger\(') {
   throw 'Balanced transport must use checked, read-only cargo and native-compatible orders.'
 }
-Write-Output '[OK] Proportional transport uses current passenger kinds and preloaded cargo without changing garrison rules.'
+Write-Output '[OK] Proportional transport uses current passenger kinds and preloaded cargo.'
+if (!$supportPlan.Contains('a == Action::Capture') -or
+    !$field.Contains('support::GarrisonEdges(') -or
+    !$field.Contains('c->GetBuilding() == &b') -or
+    !$field.Contains('unit.IsInSameZoneAsCoords(c->GetCoordsWithBridge())') -or
+    !$field.Contains('CanApproach(*p.unit, *mover, approaches[j])') -or
+    !$field.Contains('support::GarrisonCursor(p.unit->MouseOverObject(t.unit, true))') -or
+    !$field.Contains('support::GarrisonCursor(action)') -or
+    !$field.Contains('source->ObjectClickedAction(action, target, true)') -or
+    $field -match 'civil\s*&&\s*distance\s*>|12 格内没有能进入|->Occupants.Count\s*=(?!=)') {
+  throw 'Garrison requires reachable building edges and the rechecked native occupation action.'
+}
+Write-Output '[OK] Garrison checks reachable edges and the infantry Capture action without a radius cutoff.'
 
 if (!$retreat.Contains('else pressure->UseCache();') -or
     !$routing.Contains('slot.key != key') -or !$routing.Contains('cache_.clear();')) {
@@ -926,8 +1060,8 @@ $productVersions = @(
 if (@($productVersions | Select-Object -Unique).Count -ne 1) {
   throw "Product versions differ: $($productVersions -join ', ')"
 }
-if ($productVersions[0] -ne '7.40.11') {
-  throw "Unexpected product version: $($productVersions[0]); expected 7.40.11"
+if ($productVersions[0] -ne '7.40.17') {
+  throw "Unexpected product version: $($productVersions[0]); expected 7.40.17"
 }
 foreach ($placeholder in @(
     '@PROJECT_VERSION_MAJOR@',

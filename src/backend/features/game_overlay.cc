@@ -16,6 +16,8 @@ __YRTR_BEGIN_THIRD_PARTY_HEADERS
 #include "WWMouseClass.h"
 __YRTR_END_THIRD_PARTY_HEADERS
 #include "backend/config.h"
+#include "backend/features/instant_build.h"
+#include "backend/features/auto_repair.h"
 #include "backend/features/coast_deployment.h"
 #include "backend/features/building_sale.h"
 #include "backend/features/fake_buildings.h"
@@ -26,6 +28,7 @@ __YRTR_END_THIRD_PARTY_HEADERS
 #include "backend/features/intent_lines.h"
 #include "backend/features/live_inspection.h"
 #include "backend/features/overlay_canvas.h"
+#include "backend/features/ore_display.h"
 #include "backend/features/overlay_menu.h"
 #include "backend/hook/memory_api.h"
 #include "base/thread.h"
@@ -53,6 +56,10 @@ struct GameOverlay::Impl {
   IntentLines intents;
   FakeBuildings fake_buildings;
   CrateDisplay crates;
+  arc::Display ballistics;
+  ore::Hover ore_hover;
+  instant::InstantBuild instant_build;
+  repair::AutoRepair auto_repair;
   disguise::Badges disguises;
   std::vector<disguise::Badge> alerts;
   FieldAssist field;
@@ -65,7 +72,7 @@ struct GameOverlay::Impl {
   static constexpr UINT_PTR kSubclass = 0x4D4F;
 
   Impl(hook::MemoryAPI& api, const Config& cfg, HiddenUnitDisplay& units)
-      : memory(api), config(cfg), hidden_units(units) {}
+      : memory(api), config(cfg), instant_build(api), hidden_units(units) {}
 
   ~Impl() {
     if (active == this) {
@@ -109,7 +116,8 @@ struct GameOverlay::Impl {
     if (visible) {
       self->intents.Draw(yrpp::DSurface::Composite, self->sale.Active() ? self->sale.Markers() : self->deployment.Markers(),
                          self->fake_buildings.Badges(), self->field.Bars(),
-                         self->alerts);
+                         self->alerts, self->ballistics.Items());
+      self->ore_hover.Draw(yrpp::DSurface::Composite);
     }
     messages->Draw();
     if (!visible || !self->prepared) return;
@@ -565,6 +573,7 @@ struct GameOverlay::Impl {
       epoch = state.tech_epoch;
       menu.Reset(epoch);
     }
+    menu.SetInstantBuild(instant_build.Sync(epoch, state.house_control.original_house_id), state);
     sale.Poll(epoch, state.house_control.original_house_id);
     const auto toggle = config.overlay_key() == "Home" ? VK_HOME : VK_INSERT;
     if (!epoch || GetForegroundWindow() != window ||
@@ -583,7 +592,8 @@ struct GameOverlay::Impl {
         !notice.empty()) {
       Toast(std::move(notice), now);
     } else if (!sale.Active() && !deployment.Active() && inputs.empty()) {
-      if (auto report = sale.TakeReport(); !report.empty()) {
+      auto report = sale.TakeReport();
+      if (!report.empty()) {
         if (open) menu.Notice(std::move(report), now);
         else Toast(std::move(report), now);
       }
@@ -643,6 +653,16 @@ struct GameOverlay::Impl {
         inputs.pop_front();
       }
       changed |= menu.Update(trainer, state, input, now, open);
+      if (menu.TakeInstantBuildRequest()) {
+        const auto result = instant_build.Toggle(epoch, state.house_control.original_house_id);
+        menu.SetInstantBuild(instant_build.enabled(), state);
+        using enum instant::Result;
+        menu.Notice(result == On ? L"瞬间建造已开启  ·  正常扣费" :
+                    result == Off ? L"瞬间建造已关闭" :
+                    result == NotSolo ? L"瞬间建造仅限单机战役和遭遇战" :
+                    result == NotOriginal ? L"需要使用本局原始己方阵营" :
+                    L"工厂指令校验失败，瞬间建造未启用", now);
+      }
       if (menu.TakeSaleRequest()) {
         Close();
         Toast(sale.Begin(epoch, state.house_control.original_house_id, reveal), now);
@@ -661,6 +681,7 @@ struct GameOverlay::Impl {
         sale.Reset();
         epoch = state.tech_epoch;
         menu.Reset(epoch);
+        instant_build.Sync(epoch, state.house_control.original_house_id);
         if (epoch) Toast(notice, now);
         return changed;
       }
@@ -707,6 +728,17 @@ bool GameOverlay::Update(hook::ITrainer& trainer, State& state) {
     impl_->crates.Update(visible && state.ckbox_states.at(FnLabel::kCrateDisplay).activate,
                          state.tech_epoch,
                          state.ckbox_states.at(FnLabel::kLocalClearShroud).activate);
+    const bool aim = !impl_->open && !impl_->sale.Active() && !impl_->deployment.Active() &&
+                     (GetAsyncKeyState(VK_CONTROL) & 0x8000);
+    impl_->ballistics.Update(visible && impl_->menu.Fields().ballistics, state.tech_epoch,
+                             state.ckbox_states.at(FnLabel::kLocalClearShroud).activate, aim);
+    const OverlayBox panel = impl_->open || impl_->docked
+        ? OverlayBox{impl_->placement.x, impl_->placement.y,
+                     impl_->docked ? 72 : impl_->placement.size.width,
+                     impl_->docked ? kToastHeight : impl_->placement.size.height}
+        : OverlayBox{};
+    impl_->ore_hover.Update(visible && impl_->menu.Fields().ore_value, state.tech_epoch,
+                           state.ckbox_states.at(FnLabel::kLocalClearShroud).activate, panel);
     // Assemble owned label references before the tactical surface is locked.
     auto& alerts = impl_->alerts;
     alerts.clear();
@@ -714,6 +746,9 @@ bool GameOverlay::Update(hook::ITrainer& trainer, State& state) {
                        impl_->intents.Alerts(), impl_->fake_buildings.Alerts(),
                        impl_->crates.Items()})
       alerts.insert(alerts.end(), group.begin(), group.end());
+    impl_->auto_repair.Update(state.tech_epoch, state.house_control.original_house_id,
+        impl_->menu.Fields().auto_repair,
+        state.ckbox_states.at(FnLabel::kRepairGarrisonedBuildings).activate);
     auto notice = impl_->field.Update(state.tech_epoch, state.house_control.original_house_id,
         impl_->menu.Fields(), visible, state.ckbox_states.at(FnLabel::kLocalClearShroud).activate);
     if (!notice.empty()) {
@@ -728,6 +763,8 @@ bool GameOverlay::Update(hook::ITrainer& trainer, State& state) {
     impl_->intents.Clear();
     impl_->fake_buildings.Clear();
     impl_->crates.Clear();
+    impl_->ballistics.Clear();
+    impl_->ore_hover.Clear();
     impl_->disguises.Clear();
     impl_->alerts.clear();
     impl_->Close();

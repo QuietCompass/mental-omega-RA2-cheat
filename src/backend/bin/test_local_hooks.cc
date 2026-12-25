@@ -7,6 +7,10 @@
 #include <cstring>
 #include <iostream>
 
+#include "backend/features/air_ground.h"
+#include "backend/features/air_plan.h"
+#include "backend/features/instant_build.h"
+#include "backend/features/auto_repair.h"
 #include "backend/features/build_anywhere.h"
 #include "backend/features/garrisoned_building_repair.h"
 #include "backend/features/hidden_click.h"
@@ -69,6 +73,167 @@ class Fixture {
 
   MemoryAPI memory;
 };
+
+void VerifyAutoRepair() {
+  using namespace features::repair;
+  for (int bits = 0; bits < 16; ++bits)
+    CHECK_EQ(Eligible(bits&1, bits&2, bits&4, bits&8),
+             (bits&3) == 3 || (bits&12) == 12);
+  Episode item;
+  item.Observe(17, 52, 100, true, false, false);
+  CHECK(!item.Ready(false, true, 4000));
+  CHECK(!item.Ready(true, false, 4000));
+  CHECK(!item.Ready(true, true, 2999));
+  CHECK(!item.Ready(true, true, 3000));
+  CHECK(item.Ready(true, true, 3001));
+  item.Submitted(false);
+  CHECK(item.Ready(true, true, 3001));  // queue was full
+  item.Submitted(true);
+  item.Observe(17, 52, 105, true, false, false);  // delayed delivery
+  CHECK(!item.Ready(true, true, 4000));
+  item.Observe(17, 52, 110, true, true, false);
+  item.Observe(17, 52, 115, true, false, false);  // manual cancellation
+  CHECK(!item.Ready(true, true, 5000));
+  item.Observe(17, 52, 120, false, false, false);
+  item.Observe(17, 52, 125, true, false, false);  // damage after full repair
+  CHECK(item.Ready(true, true, 5000));
+  item.Observe(17, 52, 130, true, false, true);
+  CHECK(!item.Ready(true, true, 5000));  // manual order in flight
+  item.Observe(18, 52, 135, true, false, false);
+  CHECK(item.Ready(true, true, 5000));
+  item.Observe(18, 52, 140, true, true, false);
+  item.Observe(18, 52, 145, true, false, false);
+  CHECK(!item.Ready(true, true, 5000));  // manually started then cancelled
+  std::cout << "[OK] Auto repair: funds > 3000, own and occupied, delayed orders, cancellation and rearm.\n";
+}
+
+void VerifyInstantBuild(Fixture& fixture) {
+  using namespace features::instant;
+  CHECK(VerifyFactoryAdapter());
+  for (int mask = 0; mask < 64; ++mask) {
+    const Context context{bool(mask & 1), bool(mask & 2), bool(mask & 4),
+                          bool(mask & 8), bool(mask & 16), bool(mask & 32)};
+    CHECK_EQ(Allowed(context), mask == 15);
+  }
+  for (int progress = -1; progress <= kFinished + 1; ++progress) {
+    const int delta = Remaining(progress, 7, 1, 701, 701, false, true, false);
+    CHECK_EQ(delta, progress < 0 || progress >= kFinished ? 0 : kFinished - progress);
+    CHECK_EQ(Remaining(progress, 7, 1, 701, 700, false, true, false), 0);
+    CHECK_EQ(Remaining(progress, 7, 1, 701, 701, true, true, false), 0);
+    CHECK_EQ(Remaining(progress, 7, 1, 701, 701, false, false, false), 0);
+    CHECK_EQ(Remaining(progress, 7, 1, 701, 701, false, true, true), 0);
+  }
+  CHECK_EQ(Remaining(0, 1, 1, 0, 0, false, true, false), kFinished);
+  CHECK_EQ(Remaining(7, 0, 1, 20, 200, false, true, false), 0);
+  CHECK_EQ(Remaining(7, 1, 0, 20, 200, false, true, false), 0);
+  CHECK_EQ(Remaining(7, 1, 1, -1, 200, false, true, false), 0);
+  {
+    InstantBuild build(fixture.memory);
+    CHECK(!build.enabled());
+    CHECK(build.Toggle(0, 3) == Result::NotOriginal);
+    CHECK(build.Toggle(1, 0) == Result::NotOriginal);
+    fixture.Verify(std::array{kHpInstantBuild}, [&](bool on) {
+      if (build.enabled() != on) build.Toggle(11, 3);
+      return build.enabled();
+    }, true);
+    CHECK(build.Toggle(11, 3) == Result::On);
+    CHECK(build.Sync(11, 3));
+    CHECK(!build.Sync(11, 4));
+    CHECK(!fixture.memory.HasHook(kHpInstantBuild));
+    CHECK(build.Toggle(12, 3) == Result::On);
+    CHECK(!build.Sync(13, 3));
+    CHECK(build.Toggle(13, 3) == Result::On);
+  }
+  CHECK(!fixture.memory.HasHook(kHpInstantBuild));
+  CHECK_EQ(std::memcmp(TestImageBytes(kHpInstantBuild.address, kHpInstantBuild.size),
+                       kHpInstantBuild.expected, kHpInstantBuild.size), 0);
+  std::cout << "[OK] Instant build: solo, owner, remaining cost, suspension, x86 step, reset and restore.\n";
+}
+
+void VerifyGroundFire(Fixture& fixture) {
+  using namespace features::air_ground;
+  CHECK(VerifyInputAdapters());
+  for (int mask = 0; mask < 64; ++mask) {
+    Input i{bool(mask&1), bool(mask&2), bool(mask&4),
+            bool(mask&8), bool(mask&16), bool(mask&32)};
+    CHECK_EQ(Eligible(i), mask == (1|4|16|32));
+  }
+  const Slot dummy{false, true, true}, cannon{true, false, true};
+  const Slot missile{true, true, false}, dual{true, true, true};
+  Arsenal kit;
+  kit.Add(dummy);
+  kit.Add(cannon);
+  CHECK(!kit.Trial(true, dummy));
+  kit.Add(missile);
+  CHECK(kit.Trial(true, dummy));
+  CHECK(kit.Trial(false, missile));
+  CHECK(!kit.Trial(false, cannon));
+  CHECK(!kit.Trial(false, dual));
+  kit = {};
+  kit.Add(dual);
+  CHECK(kit.Trial(true, dual));
+  CHECK(kit.Trial(false, dummy));
+  CHECK(Resolve(true, true, false) == Route::Attack);
+  CHECK(Resolve(true, false, true) == Route::Attack);
+  CHECK(Resolve(false, true, true) == Route::Ignore);
+  CHECK(Resolve(false, false, true) == Route::Native);
+  CHECK(Resolve(false, true, false) == Route::Native);
+  Report report;
+  CHECK(report.Text().empty());
+  report.Begin(17, 18, 0, true, true, -1);
+  report.Finish(true, false);
+  report.Begin(17, 18, 1, false, false, 5);
+  report.Finish(true, true);
+  CHECK_EQ(report.tried, 2);
+  CHECK_EQ(report.converted, 1);
+  CHECK_EQ(report.accepted, 2);
+  CHECK_EQ(report.queued, 1);
+  CHECK_EQ(report.restricted, 1);
+  CHECK_EQ(report.placeholder, 1);
+  CHECK(report.Text().contains(L"入队 1/2"));
+  CHECK(Candidate(true, true, false, false, true, false, false));
+  CHECK(Candidate(true, false, true, true, false, true, false));
+  CHECK(Candidate(true, false, true, true, true, false, false));
+  CHECK(!Candidate(false, true, true, true, true, false, false));
+  CHECK(!Candidate(true, false, false, true, true, false, false));
+  CHECK(!Candidate(true, false, true, false, true, false, false));
+  CHECK(!Candidate(true, true, true, false, true, false, true));
+  CHECK(!Candidate(true, true, true, true, false, false, false));
+  CHECK(!RoomForPlan(1, 1, 4, 1));
+  CHECK(!RoomForPlan(0, -1, 127, 1));
+  CHECK(!RoomForPlan(0, 128, 0, 1));
+  for (int used = 0; used <= 128; ++used)
+    for (int n = 0; n <= 128; ++n)
+      CHECK_EQ(RoomForPlan(used, 123, (123 + used) & 127, n), n > 0 && used+n < 128);
+  const WatchKey enemy{22, 55, 12, 34}, cell{22, 0, 12, 34};
+  CHECK(enemy.Matches(22, 55, 14, 36));
+  CHECK(!enemy.Matches(22, 54, 12, 34));
+  CHECK(!enemy.Matches(23, 55, 12, 34));
+  CHECK(!enemy.Matches(22, 0, 12, 34));
+  CHECK(cell.Matches(22, 0, 12, 34));
+  CHECK(!cell.Matches(22, 0, 13, 34));
+  CHECK(!cell.Matches(22, 55, 12, 34));
+  const std::array points{kHpAirWeapon, kHpAirProjectile, kHpAirGroundReceipt,
+                          kHpAirObjectClick, kHpAirObjectCursor,
+                          kHpAirGroundMember, kHpAirGroundCursor};
+  constexpr std::array neighbors{kHpProxyCellCursor, kHpProxyObjectCursor,
+                                 kHpHiddenCellAction, kHpHiddenRelease};
+  for (const auto& p : neighbors) fixture.Seed(p.address, p.ExpectedBytes());
+  {
+    GroundFire input(fixture.memory);
+    fixture.Verify(points, [&](bool on) { return input.SetEnabled(on); }, true);
+    CHECK(input.SetEnabled(true));
+    input.Sync(11, 9, true);
+    input.Sync(12, 8, false);
+    CHECK(input.TakeNotice().empty());
+    CHECK_EQ(*TestImageBytes(kHpAirGroundCursor.address, 1), 0xE9);
+    for (const auto& p : neighbors)
+      CHECK_EQ(std::memcmp(TestImageBytes(p.address, p.size), p.expected, p.size), 0);
+  }
+  for (const auto& p : points) CHECK(!fixture.memory.HasHook(p));
+  std::cout << "[OK] Archived Ctrl AA ground trial (test only): x86 cursor/member/object/fire ABI, exact tunnel cell, Z capacity, "
+               "mixed slots, native handling vs queue, neighboring hooks and rollback.\n";
+}
 
 void VerifyGarrisonRepair(Fixture& fixture) {
   using features::garrison::OfferWrench;
@@ -253,6 +418,16 @@ void VerifyPlanningState() {
 
 void VerifyHiddenFeature(Fixture& fixture) {
   using namespace features::hidden;
+  for (int flags = 0; flags < 16; ++flags) {
+    int reads = 0;
+    const auto draw = SupplementUnitShape(flags & 1, flags & 2, flags & 4, [&] {
+      ++reads;
+      return (flags & 8) != 0;
+    });
+    CHECK_EQ(draw, flags == 8);
+    CHECK_EQ(reads, (flags & 7) == 0 ? 1 : 0);
+  }
+  std::cout << "[OK] Hidden SHP units: 16 art, carrier, warp and visibility combinations.\n";
   fixture.Seed(kUnitVoxelDrawEpilogue, kBytesUnitVoxelDrawEpilogue);
   const std::array points{kHpHiddenUnitDisplay, kHpHiddenUnitConcreteDraw,
                           kHpInfantryShapeVisual, kHpUndergroundUnitRenderPass,
@@ -562,6 +737,9 @@ int main() {
   VerifyPlacementAndMove(fixture);
   VerifyPlanningState();
   VerifyHiddenFeature(fixture);
+  VerifyInstantBuild(fixture);
+  VerifyAutoRepair();
+  VerifyGroundFire(fixture);
   VerifyGarrisonRepair(fixture);
   VerifyProxyCursor(fixture);
   std::cout << "[OK] Install, repeated enable, restore and injected mismatch rollback.\n";

@@ -60,7 +60,7 @@ export const FEATURES = Object.freeze([
     protocolLabel: 'RepairGarrisonedBuildings',
     name: '驻军中立建筑可维修',
     description: '维修模式可作用于当前阵营已驻军的中立建筑，不改变建筑所属方',
-    defaultValue: false,
+    defaultValue: true,
   },
   {
     id: 42,

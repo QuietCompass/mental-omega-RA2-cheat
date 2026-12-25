@@ -77,11 +77,9 @@ bool __fastcall RepairCursor(yrpp::ObjectClass* object) {
   static_assert(offsetof(yrpp::TechnoTypeClass, Repairable) == 0xCCC);
   if (!object) return false;
   if (object->CanBeRepaired()) return true;
-  const auto* building = LocalGarrison(object, yrpp::HouseClass::CurrentPlayer.get());
-  if (!building) return false;
-  const auto* type = building->Type;
-  return garrison::OfferWrench({true, type->ClickRepairable, type->Repairable,
-      building->IsStrange(), building->Health, type->Strength});
+  return object->WhatAmI() == yrpp::AbstractType::Building &&
+         garrison::OccupiedWrench(static_cast<const yrpp::BuildingClass*>(object),
+                                  yrpp::HouseClass::CurrentPlayer.get());
 }
 
 void __declspec(naked) __cdecl ReadGarrisonRepairHouse() {
@@ -101,6 +99,15 @@ void __declspec(naked) __cdecl ReadGarrisonRepairHouse() {
 }
 
 }  // namespace
+
+bool garrison::OccupiedWrench(const yrpp::BuildingClass* building,
+                                const yrpp::HouseClass* player) {
+  if (!LocalGarrison(building, player)) return false;
+  const auto* type = building->Type;
+  if (type->ClickRepairable) return building->CanBeRepaired();
+  return garrison::OfferWrench({true, type->ClickRepairable, type->Repairable,
+      building->IsStrange(), building->Health, type->Strength});
+}
 
 GarrisonedBuildingRepair::GarrisonedBuildingRepair(
     hook::MemoryAPI* memory)

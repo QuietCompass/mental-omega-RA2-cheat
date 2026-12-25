@@ -84,6 +84,16 @@ class OverlayMenu {
   const FieldOptions& Fields() const { return fields_; }
   bool Typing() const { return typing_; }
   const std::wstring& Motto() const { return motto_; }
+  bool TakeInstantBuildRequest() {
+    const bool pending = instant_requested_;
+    instant_requested_ = false;
+    return pending;
+  }
+  void SetInstantBuild(bool enabled, const State& state) {
+    if (instant_build_ == enabled) return;
+    instant_build_ = enabled;
+    if (tab_ == 0) Compose(state);
+  }
   bool TakeSaleRequest() {
     const bool requested = sale_requested_;
     sale_requested_ = false;
@@ -99,7 +109,7 @@ class OverlayMenu {
     notice_until_ = now + std::chrono::seconds(4);
   }
   void CancelClick() {
-    typing_ = sale_requested_ = false;
+    typing_ = sale_requested_ = instant_requested_ = false;
     boarding_.reset();
     clicked_id_.clear();
     candidate_ = 0;
@@ -144,6 +154,7 @@ class OverlayMenu {
   std::optional<Formation> formation_;
   std::optional<Boarding> boarding_;
   bool sale_requested_ = false;
+  bool instant_requested_ = false, instant_build_ = false;
   FieldOptions fields_;
   bool typing_ = false, overwrite_ = false;
   std::wstring motto_ = L"MO";

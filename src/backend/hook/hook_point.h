@@ -61,6 +61,46 @@ static constexpr HookPoint kHpHiddenCellAction = {
     0x004AE927, kBytesHiddenCellAction.size(), kBytesHiddenCellAction.data()};
 inline constexpr uint32_t kNativeLeftRelease = 0x004AB9B0;
 
+// Single-player factory timer setup. The second address is the native
+// add-step path, before pricing, payment, suspension and delivery.
+inline constexpr std::array<uint8_t, 5> kBytesInstantBuild = {
+    0x8D, 0x7E, 0x2C, 0x8B, 0xCF};
+static constexpr HookPoint kHpInstantBuild = {
+    0x004C9B63, kBytesInstantBuild.size(), kBytesInstantBuild.data()};
+inline constexpr uint32_t kFactoryApplyStep = 0x004C9B7B;
+
+// Ctrl ground trials. The cursor tail follows the proxy representative
+// query. The member query and receipt flank (never replace) HiddenCellAction.
+inline constexpr std::array<uint8_t, 10> kBytesAirGroundCursor = {
+    0x5F, 0x5E, 0x5D, 0x5B, 0x83, 0xC4, 0x10, 0xC2, 0x0C, 0x00};
+inline constexpr std::array<uint8_t, 5> kBytesAirGroundMember = {
+    0x53, 0x52, 0xFF, 0x50, 0x70};
+inline constexpr std::array<uint8_t, 5> kBytesAirGroundReceipt = {
+    0xA1, 0xC8, 0xEC, 0xA8, 0x00};
+static constexpr HookPoint kHpAirGroundCursor = {
+    0x00692669, kBytesAirGroundCursor.size(), kBytesAirGroundCursor.data()};
+// Object epilogue follows the separate proxy-object query. The last two
+// observers replay the weapon lookup and successful projectile type load.
+static constexpr HookPoint kHpAirObjectCursor = {
+    0x00692643, kBytesAirGroundCursor.size(), kBytesAirGroundCursor.data()};
+inline constexpr std::array<uint8_t, 6> kBytesAirObjectClick = {
+    0xFF, 0x92, 0x44, 0x01, 0x00, 0x00};
+inline constexpr std::array<uint8_t, 8> kBytesAirWeapon = {
+    0x8B, 0x18, 0x85, 0xDB, 0x89, 0x5C, 0x24, 0x40};
+inline constexpr std::array<uint8_t, 6> kBytesAirProjectile = {
+    0x8B, 0x93, 0xAC, 0x00, 0x00, 0x00};
+static constexpr HookPoint kHpAirObjectClick = {
+    0x004AE844, kBytesAirObjectClick.size(), kBytesAirObjectClick.data()};
+static constexpr HookPoint kHpAirWeapon = {
+    0x006FDD6F, kBytesAirWeapon.size(), kBytesAirWeapon.data()};
+static constexpr HookPoint kHpAirProjectile = {
+    0x006FF08B, kBytesAirProjectile.size(), kBytesAirProjectile.data()};
+static constexpr HookPoint kHpAirGroundMember = {
+    0x004AE91F, kBytesAirGroundMember.size(), kBytesAirGroundMember.data()};
+static constexpr HookPoint kHpAirGroundReceipt = {
+    0x004AE92D, kBytesAirGroundReceipt.size(), kBytesAirGroundReceipt.data()};
+
+
 // Player building-adjacency scan. Returning through its original success
 // epilogue allows remote placement without changing CellClass terrain checks.
 inline constexpr std::array<uint8_t, 5> kBytesBuildAnywhereAdjacency = {

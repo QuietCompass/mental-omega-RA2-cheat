@@ -82,19 +82,26 @@ void __cdecl DrawUndergroundUnitsLocally() {
 
 // Only the synchronous supplemental draw may substitute its SHP visual.
 // No object address is retained past DrawIfVisible, even on nested draws.
-static const yrpp::InfantryClass* volatile supplemental_infantry = nullptr;
+static const yrpp::TechnoClass* volatile supplemental_shape = nullptr;
 
-// InfantryClass::DrawIt reaches DrawObject via the +0x50C shape dispatcher.
+void DrawOneShape(const yrpp::TechnoClass* body, yrpp::RectangleStruct* bounds) {
+  const auto* outer = supplemental_shape;
+  supplemental_shape = body;
+  body->DrawIfVisible(bounds, true, 0);
+  supplemental_shape = outer;
+}
+
+// Infantry and UnitClass's non-voxel renderer both use the +0x50C dispatcher.
 // DrawObject calls VisualCharacter at +0x24 and case 5 returns at 0x706602.
 // ESI=this, EAX=visual. Replay the ECX load, preserving the caller's stack.
 // No change to VisualCharacter, visibility flags or native draw submissions.
-void __declspec(naked) __cdecl DrawInfantryShapeLocally() {
+void __declspec(naked) __cdecl DrawHiddenShapeLocally() {
   static constexpr uint32_t kJumpBack =
       hook::GetJumpBack(hook::kHpInfantryShapeVisual);
   __asm {
     cmp eax, 5
     jne ResumeShape
-    cmp esi, dword ptr [supplemental_infantry]
+    cmp esi, dword ptr [supplemental_shape]
     jne ResumeShape
     xor eax, eax
   ResumeShape:
@@ -125,10 +132,28 @@ void __cdecl DrawHiddenInfantryLocally() {
             yrpp::VisualType::Hidden) {
       continue;
     }
-    const auto* outer = supplemental_infantry;
-    supplemental_infantry = infantry;
-    infantry->DrawIfVisible(bounds, true, 0);
-    supplemental_infantry = outer;
+    DrawOneShape(infantry, bounds);
+  }
+}
+
+// UnitClass::DrawIt dispatches non-voxel bodies through +0x558. Their SHP
+// calls reach the same Hidden exit as infantry. Submit only a fully hidden
+// live shape in the ground pass. Never send a SHP to the voxel renderer.
+void __cdecl DrawHiddenUnitShapesLocally() {
+  const auto& units = *yrpp::UnitClass::Array;
+  if (!ValidList(units)) return;
+  auto* const bounds =
+      reinterpret_cast<yrpp::RectangleStruct*>(hook::kTacticalRenderBounds);
+  const int count = units.Count;
+  for (int i = 0; i < count && i < units.Count; ++i) {
+    const auto* u = units.Items[i];
+    if (!u || !u->IsOnMap || u->CloakState != yrpp::CloakState::Cloaked ||
+        !CanSupplement(u) ||
+        u->WhatAmI() != yrpp::AbstractType::Unit || !IsCurrentType(u->Type)) continue;
+    if (hidden::SupplementUnitShape(u->Transporter != nullptr,
+          u->BeingWarpedOut || u->WarpingOut, u->Type->Voxel, [&] {
+            return u->VisualCharacter(VARIANT_FALSE, nullptr) == yrpp::VisualType::Hidden;
+          })) DrawOneShape(u, bounds);
   }
 }
 
@@ -190,7 +215,7 @@ void __declspec(naked) __cdecl DrawHiddenUnitLocally() {
 
 // TacticalClass::RenderLayers enters 0x006D95A1 with EAX equal to the layer it
 // has just finished. Render the off-map underground list after Underground and
-// the fully Hidden infantry list after Ground, then reproduce the overwritten
+// the fully Hidden SHP bodies after Ground, then reproduce the overwritten
 // instructions. pushad preserves the complete native layer-loop contract.
 void __declspec(naked) __cdecl DrawSupplementalLayersLocally() {
   static constexpr uint32_t kJumpBack =
@@ -208,6 +233,7 @@ void __declspec(naked) __cdecl DrawSupplementalLayersLocally() {
     jne ResumeOriginal
     pushad
     call DrawHiddenInfantryLocally
+    call DrawHiddenUnitShapesLocally
     popad
 
   ResumeOriginal:
@@ -306,7 +332,7 @@ bool HiddenUnitDisplay::SetEnabled(bool enabled) {
   const Binding bindings[] = {
       {hook::kHpHiddenUnitDisplay, DrawHiddenTechnoLocally},
       {hook::kHpHiddenUnitConcreteDraw, DrawHiddenUnitLocally},
-      {hook::kHpInfantryShapeVisual, DrawInfantryShapeLocally},
+      {hook::kHpInfantryShapeVisual, DrawHiddenShapeLocally},
       {hook::kHpUndergroundUnitRenderPass, DrawSupplementalLayersLocally},
       {hook::kHpDisguisedUnitAresContinuation, CorrectDisguisedUnitDrawTypeAfterAres},
       {hook::kHpDisguisedUnitTypeSelection, SelectOriginalUnitDrawType},

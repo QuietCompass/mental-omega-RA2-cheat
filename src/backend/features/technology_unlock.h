@@ -39,6 +39,7 @@ class TechnologyUnlock {
   void Update(bool game_active);
   void ResetSessionSources();
   void ApplyAction(TechActionResult& result);
+  int ClearManualUnlocks();
   bool SetFactionEnabled(bool enabled, bool game_active);
   bool SetSelectedEnabled(bool enabled, bool game_active);
 

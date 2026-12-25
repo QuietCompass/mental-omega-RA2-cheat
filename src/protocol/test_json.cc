@@ -164,8 +164,7 @@ int main() {
   CHECK(!original.ckbox_states.at(FnLabel::kUnlockPlayerFactionTech).activate);
   CHECK(!original.ckbox_states.at(FnLabel::kUnlockSelectedTech).activate);
   CHECK(!original.ckbox_states.contains(static_cast<FnLabel>(40)));
-  CHECK(
-      !original.ckbox_states.at(FnLabel::kRepairGarrisonedBuildings).activate);
+  CHECK(original.ckbox_states.at(FnLabel::kRepairGarrisonedBuildings).activate);
   CHECK(!original.ckbox_states.at(FnLabel::kProxyUnitControl).activate);
   CHECK(!original.ckbox_states.contains(FnLabel::kSpecialShroudMovement));
   CHECK(!original.ckbox_states.contains(FnLabel::kShroudForceAttack));

@@ -245,7 +245,8 @@ void Paint(std::span<uint16_t> surface, int stride, View v, Point camera,
            std::span<const Marker> markers,
            std::span<const Point> badges,
            std::span<const Bar> bars,
-           std::span<const disguise::Badge> alerts) noexcept {
+           std::span<const disguise::Badge> alerts,
+           std::span<const arc::Mark> shells) noexcept {
   if (v.x < 0 || v.y < 0 || v.width <= 0 || v.height <= 0 ||
       stride <= 0 || stride > 32768 || v.width > stride - v.x ||
       v.height > 16384 - v.y ||
@@ -259,6 +260,87 @@ void Paint(std::span<uint16_t> surface, int stride, View v, Point camera,
                         rgb(56, 237, 229), rgb(255, 88, 74)};
   for (const auto& line : lines) painter.Draw(line, camera);
   const auto green = rgb(92, 255, 126);
+  // The same clipped surface holds previews and independently tracked rounds.
+  // Draw paths first so overlapping trajectories cannot obscure a reticle.
+  const auto amber = rgb(255, 166, 43), yellow = rgb(255, 228, 96);
+  for (bool paths : {true, false}) {
+    for (const auto& m : shells) {
+      using enum arc::Symbol;
+      if ((m.kind == Path) != paths) continue;
+      const int64_t sx = int64_t(m.x) - camera.x + v.x;
+      const int64_t sy = int64_t(m.y) - camera.y + v.y;
+      const int r = std::clamp(m.radius, 0, 192);
+      const int pad = std::max(r, 32) + 3;
+      if (sx < v.x - pad || sx > painter.right + pad ||
+          sy < v.y - pad || sy > painter.bottom + pad) continue;
+      const int x = int(sx), y = int(sy);
+      const auto color = m.kind == Enemy ? painter.red :
+          m.kind == Friendly ? painter.cyan : m.kind == Estimate ? amber :
+          m.kind == Path ? yellow : m.kind == Aim ? green : rgb(250, 252, 250);
+      const auto dot = [&](int dx, int dy, bool shadow) {
+        if (shadow) {
+          painter.Dot(x+dx-1, y+dy, painter.shadow);
+          painter.Dot(x+dx+1, y+dy, painter.shadow);
+          painter.Dot(x+dx, y+dy-1, painter.shadow);
+          painter.Dot(x+dx, y+dy+1, painter.shadow);
+        } else painter.Dot(x+dx, y+dy, color);
+      };
+      for (bool shadow : {true, false}) {
+        if (m.kind == Path) {
+          dot(0, 0, shadow);
+          dot(1, 0, shadow);
+          dot(0, 1, shadow);
+          dot(1, 1, shadow);
+          continue;
+        }
+        if (m.kind == Aim) {
+          for (int d = -29; d <= 29; ++d) {
+            const int h = (30 - std::abs(d)) / 2;
+            for (int side : {-1, 1}) {
+              dot(d, side*h, shadow);
+              dot(d, side*(h+1), shadow);
+            }
+          }
+          continue;
+        }
+        if (m.kind == Target) {
+          for (int d = -11; d <= 11; ++d) {
+            if (std::abs(d) < 4) continue;
+            dot(d, 0, shadow);
+            dot(0, d, shadow);
+          }
+          continue;
+        }
+        if (m.kind == Estimate) {
+          for (int d = -6; d <= 6; ++d) {
+            dot(d, d, shadow);
+            dot(-d, d, shadow);
+            dot(d+1, d, shadow);
+            dot(1-d, d, shadow);
+          }
+        } else {
+          // In-flight rounds have a distinct bullseye even without splash.
+          for (int d = -4; d <= 4; ++d) {
+            const int h = 4 - std::abs(d);
+            dot(d, h, shadow);
+            dot(d, -h, shadow);
+          }
+          dot(0, 0, shadow);
+        }
+        const int radius = std::max(r, 14);
+        for (int d = 0; d <= radius; ++d) {
+          const int h = int(std::lround(0.5 * std::sqrt(double(radius*radius - d*d))));
+          if (m.scattered && (d/4) % 2) continue;
+          for (int a : {-1, 1}) {
+            for (int b : {-1, 1}) {
+              dot(a*d, b*h, shadow);
+              dot(a*d, b*(h+1), shadow);
+            }
+          }
+        }
+      }
+    }
+  }
   for (const auto& bar : bars) {
     const int64_t sx = int64_t(bar.at.x) - camera.x + v.x;
     const int64_t sy = int64_t(bar.at.y) - camera.y + v.y;

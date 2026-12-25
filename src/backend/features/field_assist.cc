@@ -73,6 +73,37 @@ bool Room() {
   return out.Count >= 0 && out.Count < 128 && out.Tail >= 0 && out.Tail < 128;
 }
 
+using Approaches = std::vector<CellClass*>;
+
+Approaches ApproachesTo(const BuildingClass& b, Cell center) {
+  Approaches result;
+  const auto edge = support::GarrisonEdges(center, b.Type->GetFoundationWidth(),
+      b.Type->GetFoundationHeight(false), [&](Cell pos) {
+        const auto* c = Lookup(pos);
+        return c && c->GetBuilding() == &b;
+      });
+  for (const auto pos : edge) {
+    auto* c = Lookup(pos);
+    if (c && !c->GetBuilding()) result.push_back(c);
+  }
+  return result;
+}
+
+// Use the game's movement rules and connected zones, including bridge decks.
+// A passing unit is not a permanent obstacle. No path is assigned or simulated.
+bool CanApproach(FootClass& unit, const TechnoTypeClass& t, const Approaches& cells) {
+  if (t.MovementZone < MovementZone::Normal || t.MovementZone > MovementZone::CrusherAll ||
+      t.SpeedType < SpeedType::Foot || t.SpeedType > SpeedType::FloatBeach) return false;
+  for (auto* c : cells) {
+    const bool bridge = c->ContainsBridge();
+    if (c->IsClearToMove(t.SpeedType, true, true, -1, t.MovementZone, -1, bridge) &&
+        unit.IsInSameZoneAsCoords(c->GetCoordsWithBridge())) return true;
+    if (bridge && c->IsClearToMove(t.SpeedType, true, true, -1, t.MovementZone, -1, false) &&
+        unit.IsInSameZoneAsCoords(c->GetCoords())) return true;
+  }
+  return false;
+}
+
 int Distance(Cell a, Cell b) {
   const auto d = a-b;
   return d.x*d.x + d.y*d.y;
@@ -91,6 +122,7 @@ std::wstring BoardSelected(Boarding mode, uint32_t original_house) {
   struct Target { TechnoClass* unit; Cell pos; double limit; };
   std::vector<Person> people;
   std::vector<Target> targets;
+  std::vector<Approaches> approaches;
   std::vector<support::Seat> seats;
   const auto types = Current<TechnoTypeClass>();
   const auto houses = Current<HouseClass>();
@@ -134,7 +166,7 @@ std::wstring BoardSelected(Boarding mode, uint32_t original_house) {
           b->Occupants.Count < 0 || b->Occupants.Count >= t->MaxNumberOccupants ||
           b->Occupants.Count > b->Occupants.Capacity ||
           b->CurrentMission == Mission::Selling || t->InvisibleInGame) continue;
-      if (b->Occupants.Count && owner != player) {
+      if (b->Occupants.Count) {
         const auto occupants = Live(b->Occupants);
         if (occupants.empty() || !std::ranges::all_of(occupants, [&](auto* a) {
               return a && infantry.contains(a) && a->Owner == player;
@@ -172,18 +204,31 @@ std::wstring BoardSelected(Boarding mode, uint32_t original_house) {
     people.push_back({foot, Position(*foot), civil ? 1 : int(std::ceil(t->Size)),
                       civil ? 0u : kind(t)});
   }
-  if (people.empty() || targets.empty())
-    return civil ? L"没有可驻军步兵或可用民房" : L"请混选乘员和有空位的运输工具，空运需先降落";
+  if (civil) {
+    if (people.empty()) return L"所选己方步兵中没有能驻军的单位";
+    if (targets.empty()) return L"本局没有可用且有空位的民房";
+    approaches.reserve(targets.size());
+    for (const auto& target : targets)
+      approaches.push_back(ApproachesTo(*static_cast<BuildingClass*>(target.unit), target.pos));
+  } else if (people.empty() || targets.empty()) {
+    return L"请混选乘员和有空位的运输工具，空运需先降落";
+  }
+  size_t reachable = 0;
   std::vector<support::Choice> pairs;
   for (int i = 0; i < std::ssize(people); ++i) {
     const auto& p = people[i];
+    const auto* mover = civil ? p.unit->GetTechnoType() : nullptr;
+    if (civil && (!mover || !types.contains(mover))) continue;
     for (int j = 0; j < std::ssize(targets); ++j) {
       const auto& t = targets[j];
       const int distance = Distance(p.pos, t.pos);
-      if (p.unit == t.unit || (civil && distance > 12*12) || p.size > seats[j].space || p.size > t.limit)
-        continue;
-      if (p.unit->MouseOverObject(t.unit, true) == Action::Enter)
-        pairs.push_back({i, j, p.size, distance, p.kind});
+      if (p.unit == t.unit || p.size > seats[j].space || p.size > t.limit) continue;
+      if (civil) {
+        if (!CanApproach(*p.unit, *mover, approaches[j])) continue;
+        ++reachable;
+        if (!support::GarrisonCursor(p.unit->MouseOverObject(t.unit, true))) continue;
+      } else if (p.unit->MouseOverObject(t.unit, true) != Action::Enter) continue;
+      pairs.push_back({i, j, p.size, distance, p.kind});
     }
   }
   if (!civil) {
@@ -196,25 +241,46 @@ std::wstring BoardSelected(Boarding mode, uint32_t original_house) {
   // Balance only as many new orders as fit this click. Room() is checked
   // again during dispatch because a native action can consume queue space.
   const int budget = civil ? 0 : (Room() ? 128 - EventClass::OutList->Count : 0);
+  const size_t eligible = pairs.size();
   const auto plan = support::Assign(static_cast<int>(people.size()), std::move(seats),
                                     std::move(pairs), civil, budget);
   int sent = 0;
+  bool full = false;
   std::unordered_set<int> used;
   for (auto item : plan) {
     auto* source = people[item.unit].unit;
     auto* target = targets[item.seat].unit;
-    if (!Room()) break;
-    if (!Present(source) || !Present(target) || !source->IsSelected || source->Owner != player ||
-        (!civil && target->Owner != player) ||
-        source->MouseOverObject(target, true) != Action::Enter) continue;
-    if (source->ObjectClickedAction(Action::Enter, target, false)) {
+    if (!Room()) { full = true; break; }
+    if (!Present(source) || !Present(target) || !source->IsSelected || source->Owner != player)
+      continue;
+    bool accepted = false;
+    if (civil) {
+      // The infantry thiscall (ret 0Ch) queries the cursor again. Pass the
+      // same ignore-force flag as the eligibility pass so Alt+G and a panel
+      // click resolve to the same action. Ownership stays entirely native.
+      const auto action = source->MouseOverObject(target, true);
+      if (!support::GarrisonCursor(action)) continue;
+      accepted = source->ObjectClickedAction(action, target, true);
+    } else {
+      if (target->Owner != player || source->MouseOverObject(target, true) != Action::Enter)
+        continue;
+      accepted = source->ObjectClickedAction(Action::Enter, target, false);
+    }
+    if (accepted) {
       ++sent;
       used.insert(item.seat);
     }
   }
-  if (!sent) return civil ? L"12 格内没有能进入的民房或指令未受理" :
-                            L"无兼容空位或指令未受理，请检查载具体积和乘员限制";
-  if (civil) return std::format(L"驻军  ·  已下令 {}/{} 人，分配到 {} 栋", sent, people.size(), used.size());
+  if (civil) {
+    LOG_F(INFO, "Garrison: soldiers={} buildings={} reachable_pairs={} eligible_pairs={} planned={} sent={} assigned={} full={}",
+          people.size(), targets.size(), reachable, eligible, plan.size(), sent, used.size(), full);
+    if (!reachable) return L"有空位的民房周围没有步兵可达的格子";
+    if (!eligible) return L"可走到楼边，但游戏不允许这些步兵驻军";
+    if (!sent) return full ? L"指令队列已满，请稍后再试" : L"游戏未受理驻军指令";
+    return std::format(L"驻军  ·  已下令 {}/{} 人，分配到 {} 栋{}",
+                       sent, people.size(), used.size(), full ? L"  ·  队列已满" : L"");
+  }
+  if (!sent) return L"无兼容空位或指令未受理，请检查载具体积和乘员限制";
   std::wstring names;
   for (int j = 0; j < std::ssize(targets); ++j) {
     if (!used.contains(j)) continue;

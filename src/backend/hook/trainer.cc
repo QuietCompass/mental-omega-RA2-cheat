@@ -152,6 +152,18 @@ void Trainer::SyncTechnologySession() {
   state_dirty_ = true;
 }
 
+int Trainer::OnClearManualTech(uint32_t epoch) {
+  DCHECK(IsWithinGameLoopThread());
+  if (!yrpp::Game::IsActive || !epoch || epoch != inspection_.epoch()) return -1;
+  const int count = technology_unlock_.ClearManualUnlocks();
+  if (!state_.catalog_unlocks.empty()) {
+    state_.catalog_unlocks.clear();
+    state_dirty_ = true;
+  }
+  UpdateCheckboxState(FnLabel::kUnlockSelectedTech, false);
+  return count;
+}
+
 TechActionResult Trainer::OnTechAction(const TechAction& request) {
   DCHECK(IsWithinGameLoopThread());
   auto result = TechActionResult::For(request);
