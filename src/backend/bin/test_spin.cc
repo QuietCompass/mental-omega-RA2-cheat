@@ -202,8 +202,6 @@ void TestGroups() {
   std::cout << "[OK] 24 tanks, shared opening, reservations and per-unit takeover.\n";
 }
 
-// The fake game integrates bounded yaw and queues the two event types with
-// a configurable delay. It never loads or operates a running game.
 void TestTurnTiming() {
   int trials = 0, stops = 0, shifts = 0;
   for (int rate : {4, 6, 8, 12, 16, 20})
@@ -269,7 +267,7 @@ void TestTurnTiming() {
   std::cout << "[OK] Simulated " << trials << " timing cases, " << stops
             << " stops, " << shifts << " cases with translation.\n";
 }
-}  // namespace
+}
 
 int main() {
   TestMasks();

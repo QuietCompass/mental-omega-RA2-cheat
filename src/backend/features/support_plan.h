@@ -11,17 +11,23 @@
 
 namespace yrtr::backend::features::support {
 
-// Civilian occupation is reported as Capture by the infantry cursor.
-// Some occupiable structures also accept Enter. This check is only for an
-// Occupier paired with a validated CanBeOccupied building with free seats.
 template<class Action>
 constexpr bool GarrisonCursor(Action a) {
   return a == Action::Capture || a == Action::Enter;
 }
 
-// Locate the eight-neighbour perimeter of the actual foundation. A building
-// centre is usually blocked and cannot establish a path to the building.
-// A click samples each footprint once, regardless of the number of soldiers.
+enum class GarrisonRole { Skip, Occupier, Driver };
+
+constexpr GarrisonRole Role(bool occupier, bool engineer, bool vehicle_thief) {
+  if (engineer && !vehicle_thief) return GarrisonRole::Driver;
+  return occupier ? GarrisonRole::Occupier : GarrisonRole::Skip;
+}
+
+template<class Action>
+constexpr bool DriveCursor(Action a) {
+  return a == Action::Capture;
+}
+
 template<class Occupies>
 std::vector<coast::Cell> GarrisonEdges(coast::Cell center, int w, int h, Occupies occupies) {
   std::vector<coast::Cell> edge;
@@ -49,7 +55,7 @@ std::vector<coast::Cell> GarrisonEdges(coast::Cell center, int w, int h, Occupie
 struct Seat {
   int space;
   bool empty;
-  int used = 0;  // Occupied volume, independent of passenger count.
+  int used = 0;
   std::vector<uint32_t> aboard{};
 };
 struct Choice {
@@ -67,13 +73,9 @@ inline std::vector<Choice> Assign(int units, std::vector<Seat> seats,
     return PlanTransport(units, std::move(seats), std::move(choices), order_limit);
   std::vector<bool> placed(units);
   std::vector<Choice> result;
-  // Garrisoning keeps its own nearest-first, empty-building-first matching.
   std::ranges::stable_sort(choices, [](const Choice& a, const Choice& b) {
     return a.size != b.size ? a.size > b.size : a.distance < b.distance;
   });
-  // Two passes share the same augmenting paths. Restrict capacity to
-  // one per empty house first, then release all other seats. A swap never
-  // empties an already covered house.
   std::vector<std::vector<int>> links(units), residents(seats.size());
   std::vector<int> match(units, -1), via(seats.size(), -1), queue;
   for (int e = 0; e < std::ssize(choices); ++e)
@@ -117,8 +119,6 @@ inline std::vector<Choice> Assign(int units, std::vector<Seat> seats,
   return result;
 }
 
-// Mineral locations are shared by stalled miners. Only grid indices live
-// across frames. Rebuild after the last request, on reset or on a new map.
 struct OreSurvey {
   static constexpr int kSide = 512, kCells = kSide * kSide;
   static constexpr int kPage = 4096;
@@ -143,8 +143,6 @@ struct OreSearch {
   bool waiting = false;
   size_t cursor = 0;
   int best = kNone;
-  // A miner may cross different terrain from the previous one. Only ask
-  // the game about closer candidates, and budget unreachable fields too.
   template <class Accept>
   int Nearest(const OreSurvey& survey, int origin, Accept accept) {
     if (!survey.Ready()) return kPending;
@@ -162,7 +160,6 @@ struct OreSearch {
       if (accept(key)) best = key;
     }
     if (cursor < survey.keys.size()) return kPending;
-    // A previously accepted tile can disappear while processing other pages.
     if (best != kNone && !accept(best)) {
       cursor = 0;
       best = kNone;
@@ -212,7 +209,6 @@ constexpr bool LowHealth(int hp, int strength, double red) {
   return hp > 0 && strength > 0 && double(hp) / strength <= red;
 }
 
-// Prefer the exact producer. Shared queues may lack a building reference.
 struct Producer {
   int selected = -1, score = 0;
   bool tie = false;
@@ -227,4 +223,4 @@ struct Producer {
   int Pick() const { return score == 1 && tie ? -1 : selected; }
 };
 
-}  // namespace yrtr::backend::features::support
+}

@@ -62,8 +62,6 @@ Cell Position(const UnitClass& u) {
   return {p.X, p.Y};
 }
 
-// Built on the game thread for this observation only. Only unit IDs and
-// cell coordinates persist between samples.
 struct LiveBoard final : spin::Board {
   explicit LiveBoard(HouseClass* p, const spin::Squad& group) : player(p) {
     for (auto* unit : Live(*UnitClass::Array)) {
@@ -94,8 +92,6 @@ struct LiveBoard final : spin::Board {
       if (goal && Ours(u, *goal)) task = spin::Task::OwnMove;
       else if (activity::Idle(u)) task = spin::Task::Idle;
     }
-    // Current() interpolates the live turn timer. This module never sets
-    // the hull direction, locomotor state or simulated position.
     const auto& heading = u.PrimaryFacing;
     return spin::Vehicle{Position(u), u.Location.X, u.Location.Y,
                          heading.Current().Raw, task, heading.IsRotating()};
@@ -131,8 +127,6 @@ struct LiveBoard final : spin::Board {
     if (std::max(std::abs(distance.x), std::abs(distance.y)) != 1 ||
         u->UniqueID != id || u->Owner != player || !u->IsAlive || u->Health <= 0 ||
         !Mobile(*u) || !activity::Idle(*u) || !Open(id, to)) return false;
-    // Use the same original-player Move path as coast deployment. The
-    // game handles turning, motion, transmission and execution.
     return movement::PostMove(u, player, to);
   }
 
@@ -145,8 +139,6 @@ struct LiveBoard final : spin::Board {
     auto* u = it->second;
     if (u->UniqueID != id || u->Owner != player || !u->IsAlive ||
         !Mobile(*u) || !Ours(*u, expected)) return false;
-    // Same native Target event as the normal S command. Volatile selects
-    // the ID/RTTI constructor, rather than the unrelated reference overload.
     const yrpp::TargetClass whom(u);
     const volatile int rtti = whom.m_RTTI;
     const yrpp::EventClass stop(player->ArrayIndex, yrpp::EventType::IDLE,
@@ -154,7 +146,7 @@ struct LiveBoard final : spin::Board {
     return yrpp::EventClass::AddEvent(stop);
   }
 };
-}  // namespace
+}
 
 void TankSpin::Reset() {
   epoch_ = owner_ = 0;
@@ -167,8 +159,6 @@ void TankSpin::Reset() {
 bool TankSpin::ObserveOrders(bool baseline) {
   const auto& q = yrpp::EventClass::OutList.get();
   if (q.Tail < 0 || q.Tail >= 128 || q.Count < 0 || q.Count > 128) return false;
-  // A player command, retreat or deployment releases that unit. Advance the
-  // cursor again after our own batch to avoid mistaking it for player input.
   outgoing_.Read(q.Tail, q.Timings, baseline, [&](int index) {
     using yrpp::EventType;
     const auto& e = q.List[index];
@@ -231,4 +221,4 @@ uint32_t TankSpin::Update(uint32_t epoch, uint32_t owner) {
   return stopping_ ? 0 : group_.Count();
 }
 
-}  // namespace yrtr::backend::features
+}

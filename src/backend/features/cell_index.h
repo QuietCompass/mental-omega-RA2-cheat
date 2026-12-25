@@ -7,9 +7,6 @@
 
 namespace yrtr::backend::features {
 
-// The map owns its cells for a scenario. Store only array offsets in the
-// probing table. Every lookup compares against today's array, never dereferences
-// the candidate pointer, and retries via a bounded scan on an in-place change.
 class CellIndex {
  public:
   void Clear() { slots_.clear(); storage_ = 0; count_ = 0; }
@@ -54,10 +51,9 @@ class CellIndex {
   int count_ = 0;
 };
 
-// All clients run on the game thread, including the optional inspection bridge.
 inline CellIndex& SessionCells() {
   static CellIndex index;
   return index;
 }
 
-}  // namespace yrtr::backend::features
+}

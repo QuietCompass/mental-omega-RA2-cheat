@@ -89,8 +89,17 @@ Approaches ApproachesTo(const BuildingClass& b, Cell center) {
   return result;
 }
 
-// Use the game's movement rules and connected zones, including bridge decks.
-// A passing unit is not a permanent obstacle. No path is assigned or simulated.
+Approaches VehicleApproaches(Cell center) {
+  Approaches cells;
+  if (!center.Valid()) return cells;
+  for (int y = -1; y <= 1; ++y)
+    for (int x = -1; x <= 1; ++x) {
+      auto* c = Lookup(center + Cell{x, y});
+      if (c && !c->GetBuilding()) cells.push_back(c);
+    }
+  return cells;
+}
+
 bool CanApproach(FootClass& unit, const TechnoTypeClass& t, const Approaches& cells) {
   if (t.MovementZone < MovementZone::Normal || t.MovementZone > MovementZone::CrusherAll ||
       t.SpeedType < SpeedType::Foot || t.SpeedType > SpeedType::FloatBeach) return false;
@@ -109,7 +118,7 @@ int Distance(Cell a, Cell b) {
   return d.x*d.x + d.y*d.y;
 }
 
-}  // namespace
+}
 
 std::wstring BoardSelected(Boarding mode, uint32_t original_house) {
   const bool civil = mode == Boarding::Garrison;
@@ -117,9 +126,10 @@ std::wstring BoardSelected(Boarding mode, uint32_t original_house) {
   if (!player || !CommandsAllowed()) return L"请使用原阵营并退出当前指令模式";
   const auto selected = Live(ObjectClass::CurrentObjects.get());
   const absl::flat_hash_set<const ObjectClass*> wanted(selected.begin(), selected.end());
-  if (wanted.empty()) return civil ? L"请先选中可驻军的步兵" : L"请混选运输工具和乘员";
-  struct Person { FootClass* unit; Cell pos; int size; uint32_t kind; };
-  struct Target { TechnoClass* unit; Cell pos; double limit; };
+  if (wanted.empty()) return civil ? L"请先选中可驻军的步兵或工程师" : L"请混选运输工具和乘员";
+  struct Person { FootClass* unit; Cell pos; int size; uint32_t kind; bool driver; };
+  struct Target { TechnoClass* unit; Cell pos; double limit; bool vehicle = false; };
+  size_t engineers = 0;
   std::vector<Person> people;
   std::vector<Target> targets;
   std::vector<Approaches> approaches;
@@ -129,8 +139,24 @@ std::wstring BoardSelected(Boarding mode, uint32_t original_house) {
   const auto countries = Current<HouseTypeClass>();
   const auto infantry = Current<InfantryClass>();
   const auto live = Live(*TechnoClass::Array);
-  // Real runtime types (including map-added ones) share a compact key for
-  // this gesture only. Never retain game pointers in the transport plan.
+  const auto driver_target = [&](const TechnoClass* u) {
+    if (!Present(u) || u->InAir || u->IsFallingDown || u->WarpingOut ||
+        (u->WhatAmI() != AbstractType::Unit && u->WhatAmI() != AbstractType::Aircraft))
+      return false;
+    const auto* owner = u->Owner;
+    if (!owner || owner == player || !houses.contains(owner) || !owner->Type ||
+        !countries.contains(owner->Type) || owner->IsHumanPlayer || owner->IsObserver() ||
+        !owner->IsNeutral()) return false;
+    const auto* type = u->GetTechnoType();
+    return type && types.contains(type);
+  };
+  const auto role = [&](const FootClass* u) {
+    if (!infantry.contains(static_cast<const InfantryClass*>(u)))
+      return support::GarrisonRole::Skip;
+    const auto* t = static_cast<const InfantryClass*>(u)->Type;
+    if (!t || !types.contains(t)) return support::GarrisonRole::Skip;
+    return support::Role(t->Occupier, t->Engineer, t->VehicleThief);
+  };
   absl::flat_hash_map<const TechnoTypeClass*, uint32_t> kinds;
   const auto kind = [&](const TechnoTypeClass* type) {
     return kinds.try_emplace(type, static_cast<uint32_t>(kinds.size())).first->second;
@@ -141,8 +167,6 @@ std::wstring BoardSelected(Boarding mode, uint32_t original_house) {
     if (count > std::ssize(live)) return false;
     if (count && current_objects.empty())
       current_objects.insert(live.begin(), live.end());
-    // The passenger chain uses ObjectClass::NextObject. Validate membership
-    // before following each link, and reject truncated lists and cycles.
     const ObjectClass* entry = carrier.Passengers.FirstPassenger;
     for (int i = 0; i < count; ++i) {
       if (!entry || !current_objects.contains(entry) || entry == &carrier ||
@@ -181,12 +205,14 @@ std::wstring BoardSelected(Boarding mode, uint32_t original_house) {
     auto* foot = static_cast<FootClass*>(u);
     const auto* t = foot->GetTechnoType();
     if (!t || !types.contains(t) || foot->IsFallingDown || foot->IsImmobilized) continue;
+    bool driver = false;
     if (civil) {
-      if (u->WhatAmI() != AbstractType::Infantry ||
-          !static_cast<const InfantryTypeClass*>(t)->Occupier) continue;
+      if (u->WhatAmI() != AbstractType::Infantry) continue;
+      const auto job = role(foot);
+      if (job == support::GarrisonRole::Skip) continue;
+      driver = job == support::GarrisonRole::Driver;
+      if (driver) ++engineers;
     } else if (t->Passengers > 0 && u->WhatAmI() != AbstractType::Infantry) {
-      // A capacity alone is insufficient (e.g. internal passengers). Every
-      // candidate must also return the native Enter cursor for this exact pair.
       if (u->InAir || t->IsTrain || t->SizeLimit <= 0 || !std::isfinite(t->SizeLimit) ||
           u->Passengers.NumPassengers < 0 || u->Passengers.NumPassengers >= t->Passengers ||
           (u->Passengers.NumPassengers > 0) != (u->Passengers.FirstPassenger != nullptr)) continue;
@@ -202,18 +228,33 @@ std::wstring BoardSelected(Boarding mode, uint32_t original_house) {
     if (!civil && (u->InAir || u->WhatAmI() == AbstractType::Aircraft ||
         !std::isfinite(t->Size) || t->Size <= 0 || t->Size > 65535)) continue;
     people.push_back({foot, Position(*foot), civil ? 1 : int(std::ceil(t->Size)),
-                      civil ? 0u : kind(t)});
+                      civil ? 0u : kind(t), driver});
   }
+  const size_t soldiers = people.size() - engineers;
   if (civil) {
-    if (people.empty()) return L"所选己方步兵中没有能驻军的单位";
-    if (targets.empty()) return L"本局没有可用且有空位的民房";
+    if (people.empty()) return L"请选中能驻军的己方步兵或工程师";
+    if (!soldiers) {
+      targets.clear();
+      seats.clear();
+    }
+    if (engineers) {
+      for (auto* u : live) {
+        if (!driver_target(u)) continue;
+        const auto pos = Position(*u);
+        if (!Lookup(pos)) continue;
+        targets.push_back({u, pos, 1., true});
+        seats.push_back({1, true});
+      }
+    }
+    if (targets.empty() && !engineers) return L"本局没有可用且有空位的民房";
     approaches.reserve(targets.size());
     for (const auto& target : targets)
-      approaches.push_back(ApproachesTo(*static_cast<BuildingClass*>(target.unit), target.pos));
+      approaches.push_back(target.vehicle ? VehicleApproaches(target.pos) :
+          ApproachesTo(*static_cast<BuildingClass*>(target.unit), target.pos));
   } else if (people.empty() || targets.empty()) {
     return L"请混选乘员和有空位的运输工具，空运需先降落";
   }
-  size_t reachable = 0;
+  size_t reachable = 0, drive_reachable = 0, drive_eligible = 0;
   std::vector<support::Choice> pairs;
   for (int i = 0; i < std::ssize(people); ++i) {
     const auto& p = people[i];
@@ -221,30 +262,33 @@ std::wstring BoardSelected(Boarding mode, uint32_t original_house) {
     if (civil && (!mover || !types.contains(mover))) continue;
     for (int j = 0; j < std::ssize(targets); ++j) {
       const auto& t = targets[j];
+      if (civil && p.driver != t.vehicle) continue;
       const int distance = Distance(p.pos, t.pos);
       if (p.unit == t.unit || p.size > seats[j].space || p.size > t.limit) continue;
       if (civil) {
         if (!CanApproach(*p.unit, *mover, approaches[j])) continue;
-        ++reachable;
-        if (!support::GarrisonCursor(p.unit->MouseOverObject(t.unit, true))) continue;
+        if (p.driver) {
+          ++drive_reachable;
+          if (!support::DriveCursor(p.unit->MouseOverObject(t.unit, true))) continue;
+          ++drive_eligible;
+        } else {
+          ++reachable;
+          if (!support::GarrisonCursor(p.unit->MouseOverObject(t.unit, true))) continue;
+        }
       } else if (p.unit->MouseOverObject(t.unit, true) != Action::Enter) continue;
       pairs.push_back({i, j, p.size, distance, p.kind});
     }
   }
   if (!civil) {
-    // An empty IFV can itself board a transport. Never order a vehicle to
-    // board and pick up somebody else in the same gesture.
     absl::flat_hash_set<const TechnoClass*> serving;
     for (auto c : pairs) serving.insert(targets[c.seat].unit);
     std::erase_if(pairs, [&](auto c) { return serving.contains(people[c.unit].unit); });
   }
-  // Balance only as many new orders as fit this click. Room() is checked
-  // again during dispatch because a native action can consume queue space.
   const int budget = civil ? 0 : (Room() ? 128 - EventClass::OutList->Count : 0);
   const size_t eligible = pairs.size();
   const auto plan = support::Assign(static_cast<int>(people.size()), std::move(seats),
                                     std::move(pairs), civil, budget);
-  int sent = 0;
+  int sent = 0, driven = 0;
   bool full = false;
   std::unordered_set<int> used;
   for (auto item : plan) {
@@ -255,11 +299,17 @@ std::wstring BoardSelected(Boarding mode, uint32_t original_house) {
       continue;
     bool accepted = false;
     if (civil) {
-      // The infantry thiscall (ret 0Ch) queries the cursor again. Pass the
-      // same ignore-force flag as the eligibility pass so Alt+G and a panel
-      // click resolve to the same action. Ownership stays entirely native.
+      const bool vehicle = targets[item.seat].vehicle;
+      if (source->Deactivated || source->IsImmobilized || source->IsFallingDown) continue;
+      if (vehicle) {
+        const auto* mover = source->GetTechnoType();
+        if (!mover || !types.contains(mover) ||
+            role(source) != support::GarrisonRole::Driver || !driver_target(target) ||
+            Position(*target) != targets[item.seat].pos ||
+            !CanApproach(*source, *mover, approaches[item.seat])) continue;
+      }
       const auto action = source->MouseOverObject(target, true);
-      if (!support::GarrisonCursor(action)) continue;
+      if (vehicle ? !support::DriveCursor(action) : !support::GarrisonCursor(action)) continue;
       accepted = source->ObjectClickedAction(action, target, true);
     } else {
       if (target->Owner != player || source->MouseOverObject(target, true) != Action::Enter)
@@ -268,12 +318,33 @@ std::wstring BoardSelected(Boarding mode, uint32_t original_house) {
     }
     if (accepted) {
       ++sent;
+      if (targets[item.seat].vehicle) ++driven;
       used.insert(item.seat);
     }
   }
   if (civil) {
+    const size_t cars = std::ranges::count_if(targets, &Target::vehicle);
+    const size_t drive_plan = std::ranges::count_if(plan, [&](const auto& c) {
+      return targets[c.seat].vehicle;
+    });
     LOG_F(INFO, "Garrison: soldiers={} buildings={} reachable_pairs={} eligible_pairs={} planned={} sent={} assigned={} full={}",
-          people.size(), targets.size(), reachable, eligible, plan.size(), sent, used.size(), full);
+          soldiers, targets.size() - cars, reachable, eligible - drive_eligible, plan.size() - drive_plan,
+          sent - driven, used.size() - driven, full);
+    if (engineers) {
+      LOG_F(INFO, "Garrison drivers: engineers={} vehicles={} reachable_pairs={} capture_pairs={} planned={} sent={} full={}",
+            engineers, cars, drive_reachable, drive_eligible, drive_plan, driven, full);
+      if (!sent && full) return L"指令队列已满，请稍后再试";
+      if (!soldiers && !driven) {
+        if (!drive_reachable) return L"未找到工程师可到达的空车";
+        if (!drive_eligible) return L"没有游戏允许工程师接管的空车";
+        return L"游戏未受理工程师接管指令";
+      }
+      const auto suffix = full ? L"  ·  队列已满" : L"";
+      if (!soldiers)
+        return std::format(L"工程师  ·  已下令 {}/{} 人接管空车{}", driven, engineers, suffix);
+      return std::format(L"已下令  ·  驻军 {}/{} 人（{} 栋）  ·  工程师接管空车 {}/{}{}",
+                         sent - driven, soldiers, used.size() - driven, driven, engineers, suffix);
+    }
     if (!reachable) return L"有空位的民房周围没有步兵可达的格子";
     if (!eligible) return L"可走到楼边，但游戏不允许这些步兵驻军";
     if (!sent) return full ? L"指令队列已满，请稍后再试" : L"游戏未受理驻军指令";
@@ -296,8 +367,6 @@ std::wstring BoardSelected(Boarding mode, uint32_t original_house) {
   return std::format(L"装载  ·  已下令 {} 个单位  ·  {} 个载具  {}", sent, used.size(), names);
 }
 
-// One sampling pass for all factions. Hold object references only during the
-// update, and produce world pixels so camera pans need no extra sampling.
 void FieldAssist::Sample(FieldOptions settings, bool reveal) {
   using namespace yrpp;
   using intent::Gauge;
@@ -319,7 +388,6 @@ void FieldAssist::Sample(FieldOptions settings, bool reveal) {
     for (const auto* f : Live(*FactoryClass::Array))
       if (f && f->Object && f->Owner && houses.contains(f->Owner)) products.insert(f->Object);
   }
-  // With production on by default, idle factories need no unit or type scan.
   if (!settings.red && products.empty()) return;
   const auto list = Live(*TechnoClass::Array);
   const auto types = Current<TechnoTypeClass>();
@@ -381,8 +449,6 @@ void FieldAssist::Sample(FieldOptions settings, bool reveal) {
 
 namespace {
 using namespace yrpp;
-// Only numeric cell keys survive between passes. The wide pass filters
-// sparse overlay entries first; native zone and cursor tests are per miner.
 Cell OreCell(int key) {
   return {key % support::OreSurvey::kSide, key / support::OreSurvey::kSide};
 }
@@ -419,8 +485,6 @@ bool Harvestable(UnitClass& unit, Cell pos) {
 int FindOre(UnitClass& unit, Cell start, support::OreSearch& search,
             support::OreSurvey& survey) {
   if (!search.waiting) {
-    // Preserve the normal nearby ring order and avoid starting a survey
-    // if the miner can go to work right away.
     for (int d = 0; d <= 24; ++d) {
       for (int y = -d; y <= d; ++y) {
         const int delta = std::abs(y) == d ? 1 : 2*d;
@@ -445,7 +509,7 @@ bool Restart(UnitClass& unit, int key) {
   auto dest = cell->MapCoords;
   return unit.CellClickedAction(Action::Harvest, &dest, &dest, false);
 }
-}  // namespace
+}
 
 std::wstring FieldAssist::Miners(uint32_t owner, int frame, bool visible) {
   using namespace yrpp;
@@ -458,7 +522,6 @@ std::wstring FieldAssist::Miners(uint32_t owner, int frame, bool visible) {
     last_scan_ = -1;
     return {};
   }
-  // Preserve player overrides even when the commands have already drained.
   commands_.Read(out.Tail, out.Timings, false, [&](int i) {
     const auto& e = out.List[i];
     if (e.HouseIndex != p->ArrayIndex) return;
@@ -470,8 +533,6 @@ std::wstring FieldAssist::Miners(uint32_t owner, int frame, bool visible) {
         source = &e.Data.Target.Whom; break;
       default: break;
     }
-    // The engine can encode a unit using Abstract RTTI. Match the native
-    // event ID as the other captured groups do, not a presumed RTTI tag.
     const bool harvest = (e.Type == EventType::MEGAMISSION &&
         e.Data.MegaMission.Mission == static_cast<int>(Mission::Harvest)) ||
         (e.Type == EventType::MEGAMISSION_F &&
@@ -491,9 +552,6 @@ std::wstring FieldAssist::Miners(uint32_t owner, int frame, bool visible) {
     const auto pos = Position(*u);
     if (!pos.Valid()) continue;
     auto& state = miners_[TargetClass(u).m_ID];
-    // Harvest can remain active indefinitely on a depleted patch. An
-    // empty, stationary miner with no ore beneath it must still age into
-    // recovery. Do not redirect cargo, active harvesting or a manual job.
     if (u->CurrentMission == Mission::Stop && u->QueuedMission != Mission::Harvest)
       state.TakeOver();
     const bool free = !u->Deactivated && !u->IsImmobilized && !u->Unloading &&
@@ -555,4 +613,4 @@ std::wstring FieldAssist::Update(uint32_t epoch, uint32_t owner, FieldOptions se
   options_ = settings;
   return settings.harvest ? Miners(owner, yrpp::Unsorted::CurrentFrame, visible) : L"";
 }
-}  // namespace yrtr::backend::features
+}

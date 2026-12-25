@@ -9,12 +9,10 @@
 namespace yrtr::backend::features::spin {
 using coast::Cell;
 
-// Read-only observations from one game frame. OwnMove means the native
-// destination still matches our most recent order and no other task took over.
 enum class Task { Idle, OwnMove, Busy };
 struct Vehicle {
   Cell cell;
-  int x, y;  // world coordinates, 256 per tile
+  int x, y;
   uint16_t facing;
   Task task;
   bool turning;
@@ -52,4 +50,4 @@ class Squad {
   uint32_t cursor_ = 0;
 };
 
-}  // namespace yrtr::backend::features::spin
+}

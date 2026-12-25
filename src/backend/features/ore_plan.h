@@ -22,7 +22,7 @@ inline constexpr int kCompactWidth = 226, kCompactHeight = 56;
 
 struct Estimate {
   int64_t tile = 0, patch = 0;
-  int cells = 0;  // Zero while a large deposit is still being surveyed.
+  int cells = 0;
   int64_t tile_base = 0, patch_base = 0;
   double bonus = 0;
   int Width() const { return bonus ? kWidth : kCompactWidth; }
@@ -30,8 +30,6 @@ struct Estimate {
   bool operator==(const Estimate&) const = default;
 };
 
-// Estimate the entire haul before individual deposit rounding. No harvester
-// or refinery is required to inspect the current value of unmined ore.
 inline std::optional<Estimate> Price(int tile, Deposit patch, double income,
                                      int purifiers, double per_purifier) {
   if (tile <= 0 || patch.cells < 0 || patch.value < 0 || purifiers < 0 ||
@@ -42,15 +40,10 @@ inline std::optional<Estimate> Price(int tile, Deposit patch, double income,
   const double tile_base = tile * income, patch_base = double(patch.value) * income;
   const auto valid = [](double n) { return n >= 0 && n < 0x1p63; };
   if (!valid(a) || !valid(b) || !valid(tile_base) || !valid(patch_base)) return {};
-  // Subtract rounded base from rounded total for the displayed gain. This
-  // keeps base + gain equal to the printed total even for fractional ores.
   return Estimate{std::llround(a), std::llround(b), patch.cells,
                   std::llround(tile_base), std::llround(patch_base), bonus};
 }
 
-// Grow just the hovered deposit, including diagonal contacts and mixed ores.
-// Only indices and numeric values survive an update. Mark a neighbour before
-// expanding it so even a dense field visits each cell at most once per pass.
 class Survey {
  public:
   bool Contains(Cell p) const {
@@ -70,8 +63,6 @@ class Survey {
     keys_.push_back(p.Key());
     sum_ = value;
   }
-  // A large patch can take several ticks. Keep its last complete estimate
-  // during a periodic resurvey, but never when switching to a different patch.
   void Refresh(Cell p, int value) {
     const Deposit complete = Contains(p) && Ready() ? Total() : Deposit{};
     Start(p, value);
@@ -114,4 +105,4 @@ inline int Place(int mouse, int low, int span, int size) {
                     low, std::max(low, high));
 }
 
-}  // namespace yrtr::backend::features::ore
+}

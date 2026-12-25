@@ -21,8 +21,6 @@ void Append(std::vector<Line>& lines, Point from, const Point* attack,
 
 namespace {
 
-// Clip before rasterizing so even a line crossing the entire map costs at
-// most the visible span. Both endpoints may be outside the current view.
 bool Clip(double origin, double delta, int low, int high, double& first,
           double& last) noexcept {
   if (delta == 0) return origin >= low && origin <= high;
@@ -85,7 +83,6 @@ struct Painter {
     const double length = std::hypot(dx, dy);
     if (length < 1) return;
     const double ux = dx / length, uy = dy / length;
-    // Anchor dash spacing in world coordinates as the viewport scrolls.
     const int phase = static_cast<int>(std::fmod(
         start * std::max(std::abs(dx), std::abs(dy)), 13.));
     const auto head = [&](int side) {
@@ -95,7 +92,6 @@ struct Painter {
     for (bool outline : {true, false}) {
       Stroke(a, b, line.kind, outline, phase);
       if (length * (end - start) < 12.) continue;
-      // Solid arrowheads also show direction at a clipped screen edge.
       const auto tip = line.kind == Kind::Move ? Kind::Move : Kind::Attack;
       Stroke(b, head(1), tip, outline, 0, true);
       Stroke(b, head(-1), tip, outline, 0, true);
@@ -107,8 +103,6 @@ uint16_t AlertColor(uint16_t pixel, bool rgb565) noexcept {
   return rgb565 ? pixel : static_cast<uint16_t>(((pixel & 0xFFC0) >> 1) | (pixel & 31));
 }
 
-// Mark the exact feet even if a nearby soldier forces the label to one side.
-// Keep a bounded set of rectangles on the stack, never allocate under Lock.
 void PaintAlerts(const Painter& painter, Point camera, bool rgb565,
                  std::span<const disguise::Badge> alerts) noexcept {
   if (alerts.empty()) return;
@@ -142,7 +136,6 @@ void PaintAlerts(const Painter& painter, Point camera, bool rgb565,
     const int y = static_cast<int>(std::clamp<int64_t>(sy, painter.top, painter.bottom));
     const uint16_t color = AlertColor(alert.label->accent, rgb565);
     if (alert.label->compact) {
-      // A mine field can contain dozens of adjacent cells.
       for (int row = 0; row <= 17; ++row) {
         const int half = row * 3 / 5;
         for (int dx = -half; dx <= half; ++dx) {
@@ -168,8 +161,6 @@ void PaintAlerts(const Painter& painter, Point camera, bool rgb565,
       }
     }
 
-    // Crates sit closer to the ground than infantry. Stagger nearby plates
-    // using each label's own width and keep the pointer on the source.
     const auto left = [&](int dx) {
       return std::clamp(x - w/2 + dx, painter.left,
                         std::max(painter.left, painter.right - w + 1));
@@ -197,10 +188,9 @@ void PaintAlerts(const Painter& painter, Point camera, bool rgb565,
         break;
       }
     }
-    if (!placed && used) continue;  // keep the foot markers in a dense crowd
+    if (!placed && used) continue;
 
     if (outside) {
-      // Point out of the viewport. An edge reminder is not an on-map location.
       const int dx = (sx > x) - (sx < x), dy = (sy > y) - (sy < y);
       for (int d = 0; d <= 9; ++d)
         for (int i = -d/2; i <= d/2; ++i)
@@ -238,7 +228,7 @@ void PaintAlerts(const Painter& painter, Point camera, bool rgb565,
   flush();
 }
 
-}  // namespace
+}
 
 void Paint(std::span<uint16_t> surface, int stride, View v, Point camera,
            bool rgb565, std::span<const Line> lines,
@@ -260,8 +250,6 @@ void Paint(std::span<uint16_t> surface, int stride, View v, Point camera,
                         rgb(56, 237, 229), rgb(255, 88, 74)};
   for (const auto& line : lines) painter.Draw(line, camera);
   const auto green = rgb(92, 255, 126);
-  // The same clipped surface holds previews and independently tracked rounds.
-  // Draw paths first so overlapping trajectories cannot obscure a reticle.
   const auto amber = rgb(255, 166, 43), yellow = rgb(255, 228, 96);
   for (bool paths : {true, false}) {
     for (const auto& m : shells) {
@@ -319,7 +307,6 @@ void Paint(std::span<uint16_t> surface, int stride, View v, Point camera,
             dot(1-d, d, shadow);
           }
         } else {
-          // In-flight rounds have a distinct bullseye even without splash.
           for (int d = -4; d <= 4; ++d) {
             const int h = 4 - std::abs(d);
             dot(d, h, shadow);
@@ -347,7 +334,6 @@ void Paint(std::span<uint16_t> surface, int stride, View v, Point camera,
     if (sx < v.x || sx > painter.right || sy < v.y || sy > painter.bottom) continue;
     const int x = int(sx), y = int(sy);
     if (bar.state == Gauge::Critical) {
-      // A small hollow chevron keeps the unit and its own health bar clear.
       for (int dx = -6; dx <= 6; ++dx) {
         const int py = y - std::abs(dx)/2;
         for (int d = -2; d <= 2; ++d)
@@ -358,8 +344,6 @@ void Paint(std::span<uint16_t> surface, int stride, View v, Point camera,
     }
     int bar_x = x;
     if (bar.icon) {
-      // Center the entire icon + bar group over the producer. Dot clips
-      // even a partially visible thumbnail at the tactical view boundary.
       constexpr int w = cameo::Icon::width, h = cameo::Icon::height;
       const int left = x - 45, top = y - h/2;
       bar_x += 17;
@@ -416,8 +400,6 @@ void Paint(std::span<uint16_t> surface, int stride, View v, Point camera,
     }
   }
 
-  // A fixed 19 x 18 假 mask keeps the small strokes crisp in both 16-bit
-  // formats. No GDI, font lookup or allocation while the surface is locked.
   static constexpr const char* glyph[] = {
       "...##..............",
       "...##.######.######",
@@ -468,4 +450,4 @@ void Paint(std::span<uint16_t> surface, int stride, View v, Point camera,
   PaintAlerts(painter, camera, rgb565, alerts);
 }
 
-}  // namespace yrtr::backend::features::intent
+}

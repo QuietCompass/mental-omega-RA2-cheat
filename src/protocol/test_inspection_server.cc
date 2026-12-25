@@ -1,4 +1,3 @@
-// Local integration fixture. Never linked into the DLL or deployed to a game.
 #include "protocol/server.h"
 
 #include <algorithm>
@@ -74,7 +73,7 @@ class DemoTrainer final : public backend::hook::ITrainer {
       return result;
     }
     if (request.source == "selection") {
-      result.id = "ABRM";  // First unit in the sample selection.
+      result.id = "ABRM";
       state_.ckbox_states.at(FnLabel::kUnlockSelectedTech).activate = true;
     } else if (!HasType(request.id)) {
       result.reason = "not_found";
@@ -293,8 +292,6 @@ void TestIntentWeapons() {
 
 void TestDynamicSiege() {
   using namespace backend::features::intent;
-  // A new campaign type has no known name or ID. Its short-range slot
-  // changes roles when a scenario overrides the projectile and area effect.
   SiegeSlot custom{.range = 7 * kCell + kCell / 2, .ground_attack = true};
   auto matches = [](SiegeSlot slot) {
     return SiegeSlotMatches(slot, false, false, false);
@@ -348,7 +345,6 @@ void TestDynamicSiege() {
                          false, true, false));
   CHECK(!SiegeSlotMatches({.range = kLongRange + 1}, false, true, false));
   CHECK(!matches({}));
-  // Same values after a map change, with the special traits removed.
   custom.area = custom.walls = false;
   CHECK(!matches(custom));
   std::cout << "[OK] ID-free siege roles, map overrides, ground/air, "
@@ -460,8 +456,6 @@ void TestCoastBend(bool save) {
     CHECK(std::ranges::contains(firstRow, coast::Cell{map.Edge(y), y}, &coast::Order::to));
   }
   for (int i = 1; i < front; ++i) {
-    // A projecting cell can be a leaf off the connected front. The
-    // previous cell in the deduplicated list need not be its neighbor.
     CHECK(std::ranges::any_of(firstRow.first(i), [&](const auto& order) {
       const auto d = firstRow[i].to - order.to;
       return std::abs(d.x) + std::abs(d.y) == 1;
@@ -505,7 +499,7 @@ void TestCoastPreview(bool save) {
       return {p.y < 8 ? Water : p.y == 8 ? Beach : Land, 0, false, true};
     }
     bool CanPark(int, coast::Cell p) const override {
-      return p.x != 11 || p.y != 9;  // Occupied before issuing the order.
+      return p.x != 11 || p.y != 9;
     }
   } terrain;
   const std::vector<coast::Cell> units(16, {10, 14});
@@ -623,7 +617,7 @@ void TestCrates(bool save) {
   auto second = sample();
   CHECK_EQ(second.size(), 3u);
   CHECK_EQ(second[1], 7000);
-  overlays[5*512+4] = -1;  // picked up while the old slot is still present
+  overlays[5*512+4] = -1;
   CHECK_EQ(sample().size(), 2u);
   overlays[7000] = -1;
   overlays.back() = -1;
@@ -704,7 +698,7 @@ void TestOre(bool save) {
   CHECK_EQ(survey.Total().value, 650);
   survey.Start(start, read(start));
   survey.Step([&](Cell p) { return p == Cell{11, 11} ? 0 : read(p); });
-  CHECK_EQ(survey.Total().value, 50);  // Mined out or shrouded link.
+  CHECK_EQ(survey.Total().value, 50);
   survey.Start({511, 1}, 50);
   survey.Step([](Cell p) { return p == Cell{0, 2} ? 75 : 0; });
   CHECK_EQ(survey.Total().cells, 1);
@@ -792,7 +786,6 @@ void TestBallistics(bool save) {
   const auto high = Launch(gun,{start+10*cell,start,0});
   CHECK(low && high && high->z > low->z);
 
-  // Two plateaus at the same horizontal distance require opposite corrections.
   std::vector<Mark> marks;
   for (int h : {416,832}) {
     auto terrain = [h](Coord p) {
@@ -829,7 +822,6 @@ void TestBallistics(bool save) {
     CHECK(Recommend(battery,goal,battery.size()*miss,terrain,pick) == aim);
     const Gun restricted[] = {gun, Gun{gun.center,gun.muzzle,10*cell,10*cell,6,true}};
     CHECK(Recommend(restricted,goal,2*miss,terrain,pick) == goal);
-    // Resume from a measured in-flight state, without the original target.
     auto p = gun.muzzle;
     auto v = *launch;
     for (int n=0; n<6; ++n) {
@@ -1006,7 +998,7 @@ void TestDisguiseAlerts(bool save) {
     CHECK_EQ(at(80,69),color(spy.accent));
     CHECK_EQ(at(70,98),color(spy.accent));
     CHECK_EQ(at(90,98),color(spy.accent));
-    CHECK_EQ(at(80,90),0);  // native uniform untouched
+    CHECK_EQ(at(80,90),0);
     const auto original=pixels;
     render(alerts,camera);
     CHECK(original==pixels);
@@ -1019,7 +1011,7 @@ void TestDisguiseAlerts(bool save) {
     const Badge pair[]={{1080,600,&spy},{1090,602,&other}};
     render(pair,camera);
     CHECK_EQ(at(61,36),color(spy.accent));
-    CHECK_EQ(at(124,38),color(other.accent));  // moved right of first badge
+    CHECK_EQ(at(124,38),color(other.accent));
     std::ranges::fill(pixels,0);
     const Badge outside[]={{999,560,&spy},{1228,560,&spy},{1040,499,&spy},
                            {1040,664,&other},{1100,580,nullptr}};
@@ -1036,7 +1028,6 @@ void TestDisguiseAlerts(bool save) {
           CHECK_EQ(pixels[y*stride+x],0);
   }
   if (save) {
-    // Original stand-ins on contrasting terrain. No game assets are needed.
     constexpr int w=464,h=420;
     std::vector<uint16_t> pixels(w*h);
     auto rgb=[](int r,int g,int b) {
@@ -1106,9 +1097,9 @@ void TestFakeBuildings(bool save) {
     Paint(pixels, stride, v, camera, rgb565, {});
     CHECK(std::ranges::all_of(pixels, [](auto p) { return !p; }));
     Paint(pixels, stride, v, camera, rgb565, {}, {}, roof);
-    CHECK_EQ(at(34, 21), rgb565 ? 0xFFFD : 0x7FFD);  // first stroke
-    CHECK_EQ(at(40, 19), rgb565 ? 0xB8A5 : 0x5C45);  // red face
-    CHECK_EQ(at(40, 46), rgb565 ? 0xFE8C : 0x7F4C);  // gold pointer
+    CHECK_EQ(at(34, 21), rgb565 ? 0xFFFD : 0x7FFD);
+    CHECK_EQ(at(40, 19), rgb565 ? 0xB8A5 : 0x5C45);
+    CHECK_EQ(at(40, 46), rgb565 ? 0xFE8C : 0x7F4C);
     CHECK_EQ(at(40, 49), 0);
     const auto first = pixels;
     Paint(pixels, stride, v, camera, rgb565, {}, {}, roof);
@@ -1133,7 +1124,6 @@ void TestFakeBuildings(bool save) {
           CHECK_EQ(pixels[y * stride + x], 0);
   }
   if (save) {
-    // Matched pairs of plain isometric stand-ins. Only the right side is fake.
     constexpr int w = 464, h = 420;
     std::vector<uint16_t> pixels(w * h, 0x1926);
     for (int y = 0; y < h; ++y)
@@ -1160,7 +1150,6 @@ void TestFakeBuildings(bool save) {
   std::cout << "[OK] FakeOf, map overrides, independent badges, clipping, camera and RGB565/555.\n";
 }
 
-// Offline fixtures only. The DLL always reads the current product's artwork.
 void TestCameos() {
   using namespace backend::features;
   using namespace intent;
@@ -1170,7 +1159,7 @@ void TestCameos() {
   file[0]=10; file[2]=1; file[3]=8;
   file[8]=59; file[10]=47; file[65]=1; file[66]=62;
   for (int y=0; y<48; ++y) {
-    file.insert(file.end(), {222,1,222,2,194,0});  // two 30-pixel runs and padding
+    file.insert(file.end(), {222,1,222,2,194,0});
   }
   const auto palette = file.size();
   file.resize(palette+769);
@@ -1180,7 +1169,7 @@ void TestCameos() {
   const auto icon = cameo::Decode(file);
   CHECK(icon && icon->pixels.front()==0xF800 && icon->pixels.back()==0x07E0);
   auto corrupt=file;
-  corrupt[128]=255;  // run crosses the end of the row
+  corrupt[128]=255;
   CHECK(!cameo::Decode(corrupt));
   corrupt[128]=192;
   CHECK(!cameo::Decode(corrupt));
@@ -1206,7 +1195,7 @@ void TestCameos() {
     CHECK_EQ(at(99,60), rgb565 ? 0x07E0 : 0x03E0);
     CHECK_NE(at(131,60),at(132,60));
     CHECK_EQ(at(70,88),at(70,60));
-    CHECK_EQ(at(70,116),0);  // no art, plain bar
+    CHECK_EQ(at(70,116),0);
     CHECK_NE(at(115,116),0);
     for (int y=0; y<145; ++y)
       for (int x=0; x<180; ++x)
@@ -1423,7 +1412,7 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK(f.rows[33].label == L"自动维修建筑" && f.rows[33].active && menu.Fields().auto_repair);
   home(32);
   CHECK(menu.TakeInstantBuildRequest() && !menu.TakeInstantBuildRequest());
-  CHECK(!f.rows[32].active);  // Only the backend can acknowledge a successful toggle.
+  CHECK(!f.rows[32].active);
   menu.SetInstantBuild(true, demo.state());
   CHECK(f.rows[32].active);
   home(32);
@@ -1538,6 +1527,7 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK(menu.TakeFormationRequest() == Formation::Square);
   home(0);
   CHECK(demo.state().ckbox_states.at(FnLabel::kProxyUnitControl).activate);
+  CHECK(menu.frame().notice.find(L"已开启") != std::wstring::npos);
   home(0);
   CHECK(!demo.state().ckbox_states.at(FnLabel::kProxyUnitControl).activate);
   std::cout << "[OK] Eleven mnemonic actions, three tab keys, 23 click-only rows, instant build off, auto repair on, factory/miners/crates/red markers/ballistics/repair/ore on.\n";
@@ -1572,7 +1562,6 @@ void TestMenu(DemoTrainer& demo, bool save) {
   click(layout.Row(0, f.cursor, true));
   CHECK(menu.TakeSaleRequest() && !menu.TakeSaleRequest());
   update({MenuInput::Jump, -1});
-  // Text needs an editor even when invoked while another tab or drop-down is active.
   update({MenuInput::Tab, 1});
   update({MenuInput::Filter, 0});
   const auto edit = MenuInput::AltKey('T', true);
@@ -1732,7 +1721,7 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK_EQ(demo.state().catalog_unlocks.at(0), "ABRMSTORYB");
   CHECK_EQ(demo.OnClearManualTech(demo.state().tech_epoch + 1), -1);
   click(layout.Tab(0));
-  CHECK(home(6));  // Catalog only, selection toggle already off.
+  CHECK(home(6));
   CHECK(demo.state().catalog_unlocks.empty());
   CHECK(!home(6));
   click(layout.Tab(1));
@@ -1837,8 +1826,8 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK(!menu.Fields().production && !menu.Fields().harvest && !menu.Fields().red);
   CHECK_EQ(menu.tab(), 0);
 }
-}  // namespace
-}  // namespace yrtr
+}
+}
 
 int main(int argc, char** argv) {
   if (argc == 3 && std::string_view(argv[1]) == "--check-cameo") {

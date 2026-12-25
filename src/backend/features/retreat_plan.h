@@ -23,7 +23,6 @@ struct Sample {
   bool pending_order;
 };
 
-// Only value data survives a game update. Never save Destination or Target.
 struct Trip {
   std::optional<Cell> home;
   Cell last{-1, -1};
@@ -38,7 +37,6 @@ struct Board {
   virtual bool Irradiated(Cell p) const = 0;
 };
 
-// One spatial index for all triggers in a tick. Ranges are in map cells.
 class Pressure {
  public:
   void Add(Cell position, int radius);
@@ -60,4 +58,4 @@ std::optional<Cell> Choose(Cell current, std::optional<Cell> home,
                            const Board& board, const Pressure& pressure,
                            std::span<const Service> services = {}, int* selected = nullptr);
 
-}  // namespace yrtr::backend::features::retreat
+}

@@ -10,9 +10,6 @@ if ([string]::IsNullOrWhiteSpace($OutputPath)) {
   $OutputPath = Join-Path $PSScriptRoot 'mental_omega_official_tech.toml'
 }
 
-# The official faction roster pages use the rulesmo.ini TechnoType ID as each
-# object's HTML anchor. Support-power anchors are harmless: the backend ignores
-# entries that do not resolve to a TechnoType at runtime.
 $factionPages = [ordered]@{
   allied = @('allied_structures', 'allied_infantry', 'allied_units')
   soviet = @('soviet_structures', 'soviet_infantry', 'soviet_units')
@@ -21,8 +18,6 @@ $factionPages = [ordered]@{
 }
 
 $output = [Collections.Generic.List[string]]::new()
-$output.Add('# Generated from the official Mental Omega faction roster pages.')
-$output.Add('# Source: https://mentalomega.com/index.php?page=factions')
 $output.Add('[tech_factions]')
 
 foreach ($faction in $factionPages.Keys) {

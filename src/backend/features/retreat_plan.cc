@@ -15,7 +15,7 @@ int Distance2(Cell a, Cell b) {
 constexpr int kMargin = 5;
 constexpr int kExposed = 1024;
 constexpr int kSettleFrames = 90;
-}  // namespace
+}
 
 Thresholds Thresholds::FromRules(double red, double yellow) {
   if (!(red > 0 && red < 1)) red = 0.35;
@@ -38,8 +38,6 @@ bool Trip::Observe(Sample s, Thresholds thresholds) {
   if (!quiet) quiet_since = -1;
   else if (first || s.position != last || quiet_since < 0)
     quiet_since = s.frame;
-  // Stopping briefly to fire or wait for the next waypoint does not end
-  // an excursion. Enabling in transit cannot recover a historical origin.
   if (quiet && (first || s.frame - quiet_since >= kSettleFrames))
     home = s.position;
   last = s.position;
@@ -48,7 +46,7 @@ bool Trip::Observe(Sample s, Thresholds thresholds) {
   if (first) armed = !red;
   if (ratio > thresholds.yellow) armed = true;
   if (!armed || !red) return false;
-  armed = false;  // Consume the crossing even if the player takes over.
+  armed = false;
   return !s.pending_order;
 }
 
@@ -56,8 +54,6 @@ void Pressure::Add(Cell p, int radius) {
   if (!p.Valid() || radius < 0) return;
   cache_.clear();
   radius = std::min(radius, 725);
-  // Some scenario types have a map-wide range. Store those once instead
-  // of allocating an entry in every spatial bin on the 32-bit game heap.
   if (radius > 48) {
     wide_.push_back({p, radius});
     return;
@@ -75,7 +71,6 @@ void Pressure::UseCache() {
 
 int Pressure::At(Cell p) const {
   if (cache_.empty() || !p.Valid()) return Raw(p);
-  // Keep only the score. Passability and reservations vary by unit.
   const int key = p.Key();
   auto& slot = cache_[(static_cast<uint32_t>(key) * 2654435761u) >> 20];
   if (slot.key != key) slot = Entry{key, Raw(p)};
@@ -90,7 +85,6 @@ int Pressure::Raw(Cell p) const {
     const int d = Distance2(source.center, p);
     const int outer = (r + kMargin) * (r + kMargin);
     if (d > outer) return;
-    // A tile in range is worse than a nearby one just outside range.
     risk += (d <= r * r ? kExposed : 0) + 1 + 255 * (outer - d) / outer;
   };
   for (const auto& source : bins_[p.y / 16 * kSide + p.x / 16]) add(source);
@@ -109,17 +103,12 @@ std::optional<Cell> Choose(Cell current, std::optional<Cell> home,
     if (!to.Valid() || to == current || !board.CanStop(to) ||
         board.Irradiated(to)) return false;
     const int risk = pressure.At(to);
-    // Never choose another exposed tile. With no threat evidence, only
-    // return to a known safe origin or an empty tile immediately beside it.
     if (risk >= kExposed || (risk >= here && !hot && !(origin && !risk)))
       return false;
-    // Sample the direct corridor only. The engine owns the actual route.
     const Cell delta = to - current;
     const int steps = std::max(std::abs(delta.x), std::abs(delta.y));
     for (int i = 1; i < steps; ++i) {
       Cell p = current + Cell{delta.x * i / steps, delta.y * i / steps};
-      // Sliding past a diagonally adjacent source at a map corner can
-      // require one orthogonal step with a tiny rise in proximity.
       const int slack = (i == 1 && here >= kExposed) ? 4 : 0;
       if ((!hot && board.Irradiated(p)) || pressure.At(p) > here + slack)
         return false;
@@ -127,8 +116,6 @@ std::optional<Cell> Choose(Cell current, std::optional<Cell> home,
     return true;
   };
   if (selected) *selected = -1;
-  // The center and the actual parking cell must both be outside enemy
-  // pressure. Sample the approach with the same rule as an ordinary retreat.
   int best_service = -1;
   std::optional<Cell> stop;
   int best_distance = std::numeric_limits<int>::max();
@@ -153,8 +140,6 @@ std::optional<Cell> Choose(Cell current, std::optional<Cell> home,
     return stop;
   }
   if (home && viable(*home, true)) return home;
-  // A blocked departure tile is common after production or for a group.
-  // Offset around it only when it is itself calm.
   if (home && !pressure.At(*home) && !board.Irradiated(*home) &&
       Distance2(*home, current) > 4) {
     for (int d = 1; d <= 2; ++d)
@@ -168,8 +153,6 @@ std::optional<Cell> Choose(Cell current, std::optional<Cell> home,
   if (!here && !hot) return {};
   std::optional<Cell> best;
   std::tuple<int, int, int> rank;
-  // Bounded search in 16 directions. Prefer less danger, then a shorter
-  // move, breaking ties toward home. Never issue a blind move.
   constexpr Cell directions[] = {
       {2,0}, {2,1}, {2,2}, {1,2}, {0,2}, {-1,2}, {-2,2}, {-2,1},
       {-2,0}, {-2,-1}, {-2,-2}, {-1,-2}, {0,-2}, {1,-2}, {2,-2}, {2,-1}};
@@ -188,4 +171,4 @@ std::optional<Cell> Choose(Cell current, std::optional<Cell> home,
   return best;
 }
 
-}  // namespace yrtr::backend::features::retreat
+}

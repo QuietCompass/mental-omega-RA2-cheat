@@ -30,6 +30,7 @@ __YRTR_END_THIRD_PARTY_HEADERS
 #include "backend/features/overlay_canvas.h"
 #include "backend/features/ore_display.h"
 #include "backend/features/overlay_menu.h"
+#include "backend/features/proxy_input.h"
 #include "backend/hook/memory_api.h"
 #include "base/thread.h"
 #include "protocol/model.h"
@@ -49,7 +50,7 @@ struct GameOverlay::Impl {
   bool mouse_down = false, right_down = false, ignore_pick = false;
   bool hinted = false, toggle_down = false;
   OverlayMenu::Clock::time_point check_draw_at{}, toast_until_{};
-  std::array<bool, 256> held{};
+  proxy::KeyRoutes keys;
   std::deque<MenuInput> inputs;
   OverlayMenu menu;
   OverlayCanvas canvas;
@@ -103,16 +104,12 @@ struct GameOverlay::Impl {
     return true;
   }
 
-  // 0x4F455D is a CALL to MessageListClass::Draw(), ECX=this, no stack
-  // arguments. Preserve thiscall via fastcall with one register argument.
-  // Do not inspect objects, create resources or process actions inside Draw.
   static void __fastcall DrawMessagesAndOverlay(
       const yrpp::MessageListClass* messages) {
     auto* self = active;
     const bool visible = self && IsWithinGameLoopThread() &&
                          yrpp::Game::IsActive && !messages->IsEdit &&
                          GetForegroundWindow() == self->window;
-    // Keep native notifications and the panel above the battlefield layer.
     if (visible) {
       self->intents.Draw(yrpp::DSurface::Composite, self->sale.Active() ? self->sale.Markers() : self->deployment.Markers(),
                          self->fake_buildings.Badges(), self->field.Bars(),
@@ -356,8 +353,6 @@ struct GameOverlay::Impl {
         return true;
       }
     }
-    // A new click after confirmation belongs to the player, even if a
-    // large formation is still waiting for space in the outgoing ring.
     if (deployment.Sending() && (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN ||
         msg == WM_LBUTTONDBLCLK || msg == WM_RBUTTONDBLCLK)) deployment.Cancel();
     if (deployment.Active()) {
@@ -399,7 +394,7 @@ struct GameOverlay::Impl {
     if ((!open && !docked) || !drawn || !mouse) return false;
     if (msg == WM_MOUSEMOVE) {
       if (open) pointer_dirty = true;
-      return false;  // let the existing game cursor track the pointer
+      return false;
     }
     const int x = mouse->GetX(), y = mouse->GetY();
     const auto& f = menu.frame();
@@ -462,8 +457,6 @@ struct GameOverlay::Impl {
         break;
       default:
         if (auto event = MenuInput::Mouse(hit, f)) {
-          // Never apply a button to a different item while a search, scroll
-          // or tab change is still in the input queue.
           if ((hit.kind == Control::Row || hit.kind == Control::Action) &&
               !inputs.empty())
             break;
@@ -483,7 +476,7 @@ struct GameOverlay::Impl {
     if (msg == WM_CANCELMODE || msg == WM_NCDESTROY || msg == WM_KILLFOCUS ||
         (msg == WM_ACTIVATEAPP && !wp)) {
       self->Close();
-      self->held.fill(false);
+      self->keys = {};
       self->toggle_down = false;
       self->mouse_down = self->right_down = false;
       self->ignore_pick = false;
@@ -492,22 +485,20 @@ struct GameOverlay::Impl {
         self->window = nullptr;
       }
     } else if ((msg == WM_KEYUP || msg == WM_SYSKEYUP) && wp < 256 &&
-               self->held[wp]) {
+               self->keys.Up(static_cast<unsigned>(wp))) {
       if (wp == VK_INSERT || wp == VK_HOME) self->toggle_down = false;
-      self->held[wp] = false;
       return 0;
     } else if (self->epoch && yrpp::Game::IsActive &&
                GetForegroundWindow() == hwnd &&
                !yrpp::MessageListClass::Instance->IsEdit) {
-      if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && wp < 256 &&
-          self->Key(wp,
-                    (lp & (1L << 29)) != 0 || (GetKeyState(VK_MENU) & 0x8000),
-                    (lp & (1L << 30)) != 0)) {
-        self->held[wp] = true;
-        return 0;
+      if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && wp < 256) {
+        const bool alt = (lp & (1L << 29)) != 0 || (GetKeyState(VK_MENU) & 0x8000);
+        const bool repeat = (lp & (1L << 30)) != 0;
+        if (self->keys.Down(static_cast<unsigned>(wp), (lp >> 16) & 0x1ff,
+                            repeat, self->hidden_units.ProxyControl(),
+                            [&] { return self->Key(wp, alt, repeat); }, alt))
+          return 0;
       }
-      // The game uses an ANSI HWND. Read the committed UTF-16 result before
-      // DefWindowProc splits it into code-page bytes. Never consume chat.
       if (msg == WM_IME_COMPOSITION && (lp & GCS_RESULTSTR) && self->open &&
           self->drawn && (self->menu.tab() == 1 || self->menu.Typing())) {
         if (HIMC context = ImmGetContext(hwnd)) {
@@ -526,8 +517,9 @@ struct GameOverlay::Impl {
             wp <= 0xffff)
           self->Queue(MenuInput::Type, static_cast<int>(wp));
         const auto key = wp >= 'a' && wp <= 'z' ? wp - 'a' + 'A' : wp;
-        if ((self->open && self->drawn) ||
-            (key < self->held.size() && self->held[key]))
+        if (self->keys.ConsumeChar(static_cast<unsigned>(key), (lp >> 16) & 0x1ff,
+                                   self->open && self->drawn,
+                                   self->menu.tab() == 1 || self->menu.Typing()))
           return 0;
       }
       if (msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST && self->Mouse(msg, wp))
@@ -570,6 +562,7 @@ struct GameOverlay::Impl {
     if (epoch != state.tech_epoch) {
       Close();
       sale.Reset();
+      keys = {};
       epoch = state.tech_epoch;
       menu.Reset(epoch);
     }
@@ -600,8 +593,6 @@ struct GameOverlay::Impl {
     }
     if (sale.Active()) hidden_units.Take();
     else HandleBattlefieldClick(now);
-    // A fullscreen wrapper can consume Insert before dispatching to the HWND.
-    // Share its rising edge with WindowProc. Never poll action shortcuts.
     const bool pressed =
         !config.overlay_key().empty() && (GetAsyncKeyState(toggle) & 0x8000);
     if (pressed && !toggle_down && !(GetAsyncKeyState(VK_MENU) & 0x8000))
@@ -641,8 +632,6 @@ struct GameOverlay::Impl {
         Pointer(mouse->GetX(), mouse->GetY());
       menu.Layout(placement.size);
     }
-    // Drain bursts (e.g. wheel, IME commit) on this update. Rasterize only
-    // the final state. Stop on a house change so queued input cannot leak.
     bool changed = false;
     const bool had_input = !inputs.empty();
     int budget = 32;
@@ -739,7 +728,6 @@ bool GameOverlay::Update(hook::ITrainer& trainer, State& state) {
         : OverlayBox{};
     impl_->ore_hover.Update(visible && impl_->menu.Fields().ore_value, state.tech_epoch,
                            state.ckbox_states.at(FnLabel::kLocalClearShroud).activate, panel);
-    // Assemble owned label references before the tactical surface is locked.
     auto& alerts = impl_->alerts;
     alerts.clear();
     for (auto group : {impl_->disguises.Items(), impl_->intents.Forecast(),
@@ -789,4 +777,4 @@ bool GameOverlay::CapturesMouse() {
   return capture;
 }
 
-}  // namespace yrtr::backend::features
+}

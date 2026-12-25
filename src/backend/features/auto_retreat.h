@@ -19,4 +19,4 @@ class AutoRetreat {
   std::unordered_map<int, int> reserved_;
 };
 
-}  // namespace yrtr::backend::features
+}

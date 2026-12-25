@@ -57,7 +57,7 @@ void RefreshLocalInterface() {
   }
 }
 
-}  // namespace
+}
 
 HouseControl::~HouseControl() {
   if (yrpp::Game::IsActive && override_house_id_ != 0) {
@@ -221,8 +221,6 @@ bool HouseControl::Update(bool game_active) {
       LOG_F(WARNING, "Controlled house disappeared; restoring original");
       Restore(true);
     } else if (current != target) {
-      // Do not fight a native player-perspective change. Keep the original
-      // session identity but expose the engine's actual current house.
       LOG_F(WARNING,
             "Native code replaced controlled house; clearing override");
       override_house_id_ = 0;
@@ -267,4 +265,4 @@ bool HouseControl::SetControlledHouse(
   return state_.current_house_id == unique_id;
 }
 
-}  // namespace yrtr::backend::features
+}

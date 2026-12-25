@@ -14,9 +14,6 @@ using json = nlohmann::json;
 
 namespace yrtr {
 
-// Keep the previously published numeric values so an older client showing only
-// these Mental Omega controls can still connect. Unsupported legacy labels no
-// longer exist in the model or backend.
 enum class FnLabel : int {
   kInvalid = -1,
   kLocalMapBoundary = 9,
@@ -26,12 +23,9 @@ enum class FnLabel : int {
   kUnlockPlayerFactionTech = 34,
   kUnlockSelectedTech = 35,
   kSelectAllUnits = 36,
-  // Retired public switch. Older clients are routed to LocalClearShroud.
   kSpecialShroudMovement = 37,
   kHiddenUnitDisplay = 38,
-  // Retired public switch. Older clients are routed to LocalClearShroud.
   kShroudForceAttack = 39,
-  // ID 40 is retired. Keep the other published IDs stable.
   kRepairGarrisonedBuildings = 41,
   kProxyUnitControl = 42,
   kEnemyIntentLines = 43,
@@ -163,7 +157,6 @@ struct AircraftRecallState {
 
 struct State {
   CheckboxStateMap ckbox_states;
-  // Trainer-private target ID captured through real shroud. Informational only.
   std::string local_shroud_target;
   HouseControlState house_control;
   AircraftRecallState aircraft_recall;
@@ -269,4 +262,4 @@ inline Event<bool> ParseRecallEnemyAircraftEvent(const json& data) {
   return event;
 }
 
-}  // namespace yrtr
+}

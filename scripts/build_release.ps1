@@ -3,7 +3,7 @@ param(
   [Alias('GameDirectory')]
   [string[]] $GameDirectories = @(),
   [switch] $BuildDesktop,
-  [switch] $SkipDesktop # Legacy callers already requesting the new default.
+  [switch] $SkipDesktop
 )
 
 $ErrorActionPreference = 'Stop'

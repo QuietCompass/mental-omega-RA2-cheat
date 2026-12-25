@@ -25,8 +25,6 @@ namespace {
 using namespace yrpp;
 using movement::Live;
 
-// Numeric identities are scoped to the current scenario. Group membership
-// lasts for just one dispatch. No cross-callback game pointers are retained.
 struct Group {
   std::array<uint32_t, 127> ids{};
   int count = 0;
@@ -103,8 +101,6 @@ struct Weapons {
     const auto* mount = unit.GetWeapon(index);
     const auto* w = mount ? mount->WeaponType : nullptr;
     if (!w || !std::ranges::contains(weapons, w)) return {};
-    // Bounded label copies for the local click report only. Names never
-    // participate in eligibility or slot selection.
     if (name) std::memcpy(name, w->ID, sizeof(w->ID));
     if (w->NeverUse || w->Camera ||
         w->Damage <= 0 || w->Range <= 0 || !w->Projectile ||
@@ -160,9 +156,6 @@ Evidence Start(const TechnoClass& unit, const CellClass& cell, const TechnoClass
   return w;
 }
 
-// This runs inside the two read-only observers. The target argument can
-// disappear during firing. Compare addresses against live lists before
-// reading object IDs. Never call weapon selection, log or order from here.
 void __fastcall Observe(TechnoClass* source, AbstractClass* target,
                         int slot, WeaponTypeClass* weapon, bool placed) {
 #ifdef YRTR_INERT_HOOK_TEST
@@ -208,10 +201,6 @@ void __fastcall Observe(TechnoClass* source, AbstractClass* target,
   }
 }
 
-// TechnoClass::Fire uses EBP for the two original arguments even after
-// aligning ESP. ESI is the shooter. The first site follows GetWeapon.
-// Preserve the registers, replay the TEST for the native null branch,
-// and restore the weapon local. No weapon or projectile is substituted.
 __declspec(naked) void WeaponObserver() {
   static constexpr auto resume = hook::GetJumpBack(hook::kHpAirWeapon);
   __asm {
@@ -234,9 +223,6 @@ __declspec(naked) void WeaponObserver() {
   }
 }
 
-// The second site is reached on the successful projectile placement path,
-// before even an invisible shot can disappear. EBX holds the new bullet.
-// Preserve EFLAGS too because the original MOV does not set them.
 __declspec(naked) void ProjectileObserver() {
   static constexpr auto resume = hook::GetJumpBack(hook::kHpAirProjectile);
   __asm {
@@ -342,15 +328,11 @@ bool Trial(const ObjectClass* member, CellClass* cell, bool click, bool changed,
     kit.Add(weapons.Read(*u, i, click ? aa : nullptr));
   if (!kit.air) return false;
 
-  // A standard cell order carries no weapon index. Query the engine's
-  // current choice, including elite/alternate slots, without forcing it.
   const int index = u->SelectWeapon(cell);
   const Slot selected = weapons.Read(*u, index, click ? chosen : nullptr);
   if (!kit.Trial(type->LandTargeting == LandTargetingType::Land_Not_OK, selected))
     return false;
   if (click) {
-    // Only ask the native read-only fire check about a valid live slot.
-    // Its result is diagnostic: a rejected order must never become a Move.
     const auto error = selected.damaging ? u->GetFireErrorWithoutRange(cell, index)
                                          : FireError::NONE;
     session.report.Begin(cell->MapCoords.X, cell->MapCoords.Y, index, changed,
@@ -375,8 +357,6 @@ bool HasTrial(CellClass* cell) {
       [cell](const auto* u) { return Trial(u, cell, false, false); });
 }
 
-// Resolve either the actual object under the cursor or an exact-cell
-// tunnel vehicle. No radius search and no transport borrowed from the player.
 bool EnemyTarget(TechnoClass* u, CellClass* cell, bool direct) {
   if (!u || !u->IsAlive || u->InLimbo || u->Health <= 0 || u->Transporter ||
       u->IsSinking || u->IsCrashing || u->BeingWarpedOut || u->WarpingOut) return false;
@@ -434,8 +414,6 @@ void PlanClick(CellClass* cell, ObjectClass* hit) {
         hit != nullptr, target->UniqueID, target->GetTechnoType()->ID,
         target->InWhichLayer() == Layer::Underground, n,
         result == PlanResult::Submitted, int(result));
-  // A failed plan must not turn into a second, ordinary command that
-  // interrupts a previous waypoint path.
   group.count = n;
   for (int i = 0; i < n; ++i) group.ids[i] = shooters[i]->UniqueID;
   if (result != PlanResult::Submitted) return;
@@ -464,8 +442,6 @@ Action __fastcall ObjectCursor(Action original, const CellStruct* pos, ObjectCla
           ? Action::Attack : original;
 }
 
-// ESI contains the object here. The first original argument at ESP+24h
-// still holds the cell pointer. Thiscall cleans up all three arguments.
 __declspec(naked) void ObjectCursorTail() {
   __asm {
     push esi
@@ -500,10 +476,6 @@ bool __fastcall ObjectMember(ObjectClass* source, int index, ObjectClass* hit,
   return member && member->Owner == HouseClass::CurrentPlayer.get();
 }
 
-// At entry the original thiscall has three arguments. With its return
-// address and those arguments, cell and group are at ESP+38h/+3Ch.
-// Keep the original ECX and EDX vtable for an exact tail call on pass.
-// Suppress duplicate orders for planned shooters only (ret 0Ch).
 __declspec(naked) void ObjectDispatch() {
   __asm {
     push edx
@@ -525,9 +497,6 @@ __declspec(naked) void ObjectDispatch() {
   }
 }
 
-// At the ground branch epilogue EAX is the native (or proxy) action and
-// ESI still holds the cell. Object actions return via a separate epilogue.
-// Replay the four saved registers, 16 bytes of locals and thiscall ret 0Ch.
 Action __fastcall Cursor(Action original, const CellStruct* pos) {
 #ifdef YRTR_INERT_HOOK_TEST
   if (probing) return reinterpret_cast<uintptr_t>(pos) == 0x1111 ? original : Action::None;
@@ -563,7 +532,6 @@ Action __fastcall Member(ObjectClass* source, const CellStruct* pos,
     session.mixed = -1;
     session.group.count = 0;
   }
-  // In this loop both checkFog and ignoreForce were pushed from EBX.
   const auto original = source->MouseOverCell(pos, ignore, ignore);
   if (ignore || group != Action::Attack) return original;
   auto* cell = ControlCell(pos);
@@ -578,8 +546,6 @@ Action __fastcall Member(ObjectClass* source, const CellStruct* pos,
   bool own = false;
   const bool trial = Trial(source, cell, true, original != Action::Attack, &own);
   const bool move = original == Action::Move;
-  // The UI loop starts ESI at zero. Check the whole selection at most once
-  // per click for unarmed members. Recheck each actual shooter individually.
   if (trial) session.mixed = 1;
   if (own && move && session.mixed < 0) session.mixed = HasTrial(cell);
   switch (Resolve(trial, move, own && session.mixed == 1)) {
@@ -589,11 +555,6 @@ Action __fastcall Member(ObjectClass* source, const CellStruct* pos,
   }
 }
 
-// The original member call pushes EBX and EDX then invokes slot +70h.
-// ECX=source, EDX=cell. IgnoreForce is already on the stack. The native
-// group action at ESP+2Ch precedes four pushes and this wrapper's return.
-// ESI is the native member index. Push it before copying the two existing
-// arguments. fastcall pops the three copies, ret 4 pops ignoreForce.
 __declspec(naked) void MemberQuery() {
   __asm {
     push esi
@@ -604,8 +565,6 @@ __declspec(naked) void MemberQuery() {
   }
 }
 
-// Native +140h still runs exactly once. AL and the outgoing ring tail
-// indicate local handling only. Replay the loop's current selection count.
 int __fastcall Receipt(bool handled) {
 #ifdef YRTR_INERT_HOOK_TEST
   if (probing) return handled ? 37 : 0;
@@ -625,11 +584,9 @@ __declspec(naked) void MemberReceipt() {
     jmp Receipt
   }
 }
-}  // namespace
+}
 
 #ifdef YRTR_INERT_HOOK_TEST
-// Exercise the actual adapters under MSVC x86 with the same stack layout
-// as the two callers. Inert values above substitute for game-only objects.
 __declspec(naked) static void SimulateCursor() {
   __asm {
     sub esp, 10h
@@ -826,7 +783,6 @@ GroundFire::~GroundFire() {
 bool GroundFire::SetEnabled(bool enabled) {
   if (enabled_ == enabled) return enabled_;
   struct Binding { hook::HookPoint point; void* proc; bool call; };
-  // Install the observer before the member query, expose the cursor last.
   const Binding sites[] = {
       {hook::kHpAirWeapon, WeaponObserver, false},
       {hook::kHpAirProjectile, ProjectileObserver, false},
@@ -854,4 +810,4 @@ bool GroundFire::SetEnabled(bool enabled) {
   return enabled_;
 }
 
-}  // namespace yrtr::backend::features::air_ground
+}

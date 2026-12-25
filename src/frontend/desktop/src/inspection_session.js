@@ -1,5 +1,3 @@
-// Only one outstanding read per active panel. A late response from a previous
-// tab, selection, or socket cannot replace the new panel's content.
 export class InspectionSession {
   constructor(send, panels, display) {
     this.send = send;

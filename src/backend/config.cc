@@ -23,7 +23,7 @@ T CheckLoad(const toml::table& tb, std::string_view key) {
     return raw_val->get();
   }
 }
-}  // namespace
+}
 
 std::unique_ptr<Config> Config::inst_;
 
@@ -94,5 +94,5 @@ void Config::MergeTechFactions(const toml::table& factions_tb,
          inserted, source, factions_tb.size());
 }
 
-}  // namespace backend
-}  // namespace yrtr
+}
+}

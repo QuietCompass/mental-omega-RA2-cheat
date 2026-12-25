@@ -9,8 +9,6 @@ namespace yrtr::backend::features::air_ground {
 namespace {
 using namespace yrpp;
 
-// PLANCOMMIT is house-wide. Do not release another plan, even when Z was
-// released while its planning events were still in transit.
 template <size_t N>
 bool Uncommitted(const EventList<N>& ring, int house) {
   if (ring.Count < 0 || ring.Count > int(N) || ring.Head < 0 ||
@@ -26,7 +24,7 @@ bool Uncommitted(const EventList<N>& ring, int house) {
   }
   return open;
 }
-}  // namespace
+}
 
 PlanResult SubmitPlan(HouseClass* player, TechnoClass* target,
                       std::span<TechnoClass* const> shooters) {
@@ -43,9 +41,6 @@ PlanResult SubmitPlan(HouseClass* player, TechnoClass* target,
     if (u && u->Owner == player && u->PlanningToken) return PlanResult::Busy;
   }
 
-  // The native Z wrapper sets event byte 1Dh on a standard MEGAMISSION.
-  // One node per shooter needs no PLANCONNECT. Stage ALL packets before
-  // touching the outgoing ring. Never send a move, target cell or slot index.
   static_assert(offsetof(TechnoClass, PlanningToken) == 0x514);
   static_assert(offsetof(EventClass, Data) +
                 offsetof(EventData, MegaMission.IsPlanningEvent) == 0x1D);
@@ -71,19 +66,15 @@ PlanResult SubmitPlan(HouseClass* player, TechnoClass* target,
         m.Target.m_RTTI != dest.m_RTTI || m.Mission != static_cast<int>(Mission::Attack))
       return PlanResult::Invalid;
   }
-  // The native commit reader consumes only the type and house header.
-  // Use YRpp's thiscall target constructor (ret 10h) with an empty payload.
   const volatile int empty_rtti = 0;
   EventClass commit(house, EventType::PLANCOMMIT, 0, empty_rtti);
   commit.IsExecuted = false;
   if (commit.Type != EventType::PLANCOMMIT || commit.HouseIndex != house)
     return PlanResult::Invalid;
 
-  // AddEvent's only failure is a full ring. The local mouse callback is
-  // synchronous and there is no game dispatch between these appends.
   if (!RoomForPlan(out.Count, out.Head, out.Tail, int(count))) return PlanResult::Full;
   for (size_t i = 0; i < count; ++i)
     if (!EventClass::AddEvent(*orders[i])) return PlanResult::Full;
   return EventClass::AddEvent(commit) ? PlanResult::Submitted : PlanResult::Full;
 }
-}  // namespace yrtr::backend::features::air_ground
+}

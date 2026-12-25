@@ -7,9 +7,6 @@ namespace yrtr::backend::features::repair {
 
 constexpr int kReserve = 3000;
 
-// One native toggle per damage episode. A player can stop the wrench
-// without the next periodic scan turning it back on. A failed enqueue
-// (e.g. ring full) never counts as an order.
 struct Episode {
   uint32_t owner = 0, type = 0;
   int seen = -1;
@@ -44,4 +41,4 @@ class AutoRepair {
   std::unordered_map<uint32_t, Episode> episodes_;
 };
 
-}  // namespace yrtr::backend::features::repair
+}

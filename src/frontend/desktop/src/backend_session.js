@@ -41,7 +41,6 @@ export class BackendSession {
     if (online) {
       this.offlineChoices.delete(id);
       this.#sendCheckbox(id);
-      // Rejected or unchanged commands may not trigger a state broadcast.
       this.#requestState();
     } else {
       this.offlineChoices.add(id);
@@ -83,7 +82,6 @@ export class BackendSession {
     this.techPending = request;
     this.techTimeout = setTimeout(() => {
       this.#finishTech({ ...request, ok: false, reason: 'timeout' });
-      // A read can resync a missed acknowledgement; never replay the command.
       this.#requestState();
     }, 5000);
     return true;
@@ -184,8 +182,6 @@ export class BackendSession {
       this.actual.set(id, state.activate);
     }
 
-    // Apply offline choices once. Every subsequent snapshot is authoritative:
-    // the game overlay can change these switches independently of this window.
     let sent = false;
     for (const { id, defaultValue } of FEATURES) {
       if (this.offlineChoices.delete(id) && this.actual.has(id) &&

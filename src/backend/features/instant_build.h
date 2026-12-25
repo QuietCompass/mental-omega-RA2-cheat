@@ -18,8 +18,6 @@ constexpr bool Allowed(Context c) {
   return c.solo && c.original && c.current && c.human && !c.observer && !c.defeated;
 }
 
-// The native insufficient-funds branch reverses exactly ONE step. Never
-// take a larger step unless the entire outstanding charge is affordable.
 constexpr int Remaining(int progress, int rate, int step, int balance, long cash,
                         bool suspended, bool own_product, bool special) {
   if (suspended || !own_product || special || rate <= 0 || step != 1 ||
@@ -48,4 +46,4 @@ class InstantBuild {
 #ifdef YRTR_INERT_HOOK_TEST
 bool VerifyFactoryAdapter();
 #endif
-}  // namespace yrtr::backend::features::instant
+}

@@ -17,8 +17,6 @@ constexpr bool RoomForPlan(int count, int head, int tail, int shooters) {
          tail == ((head + count) & 127) && shooters > 0 && shooters <= 127 - count;
 }
 
-// An explicit mouse hit is authoritative, even when it is ineligible.
-// Only a tunnel vehicle in the exact cell may substitute for a missing hit.
 constexpr bool Candidate(bool enemy, bool direct, bool same_cell, bool tunnel,
                          bool on_map, bool underground, bool airborne) {
   return enemy && !airborne && (on_map || (tunnel && underground)) &&
@@ -28,8 +26,6 @@ constexpr bool Candidate(bool enemy, bool direct, bool same_cell, bool tunnel,
 PlanResult SubmitPlan(yrpp::HouseClass* player, yrpp::TechnoClass* target,
                       std::span<yrpp::TechnoClass* const> shooters);
 
-// Evidence for one source and one specific target. Cell zero is valid.
-// No shot is inferred from a weapon query, mission, ammo change or timer.
 struct WatchKey {
   uint32_t source = 0, target = 0;
   int x = -1, y = -1;
@@ -39,4 +35,4 @@ struct WatchKey {
   }
 };
 
-}  // namespace yrtr::backend::features::air_ground
+}

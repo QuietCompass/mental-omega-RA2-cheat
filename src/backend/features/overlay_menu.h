@@ -15,7 +15,6 @@ class ITrainer;
 
 namespace yrtr::backend::features {
 
-// Resolve keys and pointer hits without touching game objects.
 struct MenuInput {
   enum Kind {
     Tab,
@@ -163,4 +162,4 @@ class OverlayMenu {
   Clock::time_point next_sample_{}, notice_until_{}, clicked_at_{};
 };
 
-}  // namespace yrtr::backend::features
+}

@@ -6,24 +6,17 @@
 #include <sstream>
 
 #include "base/windows_shit.h"
-#define EAT_SHIT_FIRST  // prevent linter move windows shit down
+#define EAT_SHIT_FIRST
 
 namespace yrtr {
 
 namespace {
-// Not use thread_local because thread ids are passed to other dll modules and
-// set in initialize stage to serve some invocation, like SetMenuActive, before
-// any of loops initialize its thread local thread id.
 
-// Game loop thread is only available on backend.
 static std::atomic<ThreadId> tid_game_loop = 0;
-// Render loop thread is only available on frontend.
 static std::atomic<ThreadId> tid_render_loop = 0;
-// 1 thread for network should be enough.
 static std::atomic<ThreadId> tid_net_loop = 0;
-// Filesystem thread, dump records.
 static std::atomic<ThreadId> tid_fs_loop = 0;
-}  // namespace
+}
 
 ThreadId GetGameLoopThreadId() { return tid_game_loop.load(); }
 ThreadId GetRendererThreadId() { return tid_render_loop.load(); }
@@ -107,4 +100,4 @@ std::string InspectThreads() {
   return ss.str();
 }
 
-}  // namespace yrtr
+}

@@ -9,7 +9,6 @@ class MemoryAPI;
 
 namespace yrtr::backend::features::air_ground {
 
-// A projectile flag alone also matches scanners, dummy weapons and repairs.
 struct Slot {
   bool damaging = false, air = false, ground = false;
 };
@@ -33,7 +32,6 @@ constexpr bool Eligible(Input i) {
 enum class Route { Native, Attack, Ignore };
 constexpr Route Resolve(bool trial, bool move, bool mixed_trial) {
   if (trial) return Route::Attack;
-  // An unarmed member must not drive into the bombardment cell.
   return move && mixed_trial ? Route::Ignore : Route::Native;
 }
 
@@ -63,4 +61,4 @@ class GroundFire {
   hook::MemoryAPI& memory_;
   bool enabled_ = false;
 };
-}  // namespace yrtr::backend::features::air_ground
+}

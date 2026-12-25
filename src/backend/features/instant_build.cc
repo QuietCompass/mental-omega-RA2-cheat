@@ -16,8 +16,6 @@ namespace {
 using namespace yrpp;
 using movement::Live;
 
-// Only the original local house ID survives a callback. Recheck game mode
-// in the factory loop too, even before the overlay sees a scenario change.
 thread_local uint32_t armed_house = 0;
 
 #ifdef YRTR_INERT_HOOK_TEST
@@ -43,12 +41,10 @@ int __fastcall Step(const FactoryClass* f) {
       !Original(armed_house) || !f->Object || f->SpecialItem != -1 ||
       f->IsSuspended || !std::ranges::contains(Live(*TechnoClass::Array), f->Object))
     return 0;
-  // Unplaced products normally live in limbo. Check the factory's current
-  // object, never a deployed unit, cameo, queued type, or superweapon timer.
   switch (f->Object->WhatAmI()) {
     case AbstractType::Building:
     case AbstractType::Infantry:
-    case AbstractType::Unit:  // includes ships
+    case AbstractType::Unit:
     case AbstractType::Aircraft: break;
     default: return 0;
   }
@@ -65,12 +61,6 @@ static_assert(offsetof(FactoryClass, Production) + offsetof(StageClass, Step) ==
 static_assert(offsetof(FactoryClass, Balance) == 0x60);
 static_assert(offsetof(FactoryClass, Owner) == 0x6C);
 
-// Factory update, after the native suspension/completion checks. ESI is the
-// live factory. No original stack arguments. A zero result replays LEA/MOV
-// and falls into the timer query. Otherwise supply ECX = remaining steps,
-// EAX = native rate and EDI = timer, as at the original step addition.
-// Native code still computes and debits the final balance, marks completion
-// and handles placement, exit and the next item. No queue or timer writes.
 __declspec(naked) void FactoryTick() {
   static constexpr uint32_t timer = hook::GetJumpBack(hook::kHpInstantBuild);
   static constexpr uint32_t apply = hook::kFactoryApplyStep;
@@ -100,7 +90,7 @@ __declspec(naked) void FactoryTick() {
 #endif
   }
 }
-}  // namespace
+}
 
 InstantBuild::~InstantBuild() {
   Disable();
@@ -161,4 +151,4 @@ bool VerifyFactoryAdapter() {
   return true;
 }
 #endif
-}  // namespace yrtr::backend::features::instant
+}

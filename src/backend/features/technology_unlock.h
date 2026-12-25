@@ -17,7 +17,7 @@ struct StripClass;
 class TechnoTypeClass;
 enum class AbstractType : unsigned int;
 enum class CanBuildResult : int;
-}  // namespace yrpp
+}
 
 namespace yrtr::backend::hook {
 class MemoryAPI;
@@ -25,15 +25,11 @@ class MemoryAPI;
 
 namespace yrtr::backend::features {
 
-// The unlock sources share the same local CanBuild hooks, but their ID sets
-// remain independent so removing one source never cancels another source.
 class TechnologyUnlock {
  public:
   TechnologyUnlock(Config* config, hook::MemoryAPI* memory);
   ~TechnologyUnlock();
 
-  // Assembly-bridge predicate; public only because MSVC permits __declspec
-  // (naked) on a non-member function but not on a static member function.
   static bool __cdecl ShouldRetainBuildType(yrpp::AbstractType type, int index);
 
   void Update(bool game_active);
@@ -75,21 +71,11 @@ class TechnologyUnlock {
 
   Config* config_;
   hook::MemoryAPI* memory_;
-  // Static roster selected from the configured Allied/Soviet/Epsilon/Foehn
-  // table for the current player's side.
   TechList faction_ids_;
-  // Types whose sections in the current map explicitly contain Owner= and
-  // whose runtime GetOwners mask belongs to the current player's side. This
-  // is separate so temporary map IDs never leak into the next scenario.
   TechList scenario_faction_ids_;
   TechList selected_ids_;
   TechList catalog_ids_;
-  // IDs removed from all unlock sources but still present in a real
-  // FactoryClass queue. They retain only their existing cameo until the
-  // native queue drains; build-permission hooks deliberately ignore them.
   TechList retiring_ids_;
-  // Only item kind/index values survive a tick. No BuildType, progress or
-  // factory addresses are cached, including across construction completion.
   std::array<std::vector<uint64_t>, 4> sidebar_items_{};
   int sidebar_retry_ticks_ = 0;
   int sidebar_retry_delay_ = 1;
@@ -101,4 +87,4 @@ class TechnologyUnlock {
   std::string faction_scenario_file_;
 };
 
-}  // namespace yrtr::backend::features
+}

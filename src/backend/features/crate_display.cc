@@ -13,10 +13,6 @@ __YRTR_END_THIRD_PARTY_HEADERS
 
 namespace yrtr::backend::features {
 
-// On the supported English 1.001 build, CollectCrate compares the unsigned
-// overlay byte against the 19 powerups before sampling cumulative weights.
-// Squad is normalized to Money before the reward dispatch. Do not run that
-// logic here: even looking ahead with the game RNG would affect the session.
 crate::Kind crate::Decode(unsigned data) noexcept {
   using P = yrpp::Powerup;
   if (data > static_cast<unsigned>(P::Pod)) return Kind::Random;
@@ -91,8 +87,6 @@ void CrateDisplay::Update(bool enabled, uint64_t epoch, bool reveal) {
     if (!map->IsWithinUsableArea(cell->MapCoords, false) ||
         (!reveal && (cell->IsShrouded() || cell->IsFogged()))) continue;
     unsigned data = cell->OverlayData;
-    // The campaign zero tag resolves through the image rules in this order.
-    // In MO the silver and wooden images can refer to the same overlay.
     if (campaign && !data && rules) {
       const auto* type = types.Items[cell->OverlayTypeIndex];
       if (type == rules->CrateImg) data = static_cast<unsigned>(rules->SilverCrate);
@@ -105,4 +99,4 @@ void CrateDisplay::Update(bool enabled, uint64_t epoch, bool reveal) {
                       &crate::GetLabel(crate::Decode(data))});
   }
 }
-}  // namespace yrtr::backend::features
+}

@@ -28,15 +28,9 @@ if (-not (Test-Path -LiteralPath $stolenTechPath -PathType Leaf)) {
 }
 
 $lines = [Collections.Generic.List[string]]::new()
-$lines.Add('# Mental Omega local-assist runtime configuration.')
-$lines.Add(
-  '# Faction technology IDs combine official, curated runtime and stolen-tech rosters.'
-)
-$lines.Add('')
 $lines.Add('[ra2_trainer]')
 $lines.Add('port = 35271')
 $lines.Add('desktop_bridge = false')
-$lines.Add('# In-game UI only. Set overlay_key to "Home" or "" to change/disable it.')
 $lines.Add('overlay_key = "Insert"')
 $lines.Add('unlock_selection_shortcut = true')
 $lines.Add('')

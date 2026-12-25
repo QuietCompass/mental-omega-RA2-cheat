@@ -20,13 +20,11 @@ struct GlyphSurface {
     if (font) DeleteObject(font);
   }
 };
-}  // namespace
+}
 
 std::vector<Cell> Heart(int count) {
   if (count <= 0) return {};
   if (count == 1) return {{0,0}};
-  // Sample the curve by distance, before snapping to the lattice. Enforce
-  // symmetry and de-duplicate after projection so the notch stays centered.
   const int pairs = (count-1)/2;
   struct Arc { double u,v,d; };
   std::vector<Arc> arc;
@@ -106,8 +104,6 @@ std::vector<Cell> Text(std::wstring_view text, int count) {
   SetBkColor(glyph.dc, 0);
   if (!TextOutW(glyph.dc, 2, 2, text.data(), n)) return {};
   GdiFlush();
-  // Pool the glyph into a regular screen-aligned lattice. Each additional
-  // unit goes to the next most covered dot instead of a random stroke.
   const auto* pixels = static_cast<const uint32_t*>(bits);
   std::vector<Cell> result;
   for (int height = 7; height <= h; ++height) {
@@ -134,7 +130,6 @@ std::vector<Cell> Text(std::wstring_view text, int count) {
     if (height < h && strong < count) continue;
     std::ranges::stable_sort(ink, std::greater{}, &Dot::coverage);
     if (strong > count*2) {
-      // With few units sample across the whole phrase, not only one glyph.
       std::ranges::sort(ink, {}, [](const Dot& dot) {return dot.cell.x-dot.cell.y;});
       for (int k=0; k<count; ++k)
         result.push_back(ink[(2*k+1)*ink.size()/(2*count)].cell);
@@ -152,4 +147,4 @@ std::vector<Cell> Text(std::wstring_view text, int count) {
   }
   return result;
 }
-}  // namespace yrtr::backend::features::pattern
+}

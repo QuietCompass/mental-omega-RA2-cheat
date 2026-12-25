@@ -4,7 +4,7 @@
 #include <cstdint>
 
 #include "base/windows_shit.h"
-#define EAT_SHIT_FIRST  // prevent linter move windows shit down
+#define EAT_SHIT_FIRST
 #include "base/macro.h"
 __YRTR_BEGIN_THIRD_PARTY_HEADERS
 #include "DisplayClass.h"
@@ -16,14 +16,8 @@ __YRTR_END_THIRD_PARTY_HEADERS
 namespace yrtr::backend::features {
 namespace {
 
-// Runtime copy used by keyboard, mouse and tactical input in the supported
-// Mental Omega 3.3.6 executable.
 constexpr uint32_t kRuntimeInputLocked = 0x00A8ED9C;
 
-// The standalone TAction camera functions are __thiscall methods with four
-// stack arguments. Their native success paths return true in AL and clean
-// 16 argument bytes. Returning the same result leaves synchronized trigger
-// execution unchanged and omits only local camera presentation.
 void __declspec(naked) __cdecl ReturnNarrativeActionSuccess() {
   __asm {
     mov al, 1
@@ -36,17 +30,12 @@ void* TriggerActionSuccessEpilogue() {
       static_cast<uintptr_t>(hook::kTriggerActionSuccessEpilogue));
 }
 
-// DisplayClass::SetFollowObject is a void __thiscall setter with one stack
-// argument and native `ret 4` cleanup. Ignoring it while the feature is active
-// blocks campaign and player follow requests before they can affect a frame.
 void __declspec(naked) __cdecl IgnoreFollowObjectRequest() {
   __asm {
     ret 4
   }
 }
 
-// Replay the verified __thiscall prologue. The original epilogue after FocusOn
-// owns the script transition, restores ESI, releases 0x18 bytes and does ret 8.
 void __declspec(naked) __cdecl CompleteCenterMapOnTeamAction() {
   static constexpr uint32_t resume = hook::kTeamCameraNativeEpilogue;
   __asm {
@@ -96,7 +85,7 @@ bool AllNarrativeCameraPathsSuppressed(hook::MemoryAPI* memory) {
   return true;
 }
 
-}  // namespace
+}
 
 ForceInput::ForceInput(hook::MemoryAPI* memory) : memory_(memory) {
   CHECK_NOTNULL(memory_);
@@ -156,12 +145,8 @@ void ForceInput::ClearLocalControlLocks() {
     LOG_F(WARNING, "Failed to clear the local input lock");
   }
 
-  // Clear any follow state that predates hook installation. New requests are
-  // rejected synchronously by kHpNarrativeSetFollowObject, avoiding the
-  // trainer update's 50 ms race. DisplayClass is local tactical UI state;
-  // neither field is serialized or sent as a multiplayer event.
   yrpp::DisplayClass::Instance->ObjectToFollow = nullptr;
   yrpp::DisplayClass::Instance->FollowObject = false;
 }
 
-}  // namespace yrtr::backend::features
+}

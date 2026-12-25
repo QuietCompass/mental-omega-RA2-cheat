@@ -40,7 +40,7 @@ std::span<T* const> Live(const yrpp::DynamicVectorClass<T*>& list) {
   return {list.Items, static_cast<size_t>(list.Count)};
 }
 
-}  // namespace
+}
 
 std::vector<size_t> decoy::FindTypes(std::span<const Definition> types) {
   std::unordered_set<std::string> ids;
@@ -127,8 +127,6 @@ void FakeBuildings::Update(bool enabled, uint64_t epoch, bool reveal) {
     alerts_.push_back({p.x, p.y, &disguise::GetLabel(role)});
   };
 
-  // A selectable camouflaged emplacement is distinct from an area mine.
-  // Classify by loaded type so firing cannot make its marker flicker.
   const auto weapons = Live(*yrpp::WeaponTypeClass::Array);
   absl::flat_hash_set<const yrpp::BuildingTypeClass*> traps, pillboxes;
   for (const auto* t : Live(*yrpp::BuildingTypeClass::Array)) {
@@ -186,4 +184,4 @@ void FakeBuildings::Update(bool enabled, uint64_t epoch, bool reveal) {
   }
 }
 
-}  // namespace yrtr::backend::features
+}

@@ -26,8 +26,6 @@ bool Contains(const yrpp::DynamicVectorClass<T*>& list, const T* item) {
 
 const yrpp::BuildingClass* LocalGarrison(const yrpp::ObjectClass* object,
                                        const yrpp::HouseClass* current) {
-  // ESI can be any hovered object, including a civilian vehicle. Test its
-  // class before accessing building-only fields. Occupants can be in limbo.
   if (!object || object->WhatAmI() != yrpp::AbstractType::Building ||
       !Contains(*yrpp::HouseClass::Array, current) || current->IsObserver())
     return nullptr;
@@ -68,10 +66,6 @@ yrpp::HouseClass* __cdecl ResolveRepairModeHouse(yrpp::ObjectClass* object) {
   return owner;
 }
 
-// At the second site ECX already holds the hovered object. This replaces
-// a no-argument thiscall, returns bool in AL and pops no stack arguments.
-// Keep native successes and only supplement ClickRepairable=no. The
-// underlying Repairable, damage and IsStrange checks remain effective.
 bool __fastcall RepairCursor(yrpp::ObjectClass* object) {
   static_assert(offsetof(yrpp::BuildingTypeClass, ClickRepairable) == 0x157A);
   static_assert(offsetof(yrpp::TechnoTypeClass, Repairable) == 0xCCC);
@@ -83,8 +77,6 @@ bool __fastcall RepairCursor(yrpp::ObjectClass* object) {
 }
 
 void __declspec(naked) __cdecl ReadGarrisonRepairHouse() {
-  // ESI is the hovered ObjectClass. Preserve the registers except the
-  // original EAX result. The caller removes the cdecl helper argument.
   static constexpr uint32_t kJumpBack =
       hook::GetJumpBack(hook::kHpGarrisonRepairOwner);
   __asm {
@@ -98,7 +90,7 @@ void __declspec(naked) __cdecl ReadGarrisonRepairHouse() {
   }
 }
 
-}  // namespace
+}
 
 bool garrison::OccupiedWrench(const yrpp::BuildingClass* building,
                                 const yrpp::HouseClass* player) {
@@ -139,4 +131,4 @@ bool GarrisonedBuildingRepair::SetEnabled(bool enabled) {
   return enabled_;
 }
 
-}  // namespace yrtr::backend::features
+}

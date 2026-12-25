@@ -17,8 +17,6 @@ constexpr auto kPreview = hook::IgnoreFoundationShroud(hook::kBytesBuildPreviewS
 constexpr auto kFootprint = hook::IgnoreFoundationShroud(hook::kBytesBuildFootprintShroud);
 
 void __declspec(naked) __cdecl ReturnAdjacencyAllowed() {
-  // This is the verified "adjacent to a valid base object" epilogue. Terrain
-  // compatibility remains in the unmodified CellClass placement path.
   static constexpr uint32_t kAllowedEpilogue = 0x004A9063;
   __asm {
     mov eax, 1
@@ -26,16 +24,13 @@ void __declspec(naked) __cdecl ReturnAdjacencyAllowed() {
   }
 }
 
-}  // namespace
+}
 
 BuildAnywhere::BuildAnywhere(hook::MemoryAPI* memory) : memory_(memory) {
   CHECK_NOTNULL(memory_);
 }
 
 bool BuildAnywhere::SetEnabled(bool enabled) {
-  // The cursor caches two independent decisions. The mouse-up handler
-  // checks both. Install the preview before relaxing the footprint and
-  // restore in reverse order, all on the game thread.
   auto change = [&](size_t i, bool install) {
     if (!install) return memory_->RestoreHook(kPoints[i]);
     if (i == 0) return memory_->HookJump(kPoints[i], ReturnAdjacencyAllowed);
@@ -64,4 +59,4 @@ bool BuildAnywhere::SetEnabled(bool enabled) {
   return enabled_;
 }
 
-}  // namespace yrtr::backend::features
+}

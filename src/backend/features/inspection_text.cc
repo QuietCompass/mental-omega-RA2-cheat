@@ -71,4 +71,4 @@ std::string InspectionKind(yrpp::AbstractType type) {
   }
 }
 
-}  // namespace yrtr::backend::features
+}

@@ -46,8 +46,6 @@ void Hover::Update(bool enabled, uint32_t epoch, bool reveal, OverlayBox blocked
     const int type = c->GetContainedTiberiumIndex();
     if (type < 0 || type >= std::ssize(minerals) || !minerals[type] ||
         minerals[type]->Value <= 0) return 0;
-    // Native value includes OverlayData + 1 mineral units. Do not apply
-    // the quantity a second time or assume a particular overlay index.
     return c->GetContainedTiberiumValue();
   };
   const int value = read(*pick);
@@ -68,7 +66,6 @@ void Hover::Update(bool enabled, uint32_t epoch, bool reveal, OverlayBox blocked
     survey_.Step(read);
     if (survey_.Ready()) next_ = now + std::chrono::milliseconds(250);
   }
-  // Use the house's live count, rather than counting buildings by ID.
   const auto price = Price(value, survey_.Total(), player->Type->IncomeMult,
                            player->NumOrePurifiers, rules->PurifierBonus);
   if (!price || bounds.Width < price->Width() || bounds.Height < price->Height())
@@ -84,4 +81,4 @@ void Hover::Update(bool enabled, uint32_t epoch, bool reveal, OverlayBox blocked
   visible_ = true;
 }
 
-}  // namespace yrtr::backend::features::ore
+}

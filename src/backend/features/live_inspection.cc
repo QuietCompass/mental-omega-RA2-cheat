@@ -26,7 +26,7 @@ __YRTR_END_THIRD_PARTY_HEADERS
 namespace yrtr::backend::features {
 namespace {
 
-constexpr int kProductionSteps = 54;  // FactoryClass::Production
+constexpr int kProductionSteps = 54;
 
 template <typename T>
 std::span<T* const> Entries(const yrpp::DynamicVectorClass<T*>& list,
@@ -47,8 +47,6 @@ std::string TypeId(const yrpp::TechnoTypeClass* type) {
   return InspectionText(type->ID, std::size(type->ID));
 }
 
-// Validate indirect references against this update's arrays before invoking
-// virtual getters. A product in the factory can legitimately be in limbo.
 class SampleObjects {
  public:
   SampleObjects() {
@@ -92,9 +90,6 @@ void ReadReference(const SampleObjects& sample, const yrpp::AbstractClass* ref,
   label = std::format("{} ({}, {})", TypeId(type), pos.X, pos.Y);
 }
 
-// A destination may point to a cell, a techno or a removed object. Resolve
-// all outstanding labels in one bounded pass without dereferencing unknown
-// pointers or using MapClass::GetCellAt, which can mutate InvalidCell.
 void ResolveCells(CellLabels& labels) {
   if (labels.empty()) return;
   const auto& cells = yrpp::MapClass::Instance->Cells;
@@ -191,8 +186,6 @@ FactoryInfo ReadFactory(const SampleObjects& sample,
   result.on_hold = factory.OnHold;
   result.suspended = factory.IsSuspended;
   result.manual = factory.IsManual;
-  // QueuedObjects excludes the current product. Keep A,B,A separate so the
-  // displayed order survives compression of adjacent copies.
   const yrpp::TechnoTypeClass* previous = nullptr;
   for (const auto* type : Entries(factory.QueuedObjects, 4096)) {
     if (!sample.HasType(type)) continue;
@@ -207,7 +200,7 @@ FactoryInfo ReadFactory(const SampleObjects& sample,
   return result;
 }
 
-}  // namespace
+}
 
 SelectionSnapshot ReadSelection() {
   SelectionSnapshot result;
@@ -215,7 +208,6 @@ SelectionSnapshot ReadSelection() {
   if (selected.empty()) return result;
   const SampleObjects sample;
   CellLabels cells;
-  // CellLabels stores addresses in this vector until the end of this call.
   result.units.reserve(selected.size());
   int64_t total_cost = 0;
   for (const auto* entry : selected) {
@@ -237,8 +229,6 @@ SelectionSnapshot ReadSelection() {
   return result;
 }
 
-// Only the local panel calls this. Do not add a preview to ReadSelection,
-// the proxy controls, the technology tools or the inspection protocol.
 SelectionSnapshot ReadHiddenPreview(const hidden::Pick& pick, uint32_t epoch) {
   SelectionSnapshot result;
   const auto* player = yrpp::HouseClass::CurrentPlayer.get();
@@ -298,9 +288,6 @@ MapCounts ReadMapCounts() {
   const auto types = Entries(*yrpp::TechnoTypeClass::Array);
   if (objects.empty() || types.empty()) return result;
 
-  // Only the current scenario's merged type array is authoritative, including
-  // map-only types. Count by real type pointer so disguised units use their
-  // own ID and each distinct ID only needs one UTF-8 conversion per sample.
   absl::flat_hash_map<const yrpp::TechnoTypeClass*, int> counts;
   counts.reserve(types.size());
   for (const auto* type : types) {
@@ -325,4 +312,4 @@ MapCounts ReadMapCounts() {
   return result;
 }
 
-}  // namespace yrtr::backend::features
+}

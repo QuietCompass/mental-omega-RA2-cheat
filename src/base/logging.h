@@ -1,7 +1,3 @@
-// Abseil forces the initial log sink to be both stderr and windows debugger,
-// causing logs printed twice in vscode console. This file is to select only
-// one sink through the LogMessage::ToSinkOnly method.
-
 #pragma once
 #include <format>
 #include <fstream>
@@ -57,7 +53,6 @@ class FileLogSink final : public absl::LogSink {
 
   void Send(const absl::LogEntry& entry) override;
 
-  // Call this before any logging occurs.
   static bool SetLogFile(std::string_view filename);
 
  private:
@@ -70,17 +65,15 @@ extern std::ostringstream& get_nullstream();
 extern void InitLogging(LogSink log_sink = LogSink::kStd,
                         std::string_view log_file = "");
 extern absl::LogSink* GetLogSink();
-}  // namespace logging
-}  // namespace yrtr
+}
+}
 
-// ABSL_LOG()
 #define EXABSL_LOG_INTERNAL_LOG_IMPL(severity)           \
   ABSL_LOG_INTERNAL_CONDITION##severity(STATELESS, true) \
       ABSL_LOGGING_INTERNAL_LOG##severity                \
           .ToSinkOnly(yrtr::logging::GetLogSink())    \
           .InternalStream()
 
-// ABSL_PLOG()
 #define EXABSL_LOG_INTERNAL_PLOG_IMPL(severity)          \
   ABSL_LOG_INTERNAL_CONDITION##severity(STATELESS, true) \
       ABSL_LOGGING_INTERNAL_LOG##severity                \
@@ -88,7 +81,6 @@ extern absl::LogSink* GetLogSink();
           .InternalStream()                              \
           .WithPerror()
 
-// ABSL_DLOG()
 #ifndef NDEBUG
 #define EXABSL_LOG_INTERNAL_DLOG_IMPL(severity)          \
   ABSL_LOG_INTERNAL_CONDITION##severity(STATELESS, true) \
@@ -103,7 +95,6 @@ extern absl::LogSink* GetLogSink();
           .InternalStream()
 #endif
 
-// ABSL_VLOG()
 #define EXABSL_LOG_INTERNAL_VLOG_IMPL(verbose_level)                       \
   switch (const int absl_logging_internal_verbose_level = (verbose_level)) \
   case 0:                                                                  \
@@ -163,52 +154,16 @@ extern absl::LogSink* GetLogSink();
 #define PLOG_IF(severity, condition) \
   EXABSL_LOG_INTERNAL_PLOG_IF_IMPL(_##severity, condition)
 
-// LOG()
-//
-// `LOG` takes a single argument which is a severity level.  Data streamed in
-// comprise the logged message.
-// Example:
-//
-//   LOG(INFO) << "Found " << num_cookies << " cookies";
 #define LOG(severity) EXABSL_LOG_INTERNAL_LOG_IMPL(_##severity)
 
-// PLOG()
-//
-// `PLOG` behaves like `LOG` except that a description of the current state of
-// `errno` is appended to the streamed message.
 #define PLOG(severity) EXABSL_LOG_INTERNAL_PLOG_IMPL(_##severity)
 
-// DLOG()
-//
-// `DLOG` behaves like `LOG` in debug mode (i.e. `#ifndef NDEBUG`).  Otherwise
-// it compiles away and does nothing.  Note that `DLOG(FATAL)` does not
-// terminate the program if `NDEBUG` is defined.
 #define DLOG(severity) EXABSL_LOG_INTERNAL_DLOG_IMPL(_##severity)
 
-// `VLOG` uses numeric levels to provide verbose logging that can configured at
-// runtime, including at a per-module level.  `VLOG` statements are logged at
-// `INFO` severity if they are logged at all; the numeric levels are on a
-// different scale than the proper severity levels.  Positive levels are
-// disabled by default.  Negative levels should not be used.
-// Example:
-//
-//   VLOG(1) << "I print when you run the program with --v=1 or higher";
-//   VLOG(2) << "I print when you run the program with --v=2 or higher";
-//
-// See vlog_is_on.h for further documentation, including the usage of the
-// --vmodule flag to log at different levels in different source files.
-//
-// `VLOG` does not produce any output when verbose logging is not enabled.
-// However, simply testing whether verbose logging is enabled can be expensive.
-// If you don't intend to enable verbose logging in non-debug builds, consider
-// using `DVLOG` instead.
 #define VLOG(severity) EXABSL_LOG_INTERNAL_VLOG_IMPL(severity)
 
-// `DVLOG` behaves like `VLOG` in debug mode (i.e. `#ifndef NDEBUG`).
-// Otherwise, it compiles away and does nothing.
 #define DVLOG(severity) EXABSL_LOG_INTERNAL_DVLOG_IMPL(severity)
 
-// Extend abseil log macros
 #define LOG_F(severity, f, ...) \
   EXABSL_LOG_INTERNAL_LOG_IMPL(_##severity) << std::format(f, ##__VA_ARGS__)
 #define DLOG_F(severity, f, ...) \

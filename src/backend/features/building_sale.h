@@ -13,7 +13,6 @@ namespace yrtr::backend::features {
 class BuildingSale {
  public:
   using Clock = std::chrono::steady_clock;
-  // Cancelling the cursor cannot withdraw a request already in the game.
   void Cancel() {
     epoch_ = player_ = 0;
     reveal_ = false;
@@ -52,4 +51,4 @@ class BuildingSale {
   int last_frame_ = -1;
   std::wstring report_;
 };
-}  // namespace yrtr::backend::features
+}

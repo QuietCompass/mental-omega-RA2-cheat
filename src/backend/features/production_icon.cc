@@ -16,8 +16,6 @@ bool SafeName(std::string_view name) {
          (ext[3] | 32) == 'x';
 }
 
-// MO 3.3.6 uses CameoPCX. Accept indexed and planar RGB PCX with padded
-// scanlines. Decode only bounded, complete rows before publishing any pixel.
 Thumbnail Decode(std::span<const uint8_t> file) {
   if (file.size() < 128 || file[0] != 10 || file[2] > 1 || file[3] != 8) return {};
   const auto word = [&](int pos) { return file[pos] + 256 * file[pos+1]; };
@@ -72,4 +70,4 @@ Thumbnail Decode(std::span<const uint8_t> file) {
   return icon;
 }
 
-}  // namespace yrtr::backend::features::cameo
+}

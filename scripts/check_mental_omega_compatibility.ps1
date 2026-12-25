@@ -162,6 +162,9 @@ $hooks = @(
   @{ Name='ProxyUnitCellActionHouse01'; Address=0x007404BF; Hex='E8 2C B2 DC FF' },
   @{ Name='ProxyUnitCellActionHouse02'; Address=0x00740514; Hex='E8 D7 B1 DC FF' },
   @{ Name='ProxyUnitCellActionHouse03'; Address=0x00740731; Hex='E8 BA AF DC FF' },
+  @{ Name='ProxyInfantryCellEntry'; Address=0x0051F80E; Hex='E8 DD BE FE FF' },
+  @{ Name='ProxyInfantryCellWeapon'; Address=0x0051F84D; Hex='E8 9E BE FE FF' },
+  @{ Name='ProxyInfantryCellDeployed'; Address=0x0051F8AE; Hex='E8 3D BE FE FF' },
   @{ Name='ProxyActionHousePointer'; Address=0x007007AC; Hex='8B 0D 4C 3D A8 00' },
   @{ Name='ProxyPlanningHousePointer'; Address=0x0070086F; Hex='8B 0D 4C 3D A8 00' },
   @{ Name='ProxyMegaMissionCall'; Address=0x006FFDE4; Hex='8B D3 E8 A5 70 F4 FF' },
@@ -181,16 +184,21 @@ $functionInvariants = @(
   @{ Name='RepairCursorResult'; Address=0x00692801; Hex='84 C0 C7 44 24 10 0A 00 00 00 75 08 C7 44 24 10 0F 00 00 00' },
   @{ Name='SellModeOwnerUnmodified'; Address=0x006929DE; Hex='8B CE FF 52 3C' },
   @{ Name='ProxyObjectQuery'; Address=0x00692634; Hex='E8 97 2D EA FF 8B 10 6A 00 56' },
+  @{ Name='InfantryDriveCapture'; Address=0x0051E84B; Hex='5F 5E 5D B8 09 00 00 00 5B 83 C4 28 C2 08 00' },
+  @{ Name='InfantryCellVtable'; Address=0x007EB0C8; Hex='00 F8 51 00' },
+  @{ Name='InfantryCellSource'; Address=0x0051F800; Hex='83 EC 0C 53 56 57 8B F9 8B 8F 1C 02 00 00' },
+  @{ Name='InfantryCellEarlyReturn'; Address=0x0051F813; Hex='84 C0 75 0B 5F 5E 33 C0 5B 83 C4 0C C2 0C 00' },
+  @{ Name='InfantryCellFootQuery'; Address=0x0051F831; Hex='8B CF E8 A8 E5 FB FF' },
+  @{ Name='InfantryCellWeaponOwner'; Address=0x0051F847; Hex='8B 8F 1C 02 00 00' },
+  @{ Name='InfantryCellDeployedOwner'; Address=0x0051F8A8; Hex='8B 8F 1C 02 00 00' },
   @{ Name='ProxyCellQuery'; Address=0x00692655; Hex='E8 76 2D EA FF 8B 4C 24 2C 8B 10 6A 00 51 56' },
   @{ Name='TacticalLeftUp'; Address=0x00693276; Hex='8B 54 24 30 50 8D 44 24 10 52 8D 4C 24 24 50 51 B9 E8 F7 87 00' },
   @{ Name='TacticalPress'; Address=0x004AC345; Hex='C6 81 D0 11 00 00 01 8B 10 89 91 D4 11 00 00' },
   @{ Name='TacticalReleaseCleanup'; Address=0x004AC2A0; Hex='5F 5E 5D 5B 83 C4 7C C2 14 00' },
   @{ Name='PrimaryForceFire'; Address=0x0070065C; Hex='A1 00 EC A8 00 8B 0D 70 F7 87 00 50' },
   @{ Name='CellClickDispatch'; Address=0x004AE921; Hex='FF 50 70 50 8B CF FF 95 40 01 00 00' },
-  # Normalized armor score query, ECX=base amount, EDX=effect, callee pops 8.
   @{ Name='IntentArmorScoreEntry'; Address=0x00489180; Hex='83 EC 0C 56 8B F1 57 8B FA 85 F6' },
   @{ Name='IntentArmorScoreReturn'; Address=0x00489263; Hex='33 C0 5F 5E 83 C4 0C C2 08 00' },
-  # CoordsToClient stores both screen axes even when the result is off-screen.
   @{ Name='IntentCameraOrigin'; Address=0x006D2202; Hex='8B 8D B0 00 00 00 8B AD B4 00 00 00' },
   @{ Name='IntentOffscreenProjection'; Address=0x006D2213; Hex='2B F9 2B F5 89 38 8B CF 89 70 04' },
   @{ Name='CellMoveClickCaller'; Address=0x004D806F; Hex='E8 5C 61 00 00 8B 00 66 3B 05 88 3D 8B 00' },
@@ -208,8 +216,6 @@ $functionInvariants = @(
   @{ Name='UnitVoxelDrawEpilogue'; Address=0x0073C5DC; Hex='5F 5E 5D 5B 81 C4 B4 01 00 00 C2 20 00' },
   @{ Name='TeamCameraNativeEpilogue'; Address=0x006EE196; Hex='C6 86 80 00 00 00 01 5E 83 C4 18 C2 08 00' },
   @{ Name='GameOverlayContext'; Address=0x004F4558; Hex='B9 60 BC A8 00 E8 3E 04 0E 00' },
-  # Both exits belong to the function hooked at 0x004801F0. Checking them
-  # prevents confusing the adjacent function's ret 0x0C with this ret 8.
   @{ Name='LocalClearShroudEarlyReturn'; Address=0x00480281; Hex='C2 08 00' },
   @{ Name='LocalClearShroudNormalReturn'; Address=0x00480299; Hex='C2 08 00' },
   @{ Name='FootMouseOverCellReturnAction'; Address=0x004DDEC1; Hex='5F 8B C3 5E 5B 83 C4 0C C2 0C 00' },
@@ -235,8 +241,6 @@ foreach ($hook in ($hooks + $functionInvariants)) {
   }
 }
 
-# Ares 3.0 substitutes its own storage and two-pass removal test for the
-# vanilla strips. Validate the unrelocated draw/read operands and ABI too.
 $sidebarChecks = @(
   @{ Address=0x1002C45D; Hex='6B 56 20 34 03 14 C5 8C 1B 0C 10' },
   @{ Address=0x1002C69A; Hex='8B 9D 8C 1B 0C 10 6B B5 98 1B 0C 10 34' },
@@ -254,9 +258,8 @@ foreach ($site in $sidebarChecks) {
   }
 }
 
-# Support-power UI only. Check both mouse entries, original shroud thunk,
-# the target validation immediately after it and cursor registration.
 $supportChecks = @(
+  @{ Address=0x100496E5; Hex='56 E8 05 B9 FF FF 85 C0 74 13 6A 00 6A 09 6A 5C E8 26 E7 00 00 5F B8 4B E8 51 00 5E C3' },
   @{ Address=0x10035A59; Hex='FF 36 8B C8 E8 4E E4 FF FF' },
   @{ Address=0x10034D36; Hex='56 8B C8 E8 72 F1 FF FF' },
   @{ Address=0x10033EF5; Hex='80 BF E3 01 00 00 00 56 8B 74 24 24 C6 44 24 13 01 75 55' },
@@ -299,6 +302,8 @@ if ($aresDrawTypeHook.Count -ne 1) {
 }
 
 foreach ($required in @(
+  @{ Name='InfantryClass_GetActionOnObject_CanCapture'; Start=0x0051E7BF; Length=6 },
+  @{ Name='InfantryClass_GetActionOnCell_Deactivated'; Start=0x0051F808; Length=6 },
   @{ Name='SuperWeaponTypeClass_GetAction'; Start=0x006CEF84; Length=7 },
   @{ Name='RadarClass_GetMouseAction_CustomSWAction'; Start=0x00653B3A; Length=5 },
   @{ Name='DisplayClass_LeftMouseButtonUp'; Start=0x004AC20C; Length=7 }
@@ -307,7 +312,7 @@ foreach ($required in @(
     $_.Name -eq $required.Name -and $_.Start -eq $required.Start -and
     $_.Length -eq $required.Length
   })
-  if ($found.Count -ne 1) { throw "Ares support UI entry mismatch: $($required.Name)" }
+  if ($found.Count -ne 1) { throw "Ares UI entry mismatch: $($required.Name)" }
 }
 
 $overlaps = @()
@@ -329,5 +334,5 @@ Write-Output "[OK] Supported executable, Ares runtime and all active hook bytes 
 Write-Output "[OK] $($hooks.Count) sites and $($functionInvariants.Count) additional instruction checks."
 Write-Output "[OK] Ares disguise-art continuation at 0x0073B4DA is verified."
 Write-Output "[OK] Verified $($sidebarChecks.Count) Ares dynamic sidebar and removal checks."
-Write-Output "[OK] Verified $($supportChecks.Count) Ares support targeting checks and three UI entries."
+Write-Output "[OK] Verified $($supportChecks.Count) Ares support targeting checks and the support and infantry UI entries."
 Write-Output "[OK] No active feature hook overlaps Ares.dll.inj."

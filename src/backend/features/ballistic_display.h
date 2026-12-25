@@ -9,8 +9,6 @@ namespace yrtr::backend::features::arc {
 
 enum class Symbol { Path, Target, Estimate, Aim, Friendly, Enemy, Other };
 
-// Only viewport-independent pixels survive a sample. No object references
-// or scenario-specific type indices reach the render callback.
 struct Mark {
   int x, y;
   Symbol kind;
@@ -32,4 +30,4 @@ class Display {
   std::vector<Mark> flight_, preview_, marks_;
 };
 
-}  // namespace yrtr::backend::features::arc
+}

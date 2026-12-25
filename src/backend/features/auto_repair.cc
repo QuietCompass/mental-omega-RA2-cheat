@@ -19,8 +19,6 @@ namespace {
 using namespace yrpp;
 using movement::Live;
 
-// OutList covers a click on this machine. DoList also covers accepted
-// commands waiting for their scheduled network frame. REPAIR is a toggle.
 template<size_t N>
 bool Pending(const EventList<N>& events, int sender, std::unordered_set<uint32_t>& ids) {
   if (events.Count < 0 || events.Count > int(N) || events.Head < 0 ||
@@ -41,10 +39,6 @@ bool Placed(const BuildingClass& b) {
          b.QueuedMission != Mission::Selling;
 }
 
-// The native wrench passes TargetClass(building), type 0x15 and the
-// CURRENT PLAYER'S index to the four-argument thiscall (ret 10h). This
-// remains true for an occupied civilian building. Never impersonate its
-// owner or run the repair locally. All validation and charging stay native.
 bool Post(HouseClass* player, BuildingClass* b) {
   const auto& out = EventClass::OutList.get();
   if (player != HouseClass::CurrentPlayer.get() || b->IsBeingRepaired ||
@@ -60,7 +54,7 @@ bool Post(HouseClass* player, BuildingClass* b) {
          event.Data.Target.Whom.m_ID == target.m_ID &&
          event.Data.Target.Whom.m_RTTI == target.m_RTTI && EventClass::AddEvent(event);
 }
-}  // namespace
+}
 
 void AutoRepair::Update(uint32_t epoch, uint32_t original, bool enabled, bool garrison) {
   static_assert(offsetof(BuildingClass, IsBeingRepaired) == 0x6E8);
@@ -113,8 +107,6 @@ void AutoRepair::Update(uint32_t epoch, uint32_t original, bool enabled, bool ga
             b->UniqueID, occupied, frame, cash);
     }
   }
-  // Full health, deletion and loss of ownership end the damage episode.
-  // Keep observing while disabled so re-enabling cannot undo a manual stop.
   std::erase_if(episodes_, [frame](const auto& item) { return item.second.seen != frame; });
 }
-}  // namespace yrtr::backend::features::repair
+}

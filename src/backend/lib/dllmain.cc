@@ -3,7 +3,7 @@ namespace fs = std::filesystem;
 #include <format>
 
 #include "base/windows_shit.h"
-#define EAT_SHIT_FIRST  // prevent linter move windows shit down
+#define EAT_SHIT_FIRST
 #include "backend/config.h"
 #include "backend/hook/game_loop.h"
 #include "backend/hook/hook.h"
@@ -25,7 +25,7 @@ std::string GetModule(HINSTANCE hInst) {
     return "";
   }
 }
-}  // namespace
+}
 
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason,
                     LPVOID lpvReserved) {
@@ -42,8 +42,6 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason,
         absl::FailureSignalHandlerOptions options;
         options.call_previous_handler = true;
         absl::InstallFailureSignalHandler(options);
-        // Only install hooks inside game executable. Maybe gamemd.exe,
-        // gameares.exe, gamemd-spawn.exe...
         std::string exe_path = GetModule(NULL);
         if (fs::path(exe_path).filename().string().find("game") !=
             std::string::npos) {
@@ -58,7 +56,6 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason,
                                 err, message)
                         .c_str(),
                     "Ra2 trainer module symbol loading error", 0);
-        // Allow carry on without symbol hints.
       }
       break;
     }

@@ -1,8 +1,7 @@
 [project]
 name = "mental-omega-local-assist-build"
-version = "7.40.17"
+version = "7.40.21"
 description = "Dependency bootstrap tools for Mental Omega Local Assist"
-readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "cmake>=4.3.4",

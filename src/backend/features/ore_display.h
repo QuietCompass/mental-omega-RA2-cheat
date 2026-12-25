@@ -23,4 +23,4 @@ class Hover {
   bool reveal_ = false, visible_ = false;
 };
 
-}  // namespace yrtr::backend::features::ore
+}

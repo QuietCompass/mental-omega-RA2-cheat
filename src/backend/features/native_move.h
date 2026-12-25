@@ -33,10 +33,6 @@ inline CellClass* Lookup(Cell p) {
              ? cell : nullptr;
 }
 
-// The YRpp MegaMission constructor uses the native thiscall (ret 28h).
-// The native Move event has a null target and follow object. The destination
-// is a cell, never a shared group center. Only post to the local outgoing
-// event ring. Execution, pathfinding and subsequent player orders stay native.
 inline bool PostMove(yrpp::FootClass* unit, yrpp::HouseClass* player, Cell to) {
   auto* dest = Lookup(to);
   auto& out = yrpp::EventClass::OutList.get();
@@ -57,4 +53,4 @@ inline bool PostMove(yrpp::FootClass* unit, yrpp::HouseClass* player, Cell to) {
          yrpp::EventClass::AddEvent(event);
 }
 
-}  // namespace yrtr::backend::features::movement
+}

@@ -6,8 +6,6 @@ class MemoryAPI;
 
 namespace yrtr::backend::features {
 
-// Relax adjacency and local foundation shroud checks together. Terrain and
-// occupancy, visibility data and the placement event remain game-owned.
 class BuildAnywhere {
  public:
   explicit BuildAnywhere(hook::MemoryAPI* memory);
@@ -20,4 +18,4 @@ class BuildAnywhere {
   bool enabled_ = false;
 };
 
-}  // namespace yrtr::backend::features
+}

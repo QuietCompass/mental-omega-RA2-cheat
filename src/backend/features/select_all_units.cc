@@ -18,13 +18,6 @@ bool __cdecl IsUnitSelectionCandidate(const yrpp::ObjectClass* candidate) {
 }
 
 void __declspec(naked) __cdecl ReadSelectableForLocalSelection() {
-  // ObjectClass::IsSelectable has saved ESI, so the original virtual caller's
-  // return address is at [ESP + 4]. FootClass tail-jumps into the same base
-  // implementation and preserves that address. ESI is the candidate object.
-  // The cdecl helper is caller-cleaned; pushad preserves the type pointer and
-  // all native registers while its test flags survive popad. Only FootClass
-  // candidates from verified input/UI callers may override a false type flag;
-  // buildings, targeting and simulation callers retain the native value.
   static constexpr uint32_t kReturn =
       hook::GetJumpBack(hook::kHpLocalSelectAllUnits);
   __asm {
@@ -42,17 +35,17 @@ void __declspec(naked) __cdecl ReadSelectableForLocalSelection() {
 
     push edx
     mov edx, dword ptr [esp + 8]
-    cmp edx, 004ABDFBh  // Display input selection dispatch
+    cmp edx, 004ABDFBh
     je allow
-    cmp edx, 004AC2D1h  // Display selection eligibility
+    cmp edx, 004AC2D1h
     je allow
-    cmp edx, 005F454Ah  // ObjectClass::Select
+    cmp edx, 005F454Ah
     je allow
-    cmp edx, 00692748h  // DisplayClass::DecideAction selection cursor
+    cmp edx, 00692748h
     je allow
-    cmp edx, 0069285Dh  // DisplayClass::DecideAction mode selection
+    cmp edx, 0069285Dh
     je allow
-    cmp edx, 006DA6D3h  // Tactical rectangle selection
+    cmp edx, 006DA6D3h
     jne restore_edx
   allow:
     mov al, 1
@@ -64,10 +57,6 @@ void __declspec(naked) __cdecl ReadSelectableForLocalSelection() {
 }
 
 void __declspec(naked) __cdecl ReadSpawnedForLocalSelectionAction() {
-  // DisplayClass::DecideAction has already resolved ESI to the hovered object
-  // and EDI to its TechnoClass view. The covered instruction reads the
-  // instance-only Spawned byte before assigning Action::Select. Preserve the
-  // native result unless the current UI candidate is a FootClass object.
   static constexpr uint32_t kReturn =
       hook::GetJumpBack(hook::kHpLocalSelectAllUnitsSpawnedAction);
   __asm {
@@ -90,10 +79,6 @@ void __declspec(naked) __cdecl ReadSpawnedForLocalSelectionAction() {
 }
 
 void __declspec(naked) __cdecl ReadSpawnedForObjectSelect() {
-  // ObjectClass::Select keeps the candidate in ESI and its verified
-  // TechnoClass view in EDI. This second Spawned read only controls insertion
-  // into the local selection list. Returning false for FootClass objects does
-  // not alter Spawned, ownership, missions or native command validation.
   static constexpr uint32_t kReturn =
       hook::GetJumpBack(hook::kHpLocalSelectAllUnitsSpawnedSelect);
   __asm {
@@ -116,11 +101,6 @@ void __declspec(naked) __cdecl ReadSpawnedForObjectSelect() {
 }
 
 void __declspec(naked) __cdecl AllowRectangleSelectionCandidate() {
-  // The callback at 0x004AC2B0 has already accepted the object's owner and
-  // IsSelectable result. ESI is its candidate. Skip CanBeSelectedNow only for
-  // FootClass objects so campaign instance restrictions cannot exclude units
-  // from a local drag box. Buildings replay the covered virtual call exactly.
-  // The cdecl helper is caller-cleaned and popad preserves its test flags.
   static constexpr uint32_t kReturn =
       hook::GetJumpBack(hook::kHpLocalSelectAllUnitsRectangle);
   __asm {
@@ -150,7 +130,7 @@ bool AllInstalled(hook::MemoryAPI* memory) {
          memory->HasHook(hook::kHpLocalSelectAllUnitsRectangle);
 }
 
-}  // namespace
+}
 
 SelectAllUnits::SelectAllUnits(hook::MemoryAPI* memory) : memory_(memory) {
   CHECK_NOTNULL(memory_);
@@ -225,4 +205,4 @@ bool SelectAllUnits::SetEnabled(bool enabled) {
   return enabled_;
 }
 
-}  // namespace yrtr::backend::features
+}

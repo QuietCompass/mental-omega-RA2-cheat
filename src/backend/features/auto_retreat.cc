@@ -56,8 +56,6 @@ bool Mobile(const yrpp::FootClass& u, const yrpp::TechnoTypeClass& t) {
          t.MovementZone != MovementZone::Fly;
 }
 
-// Match native TargetClass identities. Pending user input takes precedence.
-// Read the outgoing ring only, never edit or cancel a queued event.
 bool Pending(yrpp::FootClass* unit) {
   const auto& out = yrpp::EventClass::OutList.get();
   if (!out.Count) return false;
@@ -80,8 +78,6 @@ bool Pending(yrpp::FootClass* unit) {
   return false;
 }
 
-// Build only on a red transition. Count nearby hostile bodies even if they
-// have no ground attack. Read ranges from the current scenario's live types.
 void SamplePressure(const yrpp::HouseClass* player, retreat::Pressure& field) {
   const auto countries = LiveTypes<yrpp::HouseTypeClass>();
   std::unordered_set<const yrpp::HouseClass*> enemies;
@@ -118,8 +114,6 @@ void SamplePressure(const yrpp::HouseClass* player, retreat::Pressure& field) {
   }
 }
 
-// Only numerical service points go to the planner. Provider pointers never
-// leave this tick. An intact dock must accept this unit's native Enter action.
 struct Provider {
   yrpp::TechnoClass* object;
   bool hospital, depot, naval, crane;
@@ -149,8 +143,6 @@ std::vector<Provider> Providers(yrpp::HouseClass* player) {
     for (int i = 0; i < count; ++i) {
       const auto* w = type->GetWeapon(i, u->Veterancy.IsElite()).WeaponType;
       if (!w || !weapons.contains(w) || w->NeverUse || w->Range < 256) continue;
-      // MO's Repair Crane applies maintenance via an effect, with zero
-      // direct healing. Other repair units must offer a friendly repair cursor.
       const bool crane = building && !w->Damage &&
           _strnicmp(type->ID, "NADRON", sizeof(type->ID)) == 0 &&
           _strnicmp(w->ID, "CraneWeapon", sizeof(w->ID)) == 0;
@@ -200,7 +192,7 @@ struct SafeBoard final : retreat::Board {
            unit->IsInSameZoneAsCoords(c->GetCoords());
   }
 };
-}  // namespace
+}
 
 void AutoRetreat::Reset() {
   epoch_ = 0;
@@ -259,7 +251,7 @@ void AutoRetreat::Update(uint32_t epoch, uint32_t original_house) {
                         limits)) continue;
       if (!Lookup(pos)) continue;
       if (!pressure) SamplePressure(player, pressure.emplace());
-      else pressure->UseCache();  // Only a second retreat in this update pays for the cache.
+      else pressure->UseCache();
       const SafeBoard board(u, t, reserved_);
       if (!providers) providers = Providers(player);
       std::vector<retreat::Service> services;
@@ -275,7 +267,6 @@ void AutoRetreat::Update(uint32_t epoch, uint32_t original_house) {
       const auto dest = retreat::Choose(pos, trip.home, board, *pressure, services, &choice);
       if (!dest || u->UniqueID != id || !Present(*u) || !board.CanStop(*dest)) continue;
       auto* dock = choice >= 0 ? docks[choice] : nullptr;
-      // Normal player commands only. Keep group and selection on rejection.
       if (dock && (dock->Owner != player || !Present(*dock) ||
           u->MouseOverObject(dock, true) != yrpp::Action::Enter)) dock = nullptr;
       const bool accepted = dock
@@ -283,8 +274,6 @@ void AutoRetreat::Update(uint32_t epoch, uint32_t original_house) {
           : movement::PostMove(u, player, *dest);
       if (!accepted) continue;
       reserved_[dest->Key()] = frame;
-      // Only the original player's local Ctrl+digit group. Never edit Team,
-      // AI TeamType entries, destinations or the global selection container.
       if (u->Group >= 0 && u->Group <= 9) u->Group = -1;
       if (u->IsSelected) u->Deselect();
     }
@@ -294,4 +283,4 @@ void AutoRetreat::Update(uint32_t epoch, uint32_t original_house) {
   std::erase_if(trips_, [frame](const auto& pair) { return pair.second.seen != frame; });
 }
 
-}  // namespace yrtr::backend::features
+}

@@ -42,13 +42,11 @@ try {
                       'build\Release\ra2_trainer_backend.toml',
                       'scripts\deploy_mental_omega.ps1',
                       'scripts\check_mental_omega_compatibility.ps1',
-                      'README.md', 'NOTICE.md')) {
+                      'NOTICE.md')) {
     Copy-VerifiedArtifact $file (Join-Path $release $file)
   }
   Write-Manifest $source
   Write-Manifest $release
-  # Preserve the exact headers, static libraries and dependency source inputs.
-  # Neither archive includes the installed game, maps or runtime logs.
   & tar.exe -a -cf "$source.zip" -C $source . -C $root deps/YRpp deps/out/Release deps/breakpad-2024.02.16/src deps/download
   if ($LASTEXITCODE) { throw 'Source archive failed.' }
   & tar.exe -a -cf "$release.zip" -C $release .

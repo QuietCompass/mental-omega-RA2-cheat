@@ -1,5 +1,3 @@
-# Only replace the local Windows chat component. Both files travel with the
-# offline build; never overwrite an updated or otherwise unknown client DLL.
 [CmdletBinding()]
 param(
     [switch]$Restore,

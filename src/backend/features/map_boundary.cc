@@ -33,7 +33,7 @@ bool AllInstalled(hook::MemoryAPI* memory) {
   return true;
 }
 
-}  // namespace
+}
 
 MapBoundary::MapBoundary(hook::MemoryAPI* memory) : memory_(memory) {
   CHECK_NOTNULL(memory_);
@@ -85,4 +85,4 @@ bool MapBoundary::SetEnabled(bool enabled) {
   return enabled_;
 }
 
-}  // namespace yrtr::backend::features
+}

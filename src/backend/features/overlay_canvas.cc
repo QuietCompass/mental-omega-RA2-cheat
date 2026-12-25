@@ -37,8 +37,6 @@ HFONT MakeFont(int size, int weight) {
                      ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei UI");
 }
 
-// All GDI objects are local to one raster pass. The private DC is destroyed
-// before the fonts and DIB, which releases any remaining selections.
 struct Panel {
   HDC dc = CreateCompatibleDC(nullptr);
   HBITMAP bitmap = nullptr;
@@ -61,7 +59,6 @@ struct Panel {
 
   void* Begin(const Masks& masks, int width, int height) {
     if (!dc || !title || !body || !small_font || !brush) return nullptr;
-    // BI_BITFIELDS stores three DWORD masks immediately after the header.
     struct {
       BITMAPINFOHEADER header;
       DWORD channels[3];
@@ -181,7 +178,7 @@ struct Panel {
     Box(12, 9, 44, 27, kTeal);
     Text(L"MO", 12, 9, 44, 27, title, kInk, DT_CENTER);
     Text(L"战术面板", 67, 0, 88, 45, title, kText);
-    if (w >= 525) Text(L"7.40.17", 155, 1, 68, 44, small_font, kMuted);
+    if (w >= 525) Text(L"7.40.21", 155, 1, 68, 44, small_font, kMuted);
     if (w >= 670) {
       for (int i = -1; i <= 1; ++i)
         Box(w / 2 - 48, 22 + i * 4, 38, 1,
@@ -417,8 +414,6 @@ Masks GameMasks() {
           static_cast<uint16_t>(Drawing::RGB_To_Int(0, 0, 255))};
 }
 
-// Build each alert on its first sampling pass. The paint loop only blits
-// immutable 16-bit pixels and never creates a DC or selects a font.
 disguise::Label MakeAlert(std::wstring_view text, COLORREF face, bool crate = false) {
   disguise::Label label;
   constexpr int w = disguise::Label::width, h = disguise::Label::height;
@@ -435,7 +430,6 @@ disguise::Label MakeAlert(std::wstring_view text, COLORREF face, bool crate = fa
       return label;
     }
   }
-  // Retain a conspicuous warning even if the local font/DC is unavailable.
   for (int y = 2; y < h - 2; ++y)
     for (int x = 2; x < w - 2; ++x)
       if (x < 23 || x >= 27 || y < 5 || (y >= 16 && y < 18) || y > 21)
@@ -443,7 +437,7 @@ disguise::Label MakeAlert(std::wstring_view text, COLORREF face, bool crate = fa
   return label;
 }
 
-}  // namespace
+}
 
 const disguise::Label& disguise::GetLabel(Role role) {
   static const Label spy = MakeAlert(L"间谍", RGB(255, 231, 45));
@@ -489,7 +483,6 @@ const disguise::Label& crate::GetLabel(Kind kind) {
 }
 
 const disguise::Label& disguise::LandingLabel(int seconds) {
-  // Populate at most the requested second on the overlay update thread.
   static std::array<Label, kLandingSeconds> labels{};
   const int n = std::clamp(seconds, 1, kLandingSeconds);
   auto& label = labels[n - 1];
@@ -519,7 +512,6 @@ std::vector<uint16_t> OverlayCanvas::Rasterize(const OverlayFrame& frame,
   } else if (frame.toast) {
     panel.Toast(frame.notice, width);
   } else {
-    // Let GDI rasterize glyphs directly at the target resolution.
     if (!SetMapMode(panel.dc, MM_ANISOTROPIC) ||
         !SetWindowExtEx(panel.dc, frame.layout.W(), frame.layout.H(),
                         nullptr) ||
@@ -548,10 +540,6 @@ void OverlayCanvas::Prepare(const OverlayFrame& frame) {
 }
 
 bool OverlayCanvas::Draw(yrpp::DSurface* surface, int x, int y) const noexcept {
-  // The supported x86 DSurface vtable has thiscall Lock(x,y) at +5C (ret 8),
-  // Unlock at +60, bytes per pixel at +70 and pitch at +74. Lock refreshes
-  // the DirectDraw descriptor before returning a pointer to the requested
-  // pixel. Lock at the origin to distinguish failure from an offset pointer.
   static_assert(sizeof(yrpp::DSurface) == 0x24);
   if (!frame_ || x < 0 || y < 0 || !surface || !surface->IsDSurface() ||
       !surface->VideoSurfacePtr || !surface->VideoSurfaceDescription) {
@@ -587,4 +575,4 @@ bool OverlayCanvas::Draw(yrpp::DSurface* surface, int x, int y) const noexcept {
   return painted;
 }
 
-}  // namespace yrtr::backend::features
+}

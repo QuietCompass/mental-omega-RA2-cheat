@@ -13,19 +13,11 @@ namespace yrtr {
 
 using Task = std::function<void()>;
 
-// Perform cross thread event passing.
 class TaskQueue {
  public:
   TaskQueue();
-  // Tasks are not invoked until the thread id is set. There has the potential
-  // to add tasks before setup thread id, therefore this is not a constructor.
   void SetThreadId(ThreadId tid);
-  // Execute task if this function is called inside the setting thread,
-  // otherwise pending until a call to ExecuteTasks(). This function can be
-  // called from any thread.
   void ExecuteOrScheduleTask(Task&& task);
-  // Execute pending tasks pushed from other threads. This function has to be
-  // called inside the setting thread.
   void ExecuteTasks();
 
  private:
@@ -37,4 +29,4 @@ class TaskQueue {
   DISALLOW_COPY_AND_ASSIGN(TaskQueue);
 };
 
-}  // namespace yrtr
+}

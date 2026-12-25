@@ -9,11 +9,10 @@ class Config;
 namespace hook {
 class ITrainer;
 class MemoryAPI;
-}  // namespace hook
+}
 namespace features {
 class HiddenUnitDisplay;
 
-// Owns one local render callback and a subclass of the existing game HWND.
 class GameOverlay {
  public:
   GameOverlay(hook::MemoryAPI& memory, const Config& config,
@@ -29,6 +28,6 @@ class GameOverlay {
   std::unique_ptr<Impl> impl_;
 };
 
-}  // namespace features
-}  // namespace backend
-}  // namespace yrtr
+}
+}
+}

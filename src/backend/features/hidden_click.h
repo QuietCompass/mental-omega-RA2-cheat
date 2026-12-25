@@ -6,8 +6,6 @@ namespace yrtr::backend::features {
 
 namespace hidden {
 
-// A preview never becomes a game selection. Resolve these values anew on
-// every sample, including after a type conversion or a change of owner.
 struct Pick {
   uint32_t epoch = 0, unit = 0, type = 0, owner = 0, player = 0;
   bool operator==(const Pick&) const = default;
@@ -31,8 +29,6 @@ constexpr Result Route(Selection selection, bool enemy, bool surface) {
   return surface ? Result::Ground : Result::Rejected;
 }
 
-// Anchor at the feet. Do not use a wide rectangular search covering the
-// adjacent tile. A tie between two hidden units is ambiguous.
 constexpr int HitScore(int64_t dx, int64_t dy, bool infantry) {
   const int rx = infantry ? 10 : 19, ry = infantry ? 16 : 18;
   dy += infantry ? 10 : 6;
@@ -46,7 +42,6 @@ struct Cell {
   bool operator==(const Cell&) const = default;
 };
 
-// Limit the local modifier to one synchronous release, never a game frame.
 struct ForceCell {
   static inline thread_local ForceCell* current = nullptr;
   Cell cell;
@@ -65,6 +60,6 @@ constexpr bool AllowDispatch(Cell requested, Cell actual, bool own,
   return own && selected && attack && requested == actual;
 }
 
-}  // namespace hidden
+}
 
-}  // namespace yrtr::backend::features
+}

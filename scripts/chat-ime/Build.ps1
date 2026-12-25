@@ -1,4 +1,3 @@
-# Run using PowerShell 7. Offline, writes to a separate build folder only.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$GameDirectory,
@@ -29,7 +28,6 @@ try {
     $type=$source.GetType('ClientGUI.ChatIme')
     $chat=$gui.GetType('ClientGUI.XNAChatTextBox')
     if (!$chat -or !$type -or $gui.GetType('ClientGUI.ChatIme') -or $source.Types.Count -ne 2){throw 'Unexpected chat component'}
-    # Keep the entire adaptation inside ClientGUI. No runtime helper DLL or launcher.
     foreach($method in $type.Methods){
         if($method.HasBody){$null=$method.Body.Instructions.Count;$null=$method.Body.Variables.Count}
         if($method.IsPInvokeImpl){$null=$method.PInvokeInfo}
@@ -37,8 +35,6 @@ try {
     $null=$type.Fields.Count
     $null=$source.Types.Remove($type)
     $gui.Types.Add($type)
-    # Import references into the target metadata, retaining internal calls and
-    # branches to their original definitions in this one C# class.
     $type.BaseType=$gui.ImportReference($type.BaseType)
     foreach($field in $type.Fields){$field.FieldType=$gui.ImportReference($field.FieldType)}
     $native=[Mono.Cecil.ModuleReference]::new('imm32.dll')
@@ -77,9 +73,6 @@ try {
     $il.InsertBefore($first,$il.Create([Mono.Cecil.Cil.OpCodes]::Brfalse_S,$first))
     $il.InsertBefore($first,$il.Create([Mono.Cecil.Cil.OpCodes]::Ldc_I4_1))
     $il.InsertBefore($first,$il.Create([Mono.Cecil.Cil.OpCodes]::Ret))
-    # XNATextBox.Update independently polls held arrows, Backspace and Delete.
-    # During composition keep XNAControl.Update (mouse, callbacks and focus)
-    # but leave the pre-edit keys to Windows. All other frames run the original.
     $ui=[Mono.Cecil.ModuleDefinition]::ReadModule("$bin\Rampastring.XNAUI.dll",$reader)
     try {
         $controls='Rampastring.XNAUI.XNAControls'

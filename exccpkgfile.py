@@ -36,8 +36,6 @@ class Config:
         else:
             self.msvc_rt_lib = "MultiThreadedDebug"
 
-        # Use policy CMP0091 with CMAKE_MSVC_RUNTIME_LIBRARY
-        # See: https://cmake.org/cmake/help/latest/policy/CMP0091.html
         self.cmake_common = f"""
             -DCMAKE_BUILD_TYPE={self.cmake_build_type}
             -DCMAKE_CXX_STANDARD=23
@@ -113,8 +111,6 @@ class Boost(exccpkg.Package):
 
     @override
     def grab(self, ctx: Context) -> Path:
-        # Downloading tag archives is both faster and more reliable than
-        # cloning 18 individual Boost repositories.
         url = (
             f"https://github.com/boostorg/{self.name}/archive/"
             f"refs/tags/boost-{self.version}.tar.gz"
@@ -147,12 +143,10 @@ class Breakpad(exccpkg.Package):
 
     @override
     def build(self, ctx: Context, src_dir: Path) -> Path:
-        # Compile manually in CMakeLists.txt
         return src_dir
 
     @override
     def install(self, ctx: Context, build_dir: Path) -> None:
-        # Directly add sources in CMakeLists.txt
         ...
 
 
@@ -255,12 +249,10 @@ class YRpp(exccpkg.Package):
 
     @override
     def build(self, ctx: Context, src_dir: Path) -> Path:
-        # Compile manually in CMakeLists.txt
         return src_dir
 
     @override
     def install(self, ctx: Context, build_dir: Path) -> None:
-        # Directly add sources in CMakeLists.txt
         ...
 
 
@@ -298,7 +290,6 @@ def resolve(ctx: Context, collection: exccpkg.PackageCollection) -> None:
     tools.mkdirp(ctx.cfg.download_dir)
     tools.mkdirp(ctx.cfg.deps_dir)
     tools.mkdirp(ctx.cfg.install_dir)
-    # Override child project's configuration to ensure ABI compatibility.
     collection.resolve(ctx)
 
 

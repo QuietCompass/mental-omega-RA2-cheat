@@ -3,8 +3,6 @@
 
 namespace yrtr {
 using ThreadId = uint32_t;
-// Use 0 as invalid thread id.
-// https://learn.microsoft.com/en-us/windows/win32/procthread/thread-handles-and-identifiers
 
 ThreadId GetGameLoopThreadId();
 ThreadId GetRendererThreadId();
@@ -19,7 +17,6 @@ bool IsWithinGameLoopThread();
 bool IsWithinRendererThread();
 bool IsWithinNetThread();
 bool IsWithinFilesystemThread();
-// For debugging.
 std::string InspectThreads();
 
-}  // namespace yrtr
+}

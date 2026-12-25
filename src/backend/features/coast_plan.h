@@ -20,10 +20,9 @@ struct Tile {
   Surface surface = Surface::Blocked;
   int height = 0;
   bool ramp = false;
-  bool passable = false;  // Amphibious approach, independent of parked units.
+  bool passable = false;
 };
 
-// Lower values get first choice of front-row positions.
 enum class Rank { Vehicle, UncrushableInfantry, Infantry };
 
 struct Board {
@@ -44,8 +43,6 @@ struct Counts {
   bool busy = false;
 };
 
-// Send the completed plan in priority order. Never retry a partial batch
-// on a later frame, when the player's intent may already have changed.
 template <class Accept>
 Counts Dispatch(std::span<const Order> orders, Accept accept) {
   Counts result;
@@ -65,9 +62,7 @@ struct Plan {
   std::vector<Order> orders;
 };
 
-// Indices refer only to the units passed in this call. No engine pointers
-// or map data are retained by the planner.
 Plan Arrange(const Board& board, std::span<const Cell> units, Cell start,
              std::optional<Cell> finish = std::nullopt);
 
-}  // namespace yrtr::backend::features::coast
+}

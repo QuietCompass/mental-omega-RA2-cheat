@@ -6,9 +6,6 @@ class MemoryAPI;
 
 namespace yrtr::backend::features {
 
-// Keeps the local runtime input byte unlocked, suppresses presentation-only
-// camera actions, and clears the local display's object-follow state. It never
-// writes the scenario's synchronized UserInputLocked field or trigger state.
 class ForceInput {
  public:
   explicit ForceInput(hook::MemoryAPI* memory);
@@ -24,4 +21,4 @@ class ForceInput {
   bool enabled_ = false;
 };
 
-}  // namespace yrtr::backend::features
+}

@@ -12,9 +12,6 @@ class ScenarioClass;
 
 namespace yrtr::backend::features {
 
-// Experimental local player-perspective switch. This changes only the local
-// HouseClass::CurrentPlayer pointer; normal game input remains responsible for
-// creating and broadcasting any synchronized commands.
 class HouseControl {
  public:
   HouseControl() = default;
@@ -46,4 +43,4 @@ class HouseControl {
   uint32_t override_house_id_ = 0;
 };
 
-}  // namespace yrtr::backend::features
+}

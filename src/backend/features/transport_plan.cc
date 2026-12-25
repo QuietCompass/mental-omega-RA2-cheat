@@ -7,12 +7,8 @@
 namespace yrtr::backend::features::support {
 namespace {
 
-// One unit of flow is one passenger of a fixed size. Compare criteria in
-// order, so even a long walk cannot silently override a better composition.
-using Cost = std::array<int64_t, 4>;  // selection share, kind balance, fill, distance
+using Cost = std::array<int64_t, 4>;
 
-// Marginal cost of increasing n*n/weight. Equal carriers converge on equal
-// counts; a carrier with twice the capacity can take twice the same kind.
 int64_t Marginal(int64_t n, int64_t weight, int step = 1) {
   return (2*n + step) * 1'000'000 / weight;
 }
@@ -34,8 +30,6 @@ class Matching {
   }
   bool Used(Link link) const { return !graph_[link.from][link.index].open; }
 
-  // Reverse arcs let a later, more constrained passenger take an earlier
-  // passenger's place. Nothing is sent to the game until matching is done.
   void Solve(int source, int sink, int limit) {
     std::vector<Cost> best(graph_.size());
     std::vector<Link> via(graph_.size());
@@ -122,9 +116,6 @@ void LoadBatch(int size, const Batch& batch, int limit, std::vector<Seat>& seats
     ++bin.count;
     pairs.push_back({&c,&bin});
   }
-  // BoardSelected contributes exactly one edge per compatible pair. If all
-  // members of a kind have the same destinations, solve for counts instead
-  // of expanding every passenger. Bind actual members by distance below.
   for (const auto& [key,bin] : bins)
     if (bin.count != bin.kind->count) bin.kind->shared = false;
   for (const auto& [id,kind] : kinds) {
@@ -137,7 +128,6 @@ void LoadBatch(int size, const Batch& batch, int limit, std::vector<Seat>& seats
     const auto& kind = *bin.kind;
     const auto& seat = seats[c.seat];
     if (!kind.shared) {
-      // Different native Enter results require an individual unit edge.
       int& person = people[c.unit];
       if (!person) {
         person = match.Node();
@@ -147,9 +137,6 @@ void LoadBatch(int size, const Batch& batch, int limit, std::vector<Seat>& seats
       pair.link = match.Connect(person,bin.node,{0,0,0,c.distance});
     }
     if (bin.slots >= std::min(seat.space/size,limit)) continue;
-    // Spread each kind first. A partially occupied carrier can still lack
-    // this bulky kind even when its total occupied volume is already higher.
-    // The first member costs zero so distinct kinds also spread by fill.
     const auto balance = Marginal(bin.existing + bin.slots, seat.space + seat.used, 0);
     ++bin.slots;
     const int dest = carriers[c.seat].node;
@@ -185,7 +172,7 @@ void LoadBatch(int size, const Batch& batch, int limit, std::vector<Seat>& seats
   }
 }
 
-}  // namespace
+}
 
 std::vector<Choice> PlanTransport(int units, std::vector<Seat> seats,
                                   std::vector<Choice> choices, int limit) {
@@ -202,8 +189,6 @@ std::vector<Choice> PlanTransport(int units, std::vector<Seat> seats,
     if (!usable[c.seat]) { usable[c.seat] = true; free += seats[c.seat].space; }
   }
 
-  // Reserve a proportional share for each passenger size before placing
-  // bulky units. An unused reservation can be reclaimed in the final pass.
   for (int n=0; n<limit && free>0; ++n) {
     auto best = batches.end();
     for (auto it=batches.begin(); it!=batches.end(); ++it) {
@@ -230,4 +215,4 @@ std::vector<Choice> PlanTransport(int units, std::vector<Seat> seats,
   }
   return orders;
 }
-}  // namespace yrtr::backend::features::support
+}

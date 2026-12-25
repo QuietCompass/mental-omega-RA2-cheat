@@ -23,7 +23,7 @@ std::span<T* const> Live(const yrpp::DynamicVectorClass<T*>& list) {
   return {list.Items, static_cast<size_t>(list.Count)};
 }
 
-}  // namespace
+}
 
 void Badges::Clear() noexcept {
   items_.clear();
@@ -54,8 +54,6 @@ void Badges::Update(bool enabled, uint64_t epoch, bool reveal) {
   const auto types = Live(*yrpp::InfantryTypeClass::Array);
   if (units.empty() || types.empty()) return;
 
-  // The real Owner and Type determine hostilities and Agent, even while
-  // the renderer shows the local player's uniform and house colours.
   absl::flat_hash_set<const yrpp::HouseClass*> enemies;
   for (const auto* h : houses) {
     if (h == player || !valid(h) || h->IsNeutral() || h->IsObserver() ||
@@ -86,7 +84,6 @@ void Badges::Update(bool enabled, uint64_t epoch, bool reveal) {
     items_.push_back({p.X + view->TacticalPos.X, p.Y + view->TacticalPos.Y,
                       &GetLabel(role)});
   }
-  // Overlapping copies of the same alert should have one label at that point.
   if (items_.size() > 1) {
     std::ranges::sort(items_, [](const Badge& a, const Badge& b) {
       if (a.y != b.y) return a.y < b.y;
@@ -99,4 +96,4 @@ void Badges::Update(bool enabled, uint64_t epoch, bool reveal) {
         }), items_.end());
   }
 }
-}  // namespace yrtr::backend::features::disguise
+}

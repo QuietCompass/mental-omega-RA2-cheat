@@ -26,9 +26,6 @@ inline std::optional<Cell> Pick(int x, int y) {
   const yrpp::RectangleStruct& bounds = yrpp::DSurface::ViewBounds;
   if (!view || x < bounds.X || y < bounds.Y ||
       x - bounds.X >= bounds.Width || y - bounds.Y >= bounds.Height) return {};
-  // The native display adds the viewport origin before CoordsToCell.
-  // WWMouse already supplies full surface pixels. The thiscall takes an
-  // output cell and a screen point (ret 8), including the height correction.
   yrpp::CoordStruct screen{x, y, 0};
   yrpp::CellStruct hit{-1, -1};
   view->CoordsToCell(&hit, &screen);
@@ -36,4 +33,4 @@ inline std::optional<Cell> Pick(int x, int y) {
   return Lookup(p) ? std::optional{p} : std::nullopt;
 }
 
-}  // namespace yrtr::backend::features::battlefield
+}

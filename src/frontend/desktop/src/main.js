@@ -230,7 +230,6 @@ async function setupWindowTools() {
     document.getElementById('summon-help').hidden = !summon;
     document.getElementById('capture-help').hidden = !capture;
   } catch {
-    // Older desktop hosts still support Alt+Tab and local tab shortcuts.
   }
 }
 

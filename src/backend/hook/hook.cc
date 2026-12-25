@@ -1,6 +1,5 @@
 #include "base/windows_shit.h"
-#define EAT_SHIT_FIRST  // prevent linter move windows shit down
-// Enable yrpp .syhks segment marker.
+#define EAT_SHIT_FIRST
 #define SYR_VER 2
 #include "Syringe.h"
 #include "backend/hook/game_loop.h"
@@ -8,7 +7,6 @@
 #include "base/logging.h"
 
 #ifdef YRTR_DEBUG
-// https://github.com/Phobos-developers/Phobos/blob/6391e7def58c8dc3168438087612cfaa8267c98d/src/Phobos.Ext.cpp#L306
 static bool DetachFromDebugger() {
   auto GetDebuggerProcessId = [](DWORD dwSelfProcessId) -> DWORD {
     DWORD dwParentProcessId = 0;
@@ -68,12 +66,9 @@ static bool DetachFromDebugger() {
 }
 
 static void DetachAresDebugger() {
-  // For debugging ares.
   if (IsDebuggerPresent()) {
     DetachFromDebugger();
     LOG_F(INFO, "Detach debugger succeed={}", !IsDebuggerPresent());
-    // DEBUG
-    // MessageBox(NULL, "Debugger detatched", "Notice", MB_OK);
   }
 }
 

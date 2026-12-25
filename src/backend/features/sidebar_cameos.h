@@ -25,8 +25,6 @@ inline bool InstallChecks(hook::MemoryAPI& memory, uint32_t base, void* predicat
   return false;
 }
 
-// Non-owning view of the 32-bit Ares DynamicVectorClass header. Never call
-// its allocator, write its count, or hold Items across a native UI call.
 struct DynamicStrip {
   uintptr_t vtable;
   const yrpp::BuildType* items;
@@ -91,8 +89,6 @@ struct View {
   }
 };
 
-// Ares increments both counters during insertion. A disagreement indicates
-// a transition. Do not treat partial lists (or the old inline array) as empty.
 template <typename Readable>
 std::optional<View> Read(const yrpp::StripClass (&tabs)[4], int active,
                          const DynamicStrip* dynamic, Readable readable) {
@@ -124,8 +120,6 @@ std::optional<View> Read(const yrpp::StripClass (&tabs)[4], int active,
 
 enum class AddResult { Present, Added, Deferred, NoSpace };
 
-// A native insertion can grow and reorder the array. Re-read both the header
-// and actual keys, including when the native return code was inconclusive.
 template <typename ReadView, typename TabOf, typename Insert>
 AddResult Ensure(Key key, ReadView read, TabOf tab_of, Insert insert) {
   {
@@ -139,8 +133,6 @@ AddResult Ensure(Key key, ReadView read, TabOf tab_of, Insert insert) {
   return after && after->Find(key) >= 0 ? AddResult::Added : AddResult::Deferred;
 }
 
-// During a manual revoke Ares may compact only the requested idle row.
-// All other rechecks defer to its original predicate for non-retained rows.
 template <typename Retained, typename Native>
 bool ShouldRemove(const yrpp::BuildType& row, const std::optional<Key>& revoke,
                   Retained retained, Native native) {
@@ -148,4 +140,4 @@ bool ShouldRemove(const yrpp::BuildType& row, const std::optional<Key>& revoke,
   return !retained(row.ItemType, row.ItemIndex) && native(&row);
 }
 
-}  // namespace yrtr::backend::features::sidebar
+}

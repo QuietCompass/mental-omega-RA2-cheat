@@ -9,8 +9,6 @@
 
 namespace yrtr {
 
-// A command is a one-shot operation for the current house and scenario, not
-// a desired checkbox state or an inspection request that may be superseded.
 struct TechAction {
   uint32_t serial = 0;
   uint32_t epoch = 0;
@@ -80,4 +78,4 @@ inline std::string MakeTechActionResult(const TechActionResult& result) {
   return message.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
-}  // namespace yrtr
+}

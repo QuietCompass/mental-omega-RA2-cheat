@@ -14,7 +14,6 @@
 
 namespace yrtr {
 
-// Value snapshots only. No game object can outlive the main-thread read.
 struct UnitInfo {
   uint32_t uid = 0;
   std::string id, name, kind, owner;
@@ -128,8 +127,6 @@ inline std::optional<InspectionRequest> ParseInspectionRequest(
 
 using MapCounts = std::map<std::string, int>;
 
-// A catalog may have thousands of rows. Hold an immutable snapshot through
-// serialization on the WebSocket thread without copying it on the game loop.
 struct InspectionReply {
   uint32_t serial = 0;
   std::string view;
@@ -138,10 +135,7 @@ struct InspectionReply {
   std::string map, owner;
   std::variant<std::monostate, SelectionSnapshot, ProductionSnapshot,
                std::shared_ptr<const TechCatalog>, TechStatus> data;
-  // Live counts are independent of the cached catalog. An empty object
-  // clears old counts; absence means this reply did not sample the map.
   std::optional<MapCounts> present;
-  // Used in process by the game menu. Keep the external v1 JSON unchanged.
   std::set<std::string> grants;
 };
 
@@ -161,4 +155,4 @@ inline std::string MakeInspectionReply(const InspectionReply& reply) {
   return message.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
-}  // namespace yrtr
+}

@@ -21,4 +21,4 @@ class TankSpin {
   int last_frame_ = -1;
 };
 
-}  // namespace yrtr::backend::features
+}

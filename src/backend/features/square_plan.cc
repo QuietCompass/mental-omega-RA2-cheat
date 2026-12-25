@@ -11,7 +11,7 @@ int Distance2(Cell p, Cell q) {
   const Cell d = p - q;
   return d.x * d.x + d.y * d.y;
 }
-}  // namespace
+}
 
 int Side(int count) {
   if (count <= 0) return 0;
@@ -29,7 +29,6 @@ Plan Arrange(const Board& board, std::span<const Cell> units, Cell center,
   const int size = pattern.empty() ? side * side : static_cast<int>(pattern.size());
   const int offset = (side - 1) / 2;
   const Cell first = center - Cell{offset, offset};
-  // Twice the true center keeps even formations symmetric without rounding.
   const Cell twice = pattern.empty() ? Cell{2 * first.x + side - 1, 2 * first.y + side - 1}
                                      : Cell{2 * center.x, 2 * center.y};
   auto radius = [twice](Cell p) { return Distance2({2 * p.x, 2 * p.y}, twice); };
@@ -53,8 +52,6 @@ Plan Arrange(const Board& board, std::span<const Cell> units, Cell center,
   std::ranges::stable_sort(nearest, {}, [&](int i) { return radius(units[i]); });
   std::ranges::stable_sort(inside, {}, [&](int j) { return radius(plan.slots[j].at); });
 
-  // A unit already occupying a valid slot keeps it. An infantry stack can
-  // claim the cell only once; the others are candidates for separate slots.
   std::vector<bool> fixed(size);
   for (int i : nearest) {
     int j;
@@ -73,9 +70,6 @@ Plan Arrange(const Board& board, std::span<const Cell> units, Cell center,
     fixed[j] = true;
   }
 
-  // Walk alternating paths only if a direct slot is unavailable. A unit
-  // with fewer movement options can then use an earlier unit's slot without
-  // displacing that unit from the square or losing the near-first priority.
   std::vector<int> via(size, -1), queue;
   queue.reserve(n);
   for (int root : nearest) {
@@ -110,8 +104,6 @@ Plan Arrange(const Board& board, std::span<const Cell> units, Cell center,
         queue.push_back(s.unit);
       }
     }
-    // A failed search exhausted every exit from the visited slots. They
-    // cannot help subsequent arrivals either.
     if (vacancy < 0) {
       for (int j : inside)
         if (via[j] >= 0) fixed[j] = true;
@@ -137,4 +129,4 @@ Plan Arrange(const Board& board, std::span<const Cell> units, Cell center,
   }
   return plan;
 }
-}  // namespace yrtr::backend::features::square
+}

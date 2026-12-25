@@ -34,7 +34,6 @@ fn resize(window: &WebviewWindow, size: WindowConfig) -> tauri::Result<WindowCon
         .as_ref()
         .map_or(size, |m| fit(size, scale, m.work_area().size));
     window.set_size(tauri::PhysicalSize::new(size.width, size.height))?;
-    // The compact view may have been dragged into the bottom right corner.
     if let Some(monitor) = monitor {
         let area = monitor.work_area();
         let pos = window.outer_position()?;
@@ -78,7 +77,6 @@ pub fn set_compact(
         }
         (state.normal, state.restore_maximized)
     };
-    // Never hold the resize listener's mutex during native window operations.
     let change = || -> tauri::Result<()> {
         if maximized {
             window.unmaximize()?;
@@ -110,7 +108,6 @@ pub fn configure(app: &tauri::App, executable_dir: PathBuf, saved: Option<Window
         error!("main webview window was not created");
         return;
     };
-    // Tauri creates the first window in logical pixels. Runtime TOML stores physical pixels.
     let initial = saved.unwrap_or_else(|| {
         window
             .inner_size()

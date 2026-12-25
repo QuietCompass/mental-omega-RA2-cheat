@@ -7,7 +7,7 @@
 #include <string_view>
 
 #include "base/windows_shit.h"
-#define EAT_SHIT_FIRST  // prevent linter move windows shit down
+#define EAT_SHIT_FIRST
 #include "base/macro.h"
 __YRTR_BEGIN_THIRD_PARTY_HEADERS
 #include <objbase.h>
@@ -31,17 +31,12 @@ __YRTR_END_THIRD_PARTY_HEADERS
 namespace yrtr::backend::features {
 namespace {
 
-// CellClass::DrawShroudFog at 0x004801F0 has two verified exits,
-// 0x00480281 and 0x00480299. Both use `ret 8`. The nearby `ret 0x0C` at
-// 0x00480502 belongs to a different function; using it corrupts the stack.
 void __declspec(naked) __cdecl SkipShroudRendering() {
   __asm {
     ret 8
   }
 }
 
-// ProcessClickCoords has already computed caller-owned shroud/fog bytes here.
-// Clearing them affects only this local input path.
 void __declspec(naked) __cdecl AllowShroudedClick() {
   static constexpr uint32_t kJumpBack =
       hook::GetJumpBack(hook::kHpLocalShroudInteraction);
@@ -52,16 +47,6 @@ void __declspec(naked) __cdecl AllowShroudedClick() {
   }
 }
 
-// FootClass's shared MouseOverCell wrapper has already called the concrete
-// techno's action resolver when execution reaches 0x004DDE73. AL is the
-// actual-shroud result and EBX is that resolver's Action. Vanilla replaces
-// every nonzero action over shroud with Move/NoMove; preserving EBX only when
-// it is Action::Attack (5) retains the resolver's weapon, target-layer,
-// NoManualFire, and configured force-fire-key checks.
-//
-// The cursor pass and the later CellClickedAction pass share this wrapper, so
-// the normal click path emits the synchronized ground-attack order. This hook
-// changes no visibility, weapon, damage, target, or event state.
 void __declspec(naked) __cdecl AllowShroudedForceAttack() {
   static constexpr uint32_t kJumpBack =
       hook::GetJumpBack(hook::kHpShroudForceAttackAction);
@@ -87,9 +72,6 @@ bool __cdecl LocalMoveResult(const yrpp::TechnoTypeClass* type) {
       Locomotion::CLSIDs::Teleport.get());
 }
 
-// EAX is the TechnoType from this mouse action. Return the result in the
-// saved CL byte (pushad + 24). The caller pops the single cdecl argument.
-// Resume at test cl,cl, leaving the native terrain and cell checks intact.
 static_assert(offsetof(yrpp::TechnoTypeClass, MoveToShroud) == 0xC8D);
 void __declspec(naked) __cdecl AllowSpecialShroudMove() {
   static constexpr uint32_t resume = hook::GetJumpBack(hook::kHpShroudSpecialMove);
@@ -112,12 +94,6 @@ bool __cdecl LocalClickMoveResult(const yrpp::TechnoTypeClass* type,
                                     valid_cell != 0);
 }
 
-// FootClass's local destination query reserves 0x34 bytes and saves EBX,
-// ESI and EDI. The return address, resolved action and valid-cell byte are
-// at +40h, +10h and +48h. Read them relative to the pre-pushad frame.
-// EAX is the type. Restore every register and leave only the flags of the
-// displaced compare with BL for the original JNE. The four cdecl arguments
-// are caller-cleaned. Native destination selection and orders run unchanged.
 void __declspec(naked) __cdecl CheckSpecialMoveClick() {
   static constexpr uint32_t resume = hook::GetJumpBack(hook::kHpShroudMoveClick);
   __asm {
@@ -149,10 +125,6 @@ std::string_view BoundedName(const char (&name)[N]) {
   return {name, static_cast<size_t>(end - name)};
 }
 
-// Only the local Ares tactical/radar resolver calls this adapter. The
-// displaced thunk takes ECX=MapClass and one CoordStruct pointer (ret 4).
-// Leave its real result intact outside a live power's valid target cell.
-// The next Ares call still checks terrain, target, range and inhibitors.
 static_assert(offsetof(yrpp::DisplayClass, CurrentSWTypeIndex) == 0x11B8);
 static_assert(yrpp::MapClass::MaxCells == 512 * 512);
 bool __fastcall SupportShroudQuery(const yrpp::MapClass* map, void*,
@@ -176,8 +148,6 @@ bool __fastcall SupportShroudQuery(const yrpp::MapClass* map, void*,
                            index >= 0 && map->CoordinatesLegal(pos), valid);
 }
 
-// Ares is relocated by the loader. Check both UI exports and their shared
-// call path before changing either instruction. Keep no match pointers.
 uint32_t ResolveSupportModule() {
 #ifdef YRTR_INERT_HOOK_TEST
   const uint32_t base = hook::kImageBase;
@@ -206,7 +176,7 @@ uint32_t ResolveSupportModule() {
   return base;
 }
 
-}  // namespace
+}
 
 LocalShroud::LocalShroud(hook::MemoryAPI* memory) : memory_(memory) {
   CHECK_NOTNULL(memory_);
@@ -244,8 +214,6 @@ bool LocalShroud::SetEnabled(bool enabled, bool game_active) {
       return memory_->HookCall(item.point, item.procedure);
     return memory_->HookJump(item.point, item.procedure);
   };
-  // The query goes in last and comes out first. Undo just this transition,
-  // leaving the existing building toggle and hidden-unit controls alone.
   std::array<const Binding*, std::size(bindings)> changed{};
   size_t count = 0;
   for (size_t n = 0; n < std::size(bindings); ++n) {
@@ -290,8 +258,6 @@ yrpp::TechnoTypeClass* LocalShroud::target_type() const {
   if (!enabled_ || target_index_ < 0 || !yrpp::Game::IsActive) return nullptr;
   const auto* scenario = yrpp::ScenarioClass::Instance.get();
   const auto& types = *yrpp::TechnoTypeClass::Array;
-  // Object creation advances Scenario::UniqueID. A frame rewind catches a
-  // same-map restart even if the engine recycles the scenario address.
   if (!scenario || reinterpret_cast<uintptr_t>(scenario) != scenario_identity_ ||
       yrpp::Unsorted::CurrentFrame < last_frame_ ||
       BoundedName(scenario->FileName) != scenario_file_ ||
@@ -384,4 +350,4 @@ bool LocalShroud::UpdateTarget() {
   return true;
 }
 
-}  // namespace yrtr::backend::features
+}

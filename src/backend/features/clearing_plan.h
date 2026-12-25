@@ -23,7 +23,7 @@ struct Structure {
   bool nominal, insignificant, garrisonable;
   int level;
   bool capturable, bridge, facility;
-  bool explosive = false, selectable = true, base = false;
+  bool explosive = false, selectable = true, base = false, wall = false;
 };
 
 struct Vehicle {
@@ -32,12 +32,11 @@ struct Vehicle {
   bool insignificant, ground, armed, special, explosive;
 };
 
+bool WallType(std::string_view name, bool native_wall);
 bool Scenery(Terrain type);
 bool Building(Structure type);
 bool CivilianVehicle(Vehicle type);
 
-// Explosion= can be purely visual. Only follow current animation references,
-// and treat missing links or a non-terminating chain conservatively.
 template <class Effect>
 bool UnsafeEffect(const Effect* effect, std::span<Effect* const> live) {
   if (!effect) return true;
@@ -50,10 +49,10 @@ bool UnsafeEffect(const Effect* effect, std::span<Effect* const> live) {
 }
 
 struct Status {
-  bool alive, immune, tagged, neutral;
+  bool alive, immune, tagged, owner_allowed;
   int occupants;
   bool Open() const {
-    return alive && !immune && !tagged && neutral && occupants == 0;
+    return alive && !immune && !tagged && owner_allowed && occupants == 0;
   }
 };
 
@@ -65,31 +64,80 @@ struct Position {
   }
 };
 
+using TargetKey = uint64_t;
+constexpr TargetKey WallKey(int cell, int type) {
+  return ((TargetKey(type) + 1) << 32) | uint32_t(cell);
+}
+constexpr bool IsCellWall(TargetKey key) { return (key >> 32) != 0; }
+constexpr int WallCell(TargetKey key) { return int(uint32_t(key)); }
+constexpr int WallOverlay(TargetKey key) { return int((key >> 32) - 1); }
+
+template <class House>
+bool WallOwner(int index, const House* player, std::span<House* const> houses) {
+  if (!player || houses.empty()) return false;
+  if (index == -1) return true;
+  if (index < 0 || index >= std::ssize(houses)) return false;
+  const auto* owner = houses[index];
+  return owner && owner->ArrayIndex == index && owner != player &&
+         !owner->IsObserver() && !player->IsAlliedWith(owner) &&
+         !owner->IsAlliedWith(player);
+}
+
+constexpr bool BreaksWall(bool wall, bool absolute, bool wood, bool wooden) {
+  return wall || absolute || (wood && wooden);
+}
+
+constexpr int WallHealth(unsigned char data) { return 15 - (data >> 4); }
+
+class WallIndex {
+ public:
+  static constexpr int kStripes = 32;
+  template <class Test>
+  void Refresh(int count, Test test) {
+    const bool seed = count != count_;
+    count_ = count;
+    for (int n = 0; n < (seed ? kStripes : 1); ++n) {
+      auto& keys = stripes_[next_];
+      keys.clear();
+      const int end = count * (next_ + 1) / kStripes;
+      for (int i = count * next_ / kStripes; i < end; ++i)
+        if (test(i)) keys.push_back(i);
+      next_ = (next_ + 1) % kStripes;
+    }
+  }
+  template <class Visit>
+  void Each(Visit visit) const {
+    for (const auto& keys : stripes_)
+      for (int key : keys) visit(key);
+  }
+ private:
+  int count_ = 0, next_ = 0;
+  std::array<std::vector<int>, kStripes> stripes_;
+};
+
 struct Candidate {
-  uint32_t id;
+  TargetKey id;
   Position position;
   bool assigned = false;
 };
 
 struct Job {
   int event_id = 0;
-  uint32_t target = 0;
+  TargetKey target = 0;
   int sent = 0, progress = 0, health = 0, next_scan = 0;
   int64_t closest = 0;
   bool accepted = false;
-  std::unordered_map<uint32_t, int> retry;
+  std::unordered_map<TargetKey, int> retry;
 
-  void Start(uint32_t id, int frame, int hp, int64_t distance);
+  void Start(TargetKey id, int frame, int hp, int64_t distance);
   void Release(int frame, bool failed);
   bool Stalled(int frame, int hp, int64_t distance);
 };
 
-// A different center for every unit. Prefer separate targets already within
-// reach, then the nearest more distant object. A range is never a search cap.
 template <class Accept>
 std::optional<size_t> Choose(const Job& job, int frame, Position center, int range,
                              std::span<const Candidate> objects, Accept accept) {
-  using Score = std::tuple<bool, bool, int64_t, uint32_t, size_t>;
+  using Score = std::tuple<bool, bool, int64_t, TargetKey, size_t>;
   std::vector<Score> scores;
   scores.reserve(objects.size());
   for (size_t i = 0; i < objects.size(); ++i) {
@@ -110,8 +158,6 @@ std::optional<size_t> Choose(const Job& job, int frame, Position center, int ran
   return {};
 }
 
-// The game can drain its outbound list between two UI ticks. A slot
-// crossed by the producer counts even when several events share a timestamp.
 struct Outgoing {
   std::array<int, 128> times{};
   int tail = -1;
@@ -126,9 +172,6 @@ struct Outgoing {
   }
 };
 
-// A single captured group. Source identifiers and progress survive ticks,
-// never live object pointers. Outgoing native commands cancel only the
-// issuing member. A selection change alone is not an order.
 struct Group {
   uint32_t epoch = 0, owner = 0;
   std::unordered_map<uint32_t, Job> units;
@@ -138,4 +181,4 @@ struct Group {
   }
 };
 
-}  // namespace yrtr::backend::features::clearing
+}

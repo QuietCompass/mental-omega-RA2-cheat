@@ -59,13 +59,10 @@ bool Placed(const BuildingClass* b) {
          ValidHouse(b->Owner);
 }
 
-// Do not retain the building, its owner or any foundation cell across frames.
 Identity Identify(const BuildingClass& b, uint32_t epoch, uint32_t player) {
   return {epoch, player, b.Owner->UniqueID, b.UniqueID, b.Type->UniqueID};
 }
 
-// Check the entire footprint, including tags on cells other than the one
-// under the cursor. Irregular foundations may have holes or a displaced origin.
 bool Footprint(const BuildingClass& b, Cell hit, std::vector<intent::Marker>* marks) {
   const int w = b.Type->GetFoundationWidth(), h = b.Type->GetFoundationHeight(false);
   const auto* view = TacticalClass::Instance.get();
@@ -141,9 +138,6 @@ bool Post(Cell at, Identity expected) {
   auto& out = EventClass::OutList.get();
   if (!sale::HasSpace(out.Count, out.Tail)) return false;
 
-  // Use the SDK's native single-object order for the verified computer house.
-  // The target overload is __thiscall with four stack arguments (ret 10h).
-  // Keep the engine's validation and execution intact. Never sell locally.
   const TargetClass target(b);
   const volatile int rtti = target.m_RTTI;
   const EventClass order(b->Owner->ArrayIndex, EventType::SELL, target.m_ID, rtti);
@@ -196,7 +190,7 @@ std::wstring Feedback(sale::Result result, sale::Local local, bool started) {
     default: return {};
   }
 }
-}  // namespace
+}
 
 std::wstring BuildingSale::Begin(uint32_t epoch, uint32_t original, bool reveal) {
   Cancel();
@@ -238,7 +232,6 @@ void BuildingSale::Poll(uint32_t epoch, uint32_t original) {
   for (auto it = tracking_.begin(); it != tracking_.end();) {
     auto& item = *it;
     auto& watch = item.watch;
-    // Leaving the local queue does not establish acceptance by the game.
     const auto receipt = watch.receipt;
     auto local = item.local;
     if (local != sale::Local::Left && receipt.Valid()) {
@@ -295,7 +288,6 @@ std::wstring BuildingSale::Tick(uint32_t epoch, uint32_t original, bool reveal,
       Cancel();
       return L"出售指令未能进入本机队列";
     }
-    // Post validated the slot. Keep only the timestamp and stable object IDs.
     sale::Receipt receipt{slot};
     if (receipt.Valid()) receipt.timestamp = out.Timings[slot];
     tracking_.push_back({{current.id, frame, receipt}, name});
@@ -318,4 +310,4 @@ std::wstring BuildingSale::Tick(uint32_t epoch, uint32_t original, bool reveal,
   hint_ = message;
   return message;
 }
-}  // namespace yrtr::backend::features
+}

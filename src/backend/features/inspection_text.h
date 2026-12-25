@@ -17,4 +17,4 @@ std::string InspectionName(const yrpp::TechnoTypeClass* type);
 std::string InspectionOwner(const yrpp::HouseClass* house);
 std::string InspectionKind(yrpp::AbstractType type);
 
-}  // namespace yrtr::backend::features
+}

@@ -64,8 +64,6 @@ struct Hit {
   bool operator==(const Hit&) const = default;
 };
 
-// Dimensions are physical game pixels. Both the GDI mapping and the pointer
-// transform use the same logical rectangle. A 16-bit DIB needs an even width.
 struct OverlayLayout {
   int width = kPanelWidth, height = kPanelHeight;
   bool operator==(const OverlayLayout&) const = default;
@@ -102,7 +100,6 @@ struct OverlayLayout {
     if (tab == 2) return 9;
     if (tab == 0) {
       const int cols = Columns(tab);
-      // Keep all 34 options on the default two-column panel.
       return std::min((kHomeOptions + cols - 1) / cols, space / (cols == 2 ? 23 : 25));
     }
     return std::max(1, space / 28);
@@ -302,4 +299,4 @@ struct OverlayFrame {
   }
 };
 
-}  // namespace yrtr::backend::features
+}

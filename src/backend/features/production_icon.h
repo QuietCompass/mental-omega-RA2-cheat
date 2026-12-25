@@ -14,7 +14,6 @@ class TechnoTypeClass;
 
 namespace yrtr::backend::features::cameo {
 
-// Owned RGB565 thumbnail. No game pointers survive the sampling pass.
 struct Icon {
   static constexpr int width = 30, height = 24;
   std::array<uint16_t, width * height> pixels{};
@@ -34,4 +33,4 @@ class Cache {
   bool tried_art_ = false;
 };
 
-}  // namespace yrtr::backend::features::cameo
+}

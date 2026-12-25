@@ -21,8 +21,6 @@ constexpr Role Classify(Traits t) noexcept {
   return t.disguised ? Role::Other : Role::None;
 }
 
-// Created once by the overlay canvas, before the tactical surface is locked.
-// These are owned RGB565 pixels. No game objects are retained by the painter.
 struct Label {
   static constexpr int width = 50, height = 26;
   std::array<uint16_t, width * height> pixels{};
@@ -56,4 +54,4 @@ class Badges {
   std::vector<Badge> items_;
 };
 
-}  // namespace yrtr::backend::features::disguise
+}

@@ -27,8 +27,6 @@
 
 namespace yrtr::backend::hook {
 
-// Narrow interface consumed by the WebSocket server. Tests can substitute it
-// without constructing game-memory features.
 class ITrainer {
  public:
   virtual ~ITrainer() = default;
@@ -40,12 +38,9 @@ class ITrainer {
   virtual void OnRecallEnemyAircraftEvent() = 0;
   virtual InspectionReply Inspect(const InspectionRequest& request) = 0;
   virtual TechActionResult OnTechAction(const TechAction& request) = 0;
-  // Panel command. A stale session returns -1, otherwise the distinct count.
   virtual int OnClearManualTech(uint32_t epoch) = 0;
 };
 
-// Coordinates public feature state. Game-specific implementation details live
-// under backend/features; this class only routes events and publishes changes.
 class Trainer final : public ITrainer {
  public:
   explicit Trainer(Config* config);
@@ -84,8 +79,6 @@ class Trainer final : public ITrainer {
   std::function<void(State)> on_state_updated_;
   bool state_dirty_ = true;
 
-  // Declaration order is intentional: MemoryAPI must outlive every feature
-  // because its destructor restores any remaining patches.
   std::unique_ptr<MemoryAPI> memory_;
   features::AircraftRecall aircraft_recall_;
   features::AutoRetreat auto_retreat_;
@@ -107,4 +100,4 @@ class Trainer final : public ITrainer {
   DISALLOW_COPY_AND_ASSIGN(Trainer);
 };
 
-}  // namespace yrtr::backend::hook
+}

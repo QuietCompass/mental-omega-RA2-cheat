@@ -143,7 +143,7 @@ void CheckGroup() {
   }
   std::cout << "[OK] " << total << " reserved retreats at eight headings and three ranges.\n";
 }
-}  // namespace
+}
 
 int main() {
   CheckTrip();

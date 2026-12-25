@@ -1,7 +1,7 @@
 #include "backend/hook/game_loop.h"
 
 #include "base/windows_shit.h"
-#define EAT_SHIT_FIRST  // prevent linter move windows shit down
+#define EAT_SHIT_FIRST
 #include "base/macro.h"
 __YRTR_BEGIN_THIRD_PARTY_HEADERS
 #include "GameOptionsClass.h"
@@ -35,12 +35,8 @@ static void ReclaimResource() {
   trainer.reset();
 }
 
-// int __thiscall CreateWindow_777C30(HINSTANCE hInstance, int xRight, int
-// yBottom)
 static void Init(HINSTANCE hInstance) {
-  // Setup thread id.
   SetupGameLoopThreadOnce();
-  // Load configurations.
   char exe_path[MAX_PATH] = {0};
   DWORD nSize = GetModuleFileNameA(hInstance, exe_path, _countof(exe_path));
   if (nSize == 0) {
@@ -49,7 +45,6 @@ static void Init(HINSTANCE hInstance) {
     LOG_F(FATAL, "Failed to get module file name, err=[{}]{}", err, message);
     UNREACHABLE();
   }
-  // Search configuration file at the same directory with the dll.
   CHECK(Config::Load(fs::canonical(fs::path(exe_path)).parent_path()));
   trainer = std::make_unique<Trainer>(Config::instance());
   if (Config::instance()->desktop_bridge()) {
@@ -61,7 +56,6 @@ static void Init(HINSTANCE hInstance) {
 
 static void Update() {
   std::call_once(init_once, [&]() {
-    // https://devblogs.microsoft.com/oldnewthing/20040614-00/?p=38903
     HINSTANCE hInstance = reinterpret_cast<HINSTANCE>(kImageBase);
     Init(hInstance);
   });
@@ -119,7 +113,7 @@ static void WINAPI InjectPostMessageA(HWND hWnd, UINT Msg, WPARAM wParam,
   }
   PostMessageA(hWnd, Msg, wParam, lParam);
 }
-}  // namespace
+}
 
 void ReclaimResourceOnce() {
   static std::once_flag destroy_flag;
@@ -137,6 +131,6 @@ void HookExitGame() {
       kHpExitGame.address, reinterpret_cast<void*>(InjectPostMessageA));
 }
 
-}  // namespace hook
-}  // namespace backend
-}  // namespace yrtr
+}
+}
+}

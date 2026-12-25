@@ -21,7 +21,7 @@ struct Gun {
   int minimum, range;
   double gravity;
   bool lobber;
-  int barrel = 0;  // For a rotating axial mount, muzzle stores the pivot.
+  int barrel = 0;
 };
 struct Impact { Coord at; int frames; };
 
@@ -47,8 +47,6 @@ inline bool Reachable(const Gun& gun, Coord aim) noexcept {
          d >= minimum * minimum && d <= double(gun.range) * gun.range;
 }
 
-// Keep measured muzzle height and hull offset. Aim the barrel at each
-// candidate cell, even while the turret is still turning.
 inline Coord Origin(const Gun& gun, Coord aim) noexcept {
   auto p = gun.muzzle;
   if (gun.barrel > 0 && Valid(gun.center) && Valid(p) && Valid(aim)) {
@@ -61,9 +59,6 @@ inline Coord Origin(const Gun& gun, Coord aim) noexcept {
   return p;
 }
 
-// The original arcing branch derives speed from planar distance and gravity.
-// Preserve its uphill 45-degree branch: solving a perfect arc here would
-// erase exactly the miss that this display is intended to predict.
 inline std::optional<Velocity> Launch(const Gun& gun, Coord aim) noexcept {
   const double g = gun.gravity;
   if (!Reachable(gun, aim) || !(g > 0 && g <= 1024)) return {};
@@ -83,7 +78,6 @@ inline std::optional<Velocity> Launch(const Gun& gun, Coord aim) noexcept {
     if (delta < 0) return {};
     angle = std::atan((v2 + (gun.lobber ? 1 : -1)*std::sqrt(delta)) / (g*d));
   }
-  // YR stores the firing angle as a 16-bit direction before resolving XYZ.
   constexpr double unit = -9.587672516830327e-5;
   angle = (int((angle - 1.5707963267948966) / unit) - 16383) * unit;
   const double k = v * std::cos(angle) / distance;
@@ -92,8 +86,6 @@ inline std::optional<Velocity> Launch(const Gun& gun, Coord aim) noexcept {
 
 struct NoTrace { void operator()(Coord) const noexcept {} };
 
-// Sample the map at each integration step. Going under a bridge must not
-// collide with its deck. Missing terrain or invalid motion yields no marker.
 template<class Terrain, class Trace = NoTrace>
 std::optional<Impact> Predict(Coord p, Velocity v, double gravity,
                               Terrain& terrain, Trace trace = {}) {
@@ -118,8 +110,6 @@ std::optional<Impact> Predict(Coord p, Velocity v, double gravity,
   return {};
 }
 
-// Score a single force-fire cell for the whole group. A different level at
-// the same XY (e.g. under a bridge) is not a hit on the requested surface.
 inline double Error(Coord a, Coord target) noexcept {
   const double z = double(a.z) - target.z;
   return Distance2(a, target) + z*z;
@@ -133,8 +123,6 @@ Coord Recommend(std::span<const Gun> guns, Coord target, double original,
   if (guns.empty() || !Valid(target) || !std::isfinite(original)) return target;
   Coord best = target;
   double score = original;
-  // Start close to the cursor so ties prefer a small correction. A candidate
-  // must remain in range for every gun that supplied a prediction.
   for (int radius = 1; radius <= 4 && score > guns.size()*16.*16.; ++radius) {
     for (int y = -radius; y <= radius; ++y) {
       for (int x = -radius; x <= radius; ++x) {
@@ -154,9 +142,8 @@ Coord Recommend(std::span<const Gun> guns, Coord target, double original,
       }
     }
   }
-  // Do not suggest a new click for a sub-pixel difference in mean error.
   return std::sqrt(original / guns.size()) - std::sqrt(score / guns.size()) >= 12
       ? best : target;
 }
 
-}  // namespace yrtr::backend::features::arc
+}

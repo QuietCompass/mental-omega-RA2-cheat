@@ -49,7 +49,7 @@ class MemoryAPI {
  private:
   static std::unique_ptr<MemoryAPI> inst_;
   std::unique_ptr<HandleGuard> handle_;
-  absl::flat_hash_map<uint32_t /*addr*/, absl::InlinedVector<uint8_t, 10>>
+  absl::flat_hash_map<uint32_t, absl::InlinedVector<uint8_t, 10>>
       hooks_;
 
   bool CheckHandle() const;
@@ -60,6 +60,6 @@ class MemoryAPI {
   DISALLOW_COPY_AND_ASSIGN(MemoryAPI);
 };
 
-}  // namespace hook
-}  // namespace backend
-}  // namespace yrtr
+}
+}
+}

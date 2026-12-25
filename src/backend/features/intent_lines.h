@@ -61,9 +61,6 @@ constexpr bool Eligible(Traits unit) {
                         unit.range > kLongRange);
 }
 
-// The displayed range belongs to a usable weapon, not to the type as a
-// whole. Healing uses negative damage. Launchers and hostile control effects
-// can be real attacks even when the firing slot does no direct damage.
 struct WeaponUse {
   int range = 0, damage = 0;
   bool disabled = false, camera = false, utility = false;
@@ -96,8 +93,6 @@ struct AttackSlots {
   }
 };
 
-// Values from a single live slot. Never combine an anti-air slot's range
-// with another slot's ground effects, or an elite variant with a veteran.
 struct SiegeSlot {
   int range = 0;
   bool ground_attack = false;
@@ -112,8 +107,6 @@ struct SiegeSlot {
   bool extra_stage = false;
 };
 
-// The three values are sums over three standard armor classes per group,
-// normalized to a base of 100. A general-purpose gun is not a siege role.
 constexpr bool StructureFocused(int64_t buildings, int64_t infantry,
                                 int64_t vehicles) noexcept {
   return buildings >= 150 && 4 * buildings > 5 * std::max(infantry, vehicles);
@@ -124,23 +117,16 @@ constexpr bool SiegeSlotMatches(SiegeSlot slot, bool deploy_to_fire,
   if (!slot.ground_attack || slot.range <= 0) return false;
   if (slot.missile_spawn || deploy_to_fire || (deployed && slot.range > kLongRange))
     return true;
-  // Exclude contact demolition from the indirect-fire / armor heuristics.
   if (slot.range <= 2 * kCell) return false;
   if (structure_focused) return true;
-  // A grenade arc or a tank's splash by itself is insufficient. A large
-  // dead zone is useful evidence for either indirect fire or a barrage.
   const bool stand_off = slot.minimum >= 2 * kCell;
   if (stand_off && slot.area && slot.walls && slot.salvo) return true;
   if (!slot.indirect) return false;
   if (slot.minimum > 0 && (slot.high_arc || slot.destroys_walls || stand_off))
     return slot.area || slot.walls;
-  // A secondary support shot can have no dead zone. Do not classify a
-  // staged tank by the high-arc visual of a later burst alone.
   return slot.high_arc && slot.area && slot.walls && !slot.extra_stage;
 }
 
-// A fixed route must reach an explicit unload action before any branching,
-// targeting or other change of orders. Never infer the beach from the spawn.
 template <class Action>
 constexpr int LandingWaypoint(std::span<const Action> route) noexcept {
   int last = -1;
@@ -169,7 +155,6 @@ constexpr disguise::Role Raid(bool mobile, bool air, bool naval, bool cargo,
   return disguise::Role::None;
 }
 
-// World pixel positions, independent of camera and of game object lifetimes.
 void Append(std::vector<Line>& lines, Point from, const Point* attack,
             const Point* move);
 void Paint(std::span<uint16_t> surface, int stride, View bounds, Point camera,
@@ -180,7 +165,7 @@ void Paint(std::span<uint16_t> surface, int stride, View bounds, Point camera,
            std::span<const disguise::Badge> alerts = {},
            std::span<const arc::Mark> shells = {}) noexcept;
 
-}  // namespace intent
+}
 
 class IntentLines {
  public:
@@ -204,4 +189,4 @@ class IntentLines {
   int last_frame_ = -1, fps_ = 0;
 };
 
-}  // namespace yrtr::backend::features
+}

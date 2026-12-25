@@ -32,11 +32,11 @@ bool Hazard(std::string_view s) {
   return false;
 }
 
-bool Reserved(std::string_view s) {
+bool Reserved(std::string_view s, bool allow_wall = false) {
   return s.find("do not use") != s.npos || s.find("control panel") != s.npos ||
          Word(s, "marker") || Word(s, "spawn") || Word(s, "spawner") ||
          Word(s, "bridge") || Word(s, "tunnel") || Word(s, "staircase") ||
-         Word(s, "wall") || Word(s, "gate") || Word(s, "ore");
+         (!allow_wall && Word(s, "wall")) || Word(s, "gate") || Word(s, "ore");
 }
 
 bool Residential(const Structure& t, std::string_view s) {
@@ -49,31 +49,45 @@ bool Residential(const Structure& t, std::string_view s) {
     if (Word(s, word)) return true;
   return false;
 }
-}  // namespace
+}
+
+bool WallType(std::string_view name, bool native_wall) {
+  auto s = Lower(name);
+  if (Hazard(s) || Reserved(s, true) || Word(s, "pipe") || Word(s, "pipeline") ||
+      Word(s, "rock") || Word(s, "rocks") || Word(s, "tower") ||
+      Word(s, "bunker") || Word(s, "post") || Word(s, "street")) return false;
+  if (native_wall) return true;
+  while (!s.empty() && s.back() == ' ') s.pop_back();
+  for (auto suffix : {" corner", " north", " south", " east", " west", " ns",
+                      " ew", " ne", " nw", " se", " sw", " segment", " section"}) {
+    if (!s.ends_with(suffix)) continue;
+    s.resize(s.size() - std::string_view(suffix).size());
+    break;
+  }
+  for (auto noun : {"wall", "walls", "fence", "sandbag", "sandbags", "barbed wire"})
+    if (s.ends_with(noun) && (s.size() == std::string_view(noun).size() ||
+        s[s.size() - std::string_view(noun).size() - 1] == ' ')) return true;
+  return false;
+}
 
 bool Scenery(Terrain t) {
   if (t.water || t.ore || t.vein) return false;
-  // In MO the same terrain class represents trees, signs, poles and lights.
-  // Selectable and flammability do not describe whether it can take damage.
   const auto s = Lower(t.name);
   return !Hazard(s) && !Reserved(s) && !Word(s, "tiberium") && !Word(s, "veinhole");
 }
 
 bool Building(Structure t) {
-  // An empty garrison is still a usable building. This check must precede
-  // every residential, scenery and map-specific name match.
-  if (t.garrisonable || t.explosive || t.capturable || t.bridge || t.facility ||
-      !t.insignificant ||
-      (t.level >= 0 && t.level != 11)) return false;
+  if (t.garrisonable || t.explosive || t.capturable || t.bridge || t.facility) return false;
+  if (t.wall) return WallType(t.name, true);
+  if (!t.insignificant) return false;
+  if (t.nominal && !t.base && WallType(t.name, false)) return true;
+  if (t.level >= 0 && t.level != 11) return false;
   const auto s = Lower(t.name);
   if (Hazard(s) || Reserved(s) || s.starts_with("house of ") ||
       Word(s, "military") || Word(s, "temple") || Word(s, "tech") ||
       Word(s, "bunker") || Word(s, "fortress")) return false;
   if (Residential(t, s)) return true;
-  // Map props can have an HP bar just like a landmark. Use passive scenery
-  // flags for unnamed props, and positive material names for selectable ones.
   if (t.base) return false;
-  // Lighthouse Pier is a separate shoreline structure.
   if (Word(s, "lighthouse") || s == "light house" || s.ends_with(" light house"))
     return !Word(s, "pier");
   if (!t.selectable && t.level < 0) return true;
@@ -91,15 +105,13 @@ bool Building(Structure t) {
 }
 
 bool CivilianVehicle(Vehicle t) {
-  // Neutral house alone also matches stranded military units and scripted
-  // spawners. Civilian traffic in MO is free and outside the build tree.
   if (!t.insignificant || t.cost != 0 || (t.level >= 0 && t.level != 11) ||
       !t.ground || t.armed || t.special || t.explosive) return false;
   const auto s = Lower(t.name);
   return !Hazard(s) && !Reserved(s) && !Word(s, "plane");
 }
 
-void Job::Start(uint32_t id, int frame, int hp, int64_t distance) {
+void Job::Start(TargetKey id, int frame, int hp, int64_t distance) {
   target = id;
   sent = progress = frame;
   health = hp;
@@ -127,4 +139,4 @@ void Group::TakeOver(int event_id) {
     return item.second.event_id == event_id;
   });
 }
-}  // namespace yrtr::backend::features::clearing
+}

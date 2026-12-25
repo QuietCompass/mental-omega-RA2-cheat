@@ -11,7 +11,6 @@ struct Identity {
   }
 };
 
-// An observer or a computer does not count as a competing human house.
 constexpr bool CooperativePeer(bool human, bool observer, bool valid,
                                bool allied, bool reverse_allied) {
   return !human || observer || (valid && allied && reverse_allied);
@@ -40,8 +39,6 @@ constexpr Reason Check(const Target& t) {
   return Reason::Allowed;
 }
 
-// A click is bound to a previously shown identity, not to a screen pixel.
-// Never retry a refused order or substitute a new object under the cursor.
 class Click {
  public:
   void Show(const Target& current) {
@@ -69,8 +66,6 @@ class Click {
   bool pressed_ = false, pending_ = false;
 };
 
-// A slot can wrap before the next sample. Only report the original local
-// entry while its index and enqueue timestamp still agree with the live ring.
 enum class Local { Unknown, Pending, Left };
 struct Receipt {
   int slot = -1, timestamp = 0;
@@ -114,4 +109,4 @@ struct Watch {
     return first ? Result::Queued : Result::Waiting;
   }
 };
-}  // namespace yrtr::backend::features::sale
+}

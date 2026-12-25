@@ -94,7 +94,7 @@ export const FEATURES = Object.freeze([
     id: 46,
     protocolLabel: 'AutoClear',
     name: '自动清场',
-    description: '持续清理布景、不可驻军的中立民房与灯塔及中立民用空车，跳过可驻军建筑和爆炸物，手动下令的单位退出',
+    description: '持续清理布景、中立民房与灯塔、中立民用空车以及无主、中立和敌方围墙，保留可驻军建筑、爆炸物和友军围墙，手动下令的单位退出',
     defaultValue: false,
   },
   {

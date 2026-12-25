@@ -47,7 +47,6 @@ void Filter() {
          bool(mask & 64)};
     Require(Building(b) == !mask, "capture/bridge/tech flags");
   }
-  // The same class name may get a different occupation rule on a new map.
   for (auto name : {"Building NY D", "Office Chicago", "Hut Large", "Water Tower",
                     "Container", "Alcatraz Lighthouse", "Lighthouse Large", ""}) {
     b = {name, true, true, true, -1};
@@ -84,7 +83,7 @@ void Filter() {
   for (auto name : {"Barrels Rack", "Fuel Tank", "Tech Concrete Fortress", "Oil Derrick",
                     "Mine Bridge", "Tunnel Hub", "Cryo Tank", "Ore Silo",
                     "Ceasefire Spawn (Do Not Use)", "Signal Jammer (Do Not Use)",
-                    "Control Panel B", "Staircase North", "Reinforced Wall",
+                    "Control Panel B", "Staircase North", "Reinforced Wall Tower",
                     "Barrel Red", "Barrels Orange"}) {
     b = {name, true, true, false, -1};
     b.selectable = false;
@@ -138,7 +137,7 @@ void Orders() {
   auto record = [&](int i) { seen.push_back(i); };
   out.Read(126, ticks, true, record);
   ticks[126] = ticks[127] = 9;
-  out.Read(0, ticks, true, record);  // two orders posted by this group
+  out.Read(0, ticks, true, record);
   out.Read(0, ticks, false, record);
   Require(seen.empty(), "own orders and unchanged selection");
   ticks[0] = 10;
@@ -176,6 +175,95 @@ void Progress() {
   std::cout << "[OK] Captured group, independent interruption, progress and stalling.\n";
 }
 
+void Walls() {
+  for (auto name : {"Generic Concrete Wall", "Generic Sandbags", "Generic Barbed Wire",
+                    "Epsilon Citadel Wall", "Soviet Fortress Wall", "Custom", ""}) {
+    Require(WallType(name, true), "runtime Wall=yes");
+    Structure wall{name, false, false, false, 2};
+    wall.wall = true;
+    Require(Building(wall), "buildable wall, no tech-level filter");
+    wall.garrisonable = true;
+    Require(!Building(wall), "garrison overrides wall");
+  }
+  for (auto name : {"Japanese Wall", "Reinforced Wall", "Reinforced Wall NS",
+                    "Custom_Wall-Corner", "Kremlin Wall North", "Generic Brick Fence"}) {
+    Structure section{name, true, true, false, 11};
+    Require(Building(section), "passive wall building");
+    section.level = 0;
+    Require(Building(section), "directional wall without explicit tech level");
+    section.base = true;
+    Require(!Building(section), "functional building");
+    section.base = false;
+    section.explosive = true;
+    Require(!Building(section), "explosive wall");
+    section.explosive = false;
+    section.garrisonable = true;
+    Require(!Building(section), "occupiable wall section");
+  }
+  for (auto name : {"Generic Oil Pipe", "Destructible Rocks Base", "Bridge Wall",
+                    "Wall Tower", "Tunnel Wall Fill", "Gate", "Explosive Fence",
+                    "Wall Street Office A", "Kremlin Wall Clock Tower"})
+    Require(!WallType(name, true) && !WallType(name, false), "protected wall-like object");
+  Require(!WallType("Firewall", false) && !WallType("Great Wall Museum", false) &&
+          !WallType("Fence12 DEMO HACK", false), "wall substring alone");
+  struct House {
+    int ArrayIndex;
+    unsigned allies = 0;
+    bool observer = false;
+    bool IsObserver() const { return observer; }
+    bool IsAlliedWith(const House* h) const { return (allies & (1u << h->ArrayIndex)) != 0; }
+  } me{0}, ally{1}, enemy{2}, neutral{3}, spectator{4, 0, true};
+  House* table[]{&me, &ally, &enemy, &neutral, &spectator, nullptr};
+  auto can = [&](int index) { return WallOwner(index, &me, std::span<House* const>(table)); };
+  me.allies = 1u << 1;
+  Require(can(-1) && can(2) && can(3), "unowned, hostile and neutral wall");
+  Require(!can(-2) && !can(0) && !can(1) && !can(4) && !can(5) && !can(6),
+          "invalid, own, allied, observer and stale wall");
+  enemy.allies = 1;
+  Require(!can(2), "new alliance cancels wall target");
+  table[2] = &neutral;
+  Require(!can(2), "stale owner slot");
+  for (int bits = 0; bits < 16; ++bits)
+    Require(BreaksWall(bits & 1, bits & 2, bits & 4, bits & 8) ==
+            ((bits & 3) != 0 || (bits & 12) == 12), "wall/absolute/wood warhead");
+  Job job;
+  constexpr int key = 512 * 511 + 511;
+  const auto id = WallKey(key, 0);
+  Require(IsCellWall(WallKey(0, 0)) && !IsCellWall(0xFFFFFFFFu) &&
+          WallOverlay(id) == 0 && WallCell(id) == key &&
+          WallOverlay(WallKey(key, 65535)) == 65535, "separate wall and object IDs");
+  job.Start(id, 0, WallHealth(0x0F), 100);
+  Require(!job.Stalled(299, WallHealth(0x10), 100) &&
+          job.Stalled(599, WallHealth(0x1F), 100), "wall damage vs connection bits");
+  job.Release(600, true);
+  Require(job.retry.contains(id) && !job.retry.contains(key) &&
+          !job.retry.contains(WallKey(key, 1)), "different overlay at same cell");
+  Group group;
+  group.units[1].event_id = 5;
+  group.units[1].Start(id, 0, 1, 0);
+  group.TakeOver(5);
+  Require(group.units.empty(), "manual takeover during wall attack");
+
+  WallIndex index;
+  int reads = 0, wanted = 0;
+  auto read = [&](int n) { ++reads; return n == wanted || n == key; };
+  index.Refresh(key + 1, read);
+  Require(reads == key + 1, "initial map scan");
+  wanted = 128376;
+  for (int n = 0; n < WallIndex::kStripes; ++n) {
+    reads = 0;
+    index.Refresh(key + 1, read);
+    Require(reads == 8192, "bounded incremental update");
+  }
+  std::vector<int> hits;
+  index.Each([&](int n) { hits.push_back(n); });
+  Require(hits == std::vector<int>{wanted, key}, "new and removed wall, no duplicate");
+  index.Refresh(0, read);
+  index.Each([](int) { Require(false, "map change clears index"); });
+  std::cout << "[OK] Walls: passive and native, owner and alliance, weapons, "
+               "replacement, damage, takeover, 8192 cells per refresh.\n";
+}
+
 void Route() {
   Job job;
   std::array<Candidate, 4> group{{
@@ -202,12 +290,13 @@ void Route() {
   }
   std::cout << "[OK] 512 distances, nearest-first, sharing, remote progression and retry.\n";
 }
-}  // namespace
+}
 
 int main() {
   Filter();
   Effects();
   Orders();
   Progress();
+  Walls();
   Route();
 }

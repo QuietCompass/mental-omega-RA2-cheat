@@ -13,17 +13,13 @@ namespace yrtr::backend::features {
 
 namespace hidden {
 
-// Runtime art decides the drawing path. A SHP body has a second visual
-// check after UnitClass::DrawIt. Voxel units keep their existing renderer.
 template<class Visual>
 bool SupplementUnitShape(bool carried, bool warping, bool voxel, Visual hidden) {
   return !carried && !warping && !voxel && hidden();
 }
 
-}  // namespace hidden
+}
 
-// One panel control owns the complete display and mouse transaction. Preview events
-// carry values only and never become a game selection.
 class HiddenUnitDisplay {
  public:
   explicit HiddenUnitDisplay(hook::MemoryAPI* memory);
@@ -52,14 +48,12 @@ class HiddenUnitDisplay {
   }
   void Previewing(bool active) { preview_ = active && epoch_; }
 
+  bool ProxyControl() const { return proxy_control_; }
   void SetProxyControl(bool active) {
     proxy_control_ = active;
     move_samples_ = 0;
   }
 
-  // The original game had no secondary hidden-object hit test on release.
-  // Keep an already resolved empty-cell move intact while proxy control is
-  // active. Never turn a different cursor action into a move.
   template <class Forward>
   bool ForwardNativeMove(bool move, bool empty_cell, bool selected, Forward forward) {
     if (!proxy_control_ || !epoch_ || !move || !empty_cell || !selected ||
@@ -85,4 +79,4 @@ class HiddenUnitDisplay {
   std::optional<hidden::Click> pending_;
 };
 
-}  // namespace yrtr::backend::features
+}

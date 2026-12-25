@@ -18,7 +18,6 @@ pub fn register_window_shortcuts(app: &tauri::App) -> [bool; 2] {
                     return;
                 };
                 let result = if key == Code::KeyU {
-                    // Reading a selection must not take focus away from the game.
                     window.emit("capture-selection", ())
                 } else if window.is_focused().unwrap_or(false) {
                     window.minimize()

@@ -17,6 +17,7 @@ __YRTR_BEGIN_THIRD_PARTY_HEADERS
 #include "TechnoClass.h"
 #include "Unsorted.h"
 __YRTR_END_THIRD_PARTY_HEADERS
+#include "backend/features/proxy_input.h"
 #include "backend/hook/hook_point.h"
 #include "base/logging.h"
 
@@ -44,9 +45,6 @@ bool LiveUnit(const TechnoClass* unit) {
          !unit->InLimbo && !unit->IsSinking && !unit->IsCrashing;
 }
 
-// LeftMouseButtonDown stores a viewport-relative press at +11D4/+11D8
-// and arms +11D0. LeftMouseButtonUp clears it, including on Action::None.
-// Native band selection and modal tools must see their original release.
 static_assert(offsetof(DisplayClass, DraggingRectangle) == 0x11CF);
 static_assert(offsetof(DisplayClass, unknown_11D4) == 0x11D4);
 static_assert(offsetof(DisplayClass, CurrentSWTypeIndex) == 0x11B8);
@@ -85,7 +83,6 @@ Click PickAt(const DisplayClass& d, const ObjectClass* native) {
   int closest = 1025;
   bool tied = false;
   for (const auto* unit : units) {
-    // A visible object under the cursor always has priority.
     if (!unit || (native && native != unit) ||
         unit->CloakState != yrpp::CloakState::Cloaked || !LiveUnit(unit) ||
         unit->Owner == player || !valid_house(unit->Owner) ||
@@ -128,15 +125,10 @@ Click PickAt(const DisplayClass& d, const ObjectClass* native) {
            owner->UniqueID, player->UniqueID}, pos.X, pos.Y};
 }
 
-// MouseOverCell reads KeyForceFire1 and calls __thiscall IsKeyPressed(key).
-// The unused EDX argument preserves the original ECX and ret 4 ABI.
 bool __fastcall ForceKey(const yrpp::InputManagerClass* input, void*, int key) {
   return ForceCell::current || input->IsKeyPressed(key);
 }
 
-// The group dispatch resolves MouseOverCell again for each member, then
-// calls vtable +140h (__thiscall, ret 10h). Never turn a rejected attack into
-// a move, deploy, or another action for an unarmed member of a mixed group.
 bool __fastcall CellAction(ObjectClass* source, void*, Action action,
                            CellStruct* pos, CellStruct* alternate, bool flag) {
   auto* scope = ForceCell::current;
@@ -153,9 +145,6 @@ bool __fastcall CellAction(ObjectClass* source, void*, Action action,
   return accepted;
 }
 
-// The tactical WM_LBUTTONUP caller has five stack arguments and ECX=this.
-// Forward once to the verified original (ret 14h), including its UI cleanup
-// on inspect/rejection. The object argument is null for every converted click.
 void __fastcall Release(DisplayClass* display, void*, const CoordStruct* world,
                         const CellStruct* cell, ObjectClass* object,
                         Action original, DWORD extra) {
@@ -164,9 +153,6 @@ void __fastcall Release(DisplayClass* display, void*, const CoordStruct* world,
   const auto release = reinterpret_cast<Native>(hook::kNativeLeftRelease);
   if (ForceCell::current || !display || !PlainClick(*display))
     return release(display, world, cell, object, original, extra);
-  // Forward the unmodified native release before looking for a nearby
-  // cloaked sprite. Its screen hit box can overlap a valid ground move.
-  // Observe only local queue activity, which is not a multiplayer receipt.
   if (listener->ForwardNativeMove(original == Action::Move, cell && !object,
           !Live(ObjectClass::CurrentObjects.get()).empty(), [&](bool sample) {
             if (!sample) return release(display, world, cell, object, original, extra);
@@ -177,6 +163,11 @@ void __fastcall Release(DisplayClass* display, void*, const CoordStruct* world,
             LOG_F(INFO, "Proxy move: native release, selected={} local queue changed={}",
                   selected, out.Tail != tail || out.Count != count);
           })) return;
+  if (proxy::PreserveCommand(listener->ProxyControl(),
+          !Live(ObjectClass::CurrentObjects.get()).empty(), original)) {
+    listener->Publish({});
+    return release(display, world, cell, object, original, extra);
+  }
   auto click = PickAt(*display, object);
   if (click.result == Result::Native) {
     listener->Publish(click);
@@ -193,8 +184,6 @@ void __fastcall Release(DisplayClass* display, void*, const CoordStruct* world,
       if (dest && dest->MapCoords.X == pos.X && dest->MapCoords.Y == pos.Y) {
         const auto center = dest->GetCoordsWithBridge();
         ForceCell scope({click.x, click.y});
-        // Ask the real selection for its ground action. Disallow a fallback
-        // move if the engine rejects force fire (including actual shroud).
         const auto selected = Live(ObjectClass::CurrentObjects.get());
         const bool accepts = std::ranges::any_of(selected, [&](const auto* src) {
           return src->MouseOverCell(&pos, false, false) == Action::Attack;
@@ -212,7 +201,7 @@ void __fastcall Release(DisplayClass* display, void*, const CoordStruct* world,
   release(display, world, cell, nullptr, Action::None, extra);
 }
 
-}  // namespace
+}
 
 HiddenUnitDisplay::Handlers HiddenUnitDisplay::ClickHandlers() {
   return {ForceKey, CellAction, Release};
@@ -223,4 +212,4 @@ void HiddenUnitDisplay::BindListener(bool active) {
   else if (listener == this) listener = nullptr;
 }
 
-}  // namespace yrtr::backend::features
+}

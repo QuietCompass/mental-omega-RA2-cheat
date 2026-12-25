@@ -97,8 +97,6 @@ void TestMixedRanks() {
   Verify(keep, 1, 0);
   Check(keep.orders[0].unit == 1, "rear must not demote the front vehicle");
 
-  // Compare with every possible front-row assignment for three units.
-  // The first priority is coverage, then vehicles, then durable infantry.
   for (int groups = 0; groups < 27; ++groups) {
     map.ranks = {static_cast<Rank>(groups % 3), static_cast<Rank>(groups / 3 % 3),
                  static_cast<Rank>(groups / 9)};
@@ -124,8 +122,6 @@ void TestMixedRanks() {
 }
 
 void TestDiagonalGaps() {
-  // The two screen-space cases are diamonds touching top-to-bottom and
-  // left-to-right. Reflect the beach to test both possible inland sides.
   for (int flip = 0; flip < 4; ++flip) {
     auto point = [flip](int x, int y) -> Cell {
       return {flip & 1 ? 16 - x : x, flip & 2 ? 16 - y : y};
@@ -182,9 +178,6 @@ void TestClosedShore() {
 }
 
 void TestLandingPockets() {
-  // Same stepped shoreline as the in-game preview fixture. The one-cell
-  // point at (10,11) touches the water on three sides. A shortest route
-  // between dry cells skips it even if more than enough units are available.
   constexpr int edge[]{10, 11, 12, 12, 12, 11, 10, 11, 12, 13, 14, 15, 15, 16};
   for (int orientation = 0; orientation < 8; ++orientation) {
     auto point = [orientation](int x, int y) -> Cell {
@@ -231,7 +224,7 @@ void TestLandingPockets() {
     Verify(occupied, static_cast<int>(expected.size()) - 1, 4);
   }
 }
-}  // namespace
+}
 
 int main() {
   TestLandingPockets();
@@ -315,7 +308,6 @@ int main() {
   }
   Verify(Arrange(bend, vehicles, {0, 5}, Cell{4, 9}), 9, 0);
 
-  // Exhaustive two-row priority on a small beach, including full occupation.
   for (int mask = 0; mask < 256; ++mask) {
     Map small;
     small.Shore(0, 3);

@@ -85,9 +85,6 @@ Selection ReadSelection(uint32_t house, Formation mode) {
   if (selected.empty()) return result;
   std::unordered_set<const yrpp::ObjectClass*> wanted(selected.begin(), selected.end());
   result.player = player;
-  // Iterate live object tables, never dereference a stale selection entry.
-  // Keep the original vehicle eligibility and use the infantry's own type
-  // for both movement and the crushability it retains while moving.
   const auto gather = [&]<class Object, class Type>(
                           std::span<Object* const> objects,
                           std::span<Type* const> types) {
@@ -136,8 +133,6 @@ struct LiveBoard final : coast::Board {
     const auto kind = c->LandType == yrpp::LandType::Water ? Surface::Water :
                       c->LandType == yrpp::LandType::Beach ? Surface::Beach :
                                                              Surface::Land;
-    // Test the merged terrain and overlays as an amphibious approach. A
-    // parked vehicle does not change whether this is a landing contour.
     const bool open = c->IsClearToMove(SpeedType::Amphibious, true, true, -1,
                                        MovementZone::Amphibious, -1, false);
     return {kind, c->Height, c->SlopeIndex != 0, open};
@@ -150,8 +145,6 @@ struct LiveBoard final : coast::Board {
         cell->GetBuilding() || cell->GetTerrain(false)) return false;
     if (const auto* occupant = cell->GetUnit(false))
       return occupant == u && selected.locations[i] == p;
-    // Keep one destination per cell even though infantry have subpositions.
-    // A selected occupant may keep its place without another move event.
     if (const auto* occupant = cell->GetInfantry(false))
       return occupant == u && selected.locations[i] == p;
     const auto& t = *selected.units[i].type;
@@ -196,7 +189,7 @@ std::wstring Submit(const Selection& selected, const coast::Plan& plan) {
   return message;
 }
 
-}  // namespace
+}
 
 std::wstring FormationDeployment::CancelMessage() {
   const auto name = label_;
@@ -304,7 +297,6 @@ std::wstring FormationDeployment::Tick(uint32_t epoch, Clock::time_point now) {
   const auto plan = coast::Arrange(board, current.locations, *anchor,
                                   cursor != anchor ? cursor : std::nullopt);
   if (pending_) {
-    // Disarm before publishing events. A repeated frame cannot replay them.
     Cancel();
     return Submit(current, plan);
   }
@@ -328,4 +320,4 @@ std::wstring FormationDeployment::Hint(std::wstring text) {
   return text;
 }
 
-}  // namespace yrtr::backend::features
+}

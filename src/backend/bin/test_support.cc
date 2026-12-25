@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <iostream>
@@ -105,7 +106,6 @@ void SaleChecks() {
   std::cout << "[OK] AI sale: 256 flag combinations, click identity, local receipts, queued, started, interrupted and timeout.\n";
 }
 
-// Test the final contents, not just the number of accepted passengers.
 void TransportChecks() {
   using Contents = std::vector<std::vector<uint32_t>>;
   auto simulate = [](std::vector<Seat> seats, std::vector<uint32_t> kinds,
@@ -113,7 +113,6 @@ void TransportChecks() {
     std::vector<Choice> links;
     for (int i=0; i<std::ssize(kinds); ++i) {
       for (int j=0; j<std::ssize(seats); ++j) {
-        // Deliberately cluster the passengers at the first vehicle.
         links.push_back({i,j,kinds[i]==bulky?2:1, j*100+i, kinds[i]});
       }
     }
@@ -174,8 +173,6 @@ void TransportChecks() {
       {{0,0,1,12,1},{0,1,1,1,1},{1,0,1,1,1},{1,1,1,16,1}},false);
   Require(nearby.size()==2 && nearby[0].seat==1 && nearby[1].seat==0,
           "distance breaks ties");
-  // Every partition of four distinct types between two half/full/empty
-  // fortresses can be completed using only the missing passengers.
   for (int mask=0; mask<256; ++mask) {
     auto seats=two;
     std::vector<uint32_t> missing;
@@ -205,6 +202,40 @@ void TransportChecks() {
   std::cout << "[OK] Proportional transport, 256 partial crews, arbitrary kinds, sizes, capacity and queue.\n";
 }
 
+void DriverChecks() {
+  enum class Cursor { None, Capture, Enter, Attack, Repair, NoEnter };
+  for (int bits = 0; bits < 8; ++bits) {
+    const auto role = Role(bits & 1, bits & 2, bits & 4);
+    Require((role == GarrisonRole::Driver) == ((bits & 6) == 2),
+            "only engineers without a theft action may drive");
+    if (role != GarrisonRole::Driver)
+      Require((role == GarrisonRole::Occupier) == bool(bits & 1), "preserve occupiers");
+  }
+  Require(DriveCursor(Cursor::Capture), "Ares drive cursor");
+  for (auto action : {Cursor::None, Cursor::Enter, Cursor::Attack, Cursor::Repair,
+                      Cursor::NoEnter})
+    Require(!DriveCursor(action), "no cargo, attack or repair fallback");
+
+  auto plan = Assign(2, {{1,true}}, {{0,0,1,900}, {1,0,1,4}}, true);
+  Require(plan.size() == 1 && plan.front().unit == 1, "one closest driver");
+  Require(Assign(2, {}, {}, true).empty() &&
+          Assign(2, {{1,true}}, {}, true).empty(), "no cars or unreachable cars");
+
+  const std::vector<Seat> seats{{4,true}, {4,true}, {1,true}, {1,true}};
+  plan = Assign(5, seats, {{0,2,1,1}, {0,3,1,160*160}, {1,2,1,4},
+                           {2,0,1,1}, {2,1,1,25}, {3,0,1,9}, {4,0,1,16}}, true);
+  std::array<int, 4> counts{};
+  Require(plan.size() == 5, "cars and buildings assigned together");
+  for (const auto& c : plan) {
+    Require((c.unit < 2) == (c.seat >= 2), "never cross target roles");
+    if (c.unit == 1) Require(c.seat == 2, "respect disconnected bank");
+    ++counts[c.seat];
+  }
+  Require(counts == std::array<int,4>{2,1,1,1}, "drive once per car, spread buildings");
+  std::cout << "[OK] Engineer driving: live roles, capture only, nearest, one per vehicle, "
+               "disconnected banks, mixed garrison.\n";
+}
+
 void GarrisonChecks() {
   enum class Cursor { None, Attack, Enter, Capture, NoEnter };
   Require(GarrisonCursor(Cursor::Capture) && GarrisonCursor(Cursor::Enter) &&
@@ -222,15 +253,11 @@ void GarrisonChecks() {
           !std::ranges::contains(irregular,Cell{52,51}), "L-shaped footprint");
   auto corner = GarrisonEdges({0,0},1,1,[](Cell p) { return p == Cell{0,0}; });
   Require(corner.size()==3 && GarrisonEdges({0,0},0,1,square).empty(), "map border");
-  // One soldier can reach either bank, the other only the near one. A
-  // farther empty building must win over additional space in the near one.
   const auto order = Assign(3,{{5,true},{2,true},{4,false},{1,true}},
       {{0,0,1,1},{0,1,1,160*160},{1,0,1,4},{2,2,1,1}},true);
   Require(order.size()==3 && order[0].unit==1 && order[0].seat==0 &&
           order[1].unit==0 && order[1].seat==1 && order[2].seat==2,
           "reachable before fill, no distance cap or disconnected assignment");
-  // A river divides 67 houses, with one soldier who can reach either bank.
-  // The last building can only be covered if this soldier is reassigned.
   std::vector<Seat> houses(67, Seat{4,true});
   std::vector<Choice> links;
   for (int u = 0; u < 100; ++u)
@@ -318,7 +345,7 @@ void MineralRecovery() {
   for (int frame = 0; frame < 64; ++frame) {
     const int before = reads;
     survey.Step(frame, sample);
-    survey.Start();  // A second miner must not restart the pass.
+    survey.Start();
     survey.Step(frame, sample);
     Require(reads-before == OreSurvey::kPage, "one shared page per frame");
   }
@@ -342,15 +369,12 @@ void MineralRecovery() {
   Require(empty.Nearest(survey, miner, [](int){return true;}) == OreSearch::kNone,
           "no ore only after survey");
 
-  // The first target depletes while a long list of closer, inaccessible
-  // tiles is examined. Its previous acceptance must not trigger a click.
   for (int i = 0; i < 360; ++i) survey.keys.push_back(i);
   OreSearch stale;
   int checks = 0;
   auto accept = [&](int key) { ++checks; return key == 0; };
   Require(stale.Nearest(survey, 511, accept) == OreSearch::kPending &&
           checks == OreSearch::kProbes, "native query budget");
-  // The only replacement was previously skipped on the first page.
   auto changed = [](int key) { return key == 100; };
   int chosen = OreSearch::kPending;
   for (int i = 0; i < 12 && chosen == OreSearch::kPending; ++i)
@@ -478,11 +502,12 @@ void LookupStress() {
     Require(index.Find(copy.data(),n,&memory[i])==copy[i],"rebuilt table");
   std::cout << "[OK] All 262144 cell identities, replacement and session reset.\n";
 }
-}  // namespace
+}
 
 int main() {
   SaleChecks();
   TransportChecks();
+  DriverChecks();
   GarrisonChecks();
   BoardingChecks();
   States();

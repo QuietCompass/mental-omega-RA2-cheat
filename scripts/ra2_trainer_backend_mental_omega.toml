@@ -1,15 +1,9 @@
-# Mental Omega local-assist runtime configuration.
-# Faction technology IDs combine official, curated runtime and stolen-tech rosters.
-
 [ra2_trainer]
 port = 35271
 desktop_bridge = false
-# In-game UI only. Set overlay_key to "Home" or "" to change/disable it.
 overlay_key = "Insert"
 unlock_selection_shortcut = true
 
-# Generated from the official Mental Omega faction roster pages.
-# Source: https://mentalomega.com/index.php?page=factions
 [tech_factions]
 allied = [
   "abrm",   "adog",   "aegis",   "aero",   "ahmv",   "amc",   "amcv",   "amedic",
@@ -72,13 +66,6 @@ foehn = [
   "wasp",   "wrap",   "zorb",
 ]
 
-# Curated runtime technology IDs from Mental Omega 3.3.6 rulesmo.ini.
-#
-# This includes player-facing AI combat variants, real TechnoType IDs whose
-# official roster entries use only sidebar/icon aliases, and the three Foehn
-# high-tech expansions omitted by the combined official roster. AI-only
-# buildings (TechLevel=-1) and AILOCK are intentionally excluded because they
-# are scenario/AI infrastructure rather than player units.
 [tech_faction_additions]
 allied = [
   "aicleg",
@@ -101,8 +88,6 @@ foehn = [
   "madai",
 ]
 
-# Generated from Mental Omega 3.3.6 "INI/Game Options/Stolen Tech.ini".
-# The common CYCOM entry is deliberately assigned to every playable faction.
 [tech_stolen_additions]
 allied = [
   "ahvybot2",

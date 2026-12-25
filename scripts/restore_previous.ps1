@@ -25,8 +25,6 @@ $plan = foreach ($name in 'Mental Omega', 'Mental Omega safe') {
   }
   foreach ($file in $files) {
     $relative = Join-Path $name $file
-    # In-game versions have no desktop EXE at the game root. A missing
-    # artifact listed in the manifest must still fail verification.
     if ($file -eq 'Mental Omega Local Assist.exe' -and
         !($manifest -match ('^[0-9A-F]{64}  ' + [regex]::Escape($relative) + '$'))) { continue }
     $src = Join-Path $Backup $relative

@@ -14,8 +14,9 @@ class AutoClear {
   void ObserveOrders(bool baseline);
   void Tick(uint32_t epoch, uint32_t owner, bool stop);
   clearing::Group group_;
+  clearing::WallIndex walls_;
   clearing::Outgoing outgoing_;
   int frame_ = -1;
   bool stopping_ = false;
 };
-}  // namespace yrtr::backend::features
+}

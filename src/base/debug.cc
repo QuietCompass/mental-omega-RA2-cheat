@@ -25,5 +25,5 @@ std::string DumpStackTrace() {
   return output.str();
 }
 
-}  // namespace debug
-}  // namespace yrtr
+}
+}

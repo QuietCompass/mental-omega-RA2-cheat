@@ -14,8 +14,6 @@ namespace yrtr::backend::features {
 
 namespace decoy {
 
-// A missing key inherits the previous value. An explicit empty map value
-// clears it. Only the live technology array can supply either end of FakeOf.
 struct Definition {
   std::string_view id;
   std::optional<std::string> rule, map;
@@ -41,7 +39,7 @@ constexpr bool Trap(Hazard h) noexcept {
          (h.defense || h.sensor) && h.area && !h.disabled &&
          h.damage > 0 && h.range > 0 && h.range <= 4 * intent::kCell;
 }
-}  // namespace decoy
+}
 
 class FakeBuildings {
  public:
@@ -60,4 +58,4 @@ class FakeBuildings {
   std::vector<disguise::Badge> alerts_;
 };
 
-}  // namespace yrtr::backend::features
+}

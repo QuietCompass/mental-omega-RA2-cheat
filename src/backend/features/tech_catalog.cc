@@ -37,8 +37,6 @@ struct UnloadIni {
 };
 using ScopedIni = std::unique_ptr<yrpp::CCINIClass, UnloadIni>;
 
-// The engine also serves files from MIX archives. LoadINIFile can return an
-// empty object for a missing file, so check the scenario header separately.
 ScopedIni ReadMap() {
   const auto* scenario = yrpp::ScenarioClass::Instance.get();
   if (!scenario || !scenario->FileName[0] ||
@@ -71,8 +69,6 @@ TypeIds ListedIds(yrpp::CCINIClass* map, const char* section) {
   TypeIds ids;
   if (!map || !map->Exists(section, nullptr)) return ids;
 
-  // Keys need not be contiguous numeric indices. Read actual keys and store
-  // their values, e.g. AircraftTypes/15000=PDPLANELIBRA.
   const int count = std::min(map->GetKeyCount(section), 65536);
   for (int i = 0; i < count; ++i) {
     const char* key = map->GetKeyName(section, i);
@@ -91,8 +87,6 @@ void Append(std::string& list, const std::string& id) {
   list += id;
 }
 
-// Owner bits refer to the parent country's index in HouseTypeClass::Array.
-// RequiredHouses and ForbiddenHouses use CountryIndex instead (HouseClass.h).
 struct CountryNames {
   std::array<std::string, 32> owners, countries;
   std::array<DWORD, 4> side_masks{};
@@ -174,9 +168,6 @@ void ReadSources(TechEntry& entry, const yrpp::TechnoTypeClass& type,
     entry.rules_owners = ReadIds(*rules, type.ID, "Owner");
     entry.rules_prerequisite = ReadIds(*rules, type.ID, "Prerequisite");
   }
-  // MO defines named Ares groups such as ALLWEAP, which the original six
-  // prerequisite enum values cannot represent. Preserve their INI names
-  // where available, including an explicitly cleared map prerequisite.
   if (entry.map_defined && map->Exists(type.ID, "Prerequisite")) {
     entry.prerequisite = ReadIds(*map, type.ID, "Prerequisite");
   } else if (entry.rules_defined && rules->Exists(type.ID, "Prerequisite")) {
@@ -190,7 +181,7 @@ bool HasId(const yrpp::TechnoTypeClass* type) {
   return type && type->ID[0] && std::memchr(type->ID, 0, sizeof(type->ID));
 }
 
-}  // namespace
+}
 
 std::vector<size_t> decoy::ReadTypes() {
   const auto& types = *yrpp::TechnoTypeClass::Array;
@@ -203,7 +194,6 @@ std::vector<size_t> decoy::ReadTypes() {
     return ReadIds(*ini, id, "FakeOf");
   };
 
-  // Keep slot numbers aligned even when the loader leaves holes in the list.
   std::vector<Definition> definitions(types.Count);
   for (int i = 0; i < types.Count; ++i) {
     const auto* type = types.Items[i];
@@ -214,9 +204,6 @@ std::vector<size_t> decoy::ReadTypes() {
   return FindTypes(definitions);
 }
 
-// YRpp's FindByOwnerAndProduct assumes every element is a live factory.
-// During a list rebuild defer the status query rather than walking partial
-// queues or reporting a product as absent.
 bool ProductionReady() {
   const auto& factories = *yrpp::FactoryClass::Array;
   if (!factories.IsInitialized) return false;
@@ -240,8 +227,6 @@ TechCatalog ReadTechCatalog(const Config& config) {
   if (!house || !house->Type) return result;
   const int side = house->Type->SideIndex;
   const ScopedIni map = ReadMap();
-  // CCINIClass::LoadINIFile tests CCFileClass::Exists before opening. An
-  // installation with no accessible rules file still has usable live types.
   ScopedIni rules(yrpp::CCINIClass::LoadINIFile("rulesmo.ini"));
   if (rules && !rules->Exists("BuildingTypes", nullptr) &&
       !rules->Exists("InfantryTypes", nullptr)) {
@@ -251,8 +236,6 @@ TechCatalog ReadTechCatalog(const Config& config) {
   result.rules_read = rules != nullptr;
   const CountryNames names;
 
-  // Enumerate the merged live arrays even if the map is missing, packed or
-  // contains no Owner= overrides. The INI only supplies provenance and labels.
   const auto append_types = [&](const auto& types, yrpp::AbstractType kind,
                                 const char* section) {
     if (!ValidList(types)) return;
@@ -323,4 +306,4 @@ TechStatus ReadTechStatus(const TechnologyUnlock& unlock, const std::string& id)
   return result;
 }
 
-}  // namespace yrtr::backend::features
+}

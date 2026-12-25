@@ -4,7 +4,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-project(MentalOmegaLocalAssist VERSION 7.40.17 LANGUAGES CXX)
+project(MentalOmegaLocalAssist VERSION 7.40.21 LANGUAGES CXX)
 
 if(NOT MSVC)
   message(FATAL_ERROR "The injected backend requires the MSVC x86 toolchain.")
@@ -36,16 +36,14 @@ else()
   set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 endif()
 
-# Abseil log reports warning C4127 for intentional constant conditions.
 add_compile_options(/Zc:__cplusplus /MP /utf-8 /EHsc $<$<CONFIG:Release>:/Gy> /wd4127)
 add_compile_definitions(
-  NOMINMAX  # Keep Windows min/max macros out of standard-library calls.
+  NOMINMAX
   _SILENCE_ALL_CXX23_DEPRECATION_WARNINGS
-  $<$<CONFIG:Debug>:YRTR_DEBUG>   # facilitates searching
+  $<$<CONFIG:Debug>:YRTR_DEBUG>
 )
 add_link_options($<$<CONFIG:Release>:/OPT:REF> $<$<CONFIG:Release>:/INCREMENTAL:NO>)
 
-# Add dependencies.
 find_package(absl REQUIRED)
 find_package(Microsoft.GSL REQUIRED)
 find_package(tomlplusplus REQUIRED)
@@ -53,7 +51,6 @@ find_package(websocketpp REQUIRED)
 
 set(BREAKPAD_PROJ_DIR ${YRTR_DEPS_DIR}/breakpad-2024.02.16)
 
-# https://groups.google.com/g/google-breakpad-dev/c/K0k1UTX0iM8
 set(BREAKPAD_INCLUDES
     ${BREAKPAD_PROJ_DIR}/src
     ${BREAKPAD_PROJ_DIR}/src/client/windows
@@ -151,7 +148,6 @@ target_include_directories(yrtr_backend
   PUBLIC $<BUILD_INTERFACE:${YRTR_SOURCE_DIR}>
   PUBLIC $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
-# warning C4740: flow in or out of inline asm code suppresses global optimization
 target_compile_options(yrtr_backend PRIVATE /W4 $<$<CONFIG:Debug>:/WX> /wd4740)
 target_link_libraries(yrtr_backend
   PRIVATE yrtr_base
@@ -180,9 +176,6 @@ add_custom_command(TARGET ra2_trainer_backend POST_BUILD
 )
 
 if (YRTR_BUILD_TEST)
-  # Compile the same transactions with private test storage. Windows may
-  # already use any particular low address in an ASLR-enabled test process.
-  # The retired AA ground experiment stays in the inert harness only.
   add_executable(test_local_hooks
     ${YRTR_SOURCE_DIR}/backend/bin/test_local_hooks.cc
     ${YRTR_SOURCE_DIR}/backend/features/air_ground.cc

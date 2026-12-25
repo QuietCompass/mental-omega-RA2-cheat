@@ -1,5 +1,5 @@
 #pragma once
-#include "boost/asio.hpp"  // include before WinSock.h
+#include "boost/asio.hpp"
 
 namespace yrtr {
 
@@ -19,7 +19,6 @@ class Worker {
     DLOG_F(INFO, "Worker name={} exit", name_);
   }
 
-  // Thread-safe.
   void PostTask(std::function<void()> task) {
     boost::asio::post(io_context_, std::move(task));
   }
@@ -32,4 +31,4 @@ class Worker {
   std::thread thread_;
 };
 
-}  // namespace yrtr
+}

@@ -75,16 +75,13 @@ bool QueueTargetEvent(const yrpp::AircraftClass* aircraft,
                       yrpp::EventType event_type) {
   const yrpp::TargetClass target(
       const_cast<yrpp::AircraftClass*>(aircraft));
-  // YRpp also declares an unrelated (int, const int&) event overload.
-  // Keeping the RTTI source volatile makes only the native Target
-  // constructor viable, without bypassing EventClass' own initializer.
   const volatile int target_rtti = static_cast<int>(target.m_RTTI);
   const yrpp::EventClass event(
       aircraft->Owner->ArrayIndex, event_type, target.m_ID, target_rtti);
   return yrpp::EventClass::AddEvent(event);
 }
 
-}  // namespace
+}
 
 bool AircraftRecall::IsAvailable(bool game_active) const {
   return game_active && yrpp::AircraftClass::Array != nullptr &&
@@ -117,9 +114,6 @@ AircraftRecallResult AircraftRecall::RecallEnemies(bool game_active) const {
       continue;
     }
 
-    // IDLE is the native target event used by the stop command. Processing it
-    // before DEPLOY lets the game clear a paradrop aircraft's destination
-    // without this module writing CurrentMission, targets, or locomotor state.
     if (is_transport &&
         !QueueTargetEvent(aircraft, yrpp::EventType::IDLE)) {
       continue;
@@ -139,4 +133,4 @@ AircraftRecallResult AircraftRecall::RecallEnemies(bool game_active) const {
   return result;
 }
 
-}  // namespace yrtr::backend::features
+}

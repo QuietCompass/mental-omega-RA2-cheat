@@ -1,4 +1,3 @@
-# Offline test. Do not launch the network client or send any chat.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$GameDirectory,

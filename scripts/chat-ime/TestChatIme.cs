@@ -1,4 +1,3 @@
-// Exercises the shipped managed UI stack without starting the client or joining a room.
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -91,7 +90,6 @@ static class ChatInputTest
         RuntimeHelpers.PrepareMethod(update.MethodHandle);
         Check(update.GetBaseDefinition().DeclaringType != typeof(XNAChatTextBox), "held key update override");
         InstallFont();
-        // Use a non-visible form, a synthetic font and the actual MonoGame KeyPress route.
         var manager = (WindowManager)FormatterServices.GetUninitializedObject(typeof(WindowManager));
         var platform = FormatterServices.GetUninitializedObject(typeof(WindowManager).Assembly
             .GetType("Rampastring.XNAUI.PlatformSpecific.WindowsGameWindowManager", true));
@@ -107,7 +105,6 @@ static class ChatInputTest
         var room = Box(manager, window);
         int enter = 0;
         lobby.EnterPressed += delegate { enter++; };
-        // Simulate the framework detaching IME from the game form.
         var original = ImmAssociateContext(form.Handle, IntPtr.Zero);
         manager.SelectedControl = lobby;
         IntPtr context = ImmGetContext(form.Handle);

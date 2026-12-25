@@ -24,7 +24,7 @@ void PlayActivationSound(bool enabled) {
   }).detach();
 }
 
-}  // namespace
+}
 
 Trainer::Trainer(Config* config)
     : memory_(std::make_unique<MemoryAPI>()),
@@ -41,8 +41,6 @@ Trainer::Trainer(Config* config)
       overlay_(*memory_, *config, hidden_unit_display_) {
   CHECK_NOTNULL(config);
 
-  // Defaults are installed silently. A failed installation updates the public
-  // state to the feature's actual state before the first client connects.
   g_beep_enabled = false;
   for (const FeatureDefinition& feature : kFeatureDefinitions) {
     if (feature.default_active) {
@@ -52,7 +50,7 @@ Trainer::Trainer(Config* config)
   g_beep_enabled = true;
 }
 
-void Trainer::Update(double /*delta_seconds*/) {
+void Trainer::Update(double) {
   DCHECK(IsWithinGameLoopThread());
   const bool game_active = yrpp::Game::IsActive;
   force_input_.Update(game_active);
@@ -61,6 +59,8 @@ void Trainer::Update(double /*delta_seconds*/) {
     SyncHouseControl();
   }
   SyncTechnologySession();
+  unit_proxy_control_.ObserveSession(game_active ? state_.tech_epoch : 0,
+                                     state_.house_control.original_house_id);
   technology_unlock_.Update(game_active && state_.tech_epoch != 0);
   if (state_.ckbox_states.at(FnLabel::kAutoRetreat).activate)
     auto_retreat_.Update(game_active ? state_.tech_epoch : 0,
@@ -76,7 +76,6 @@ void Trainer::Update(double /*delta_seconds*/) {
   }
   SyncTankSpin();
   SyncAircraftRecallAvailability(game_active);
-  // Only the optional desktop status display consumes the picked ID.
   if (on_state_updated_ && local_shroud_.enabled() && game_active &&
       !overlay_.CapturesMouse()) {
     local_shroud_.UpdateTarget();
@@ -99,16 +98,11 @@ void Trainer::SyncTankSpin() {
 
 void Trainer::UpdateInterface() {
   DCHECK(IsWithinGameLoopThread());
-  // Sampling only at the slower world interval can miss an entire turn.
-  // Use the existing fast callback even while the menu is closed. The
-  // controller debounces repeated observations of the same game frame.
   if (!overlay_.WantsFrame()) {
     SyncTankSpin();
     PropagateStateIfDirty();
     return;
   }
-  // Validate a pending mouse/key action against the current match. The
-  // regular update remains responsible for production and world features.
   if (overlay_.HasInput()) {
     if (house_control_.Update(yrpp::Game::IsActive)) SyncHouseControl();
     SyncTechnologySession();
@@ -178,7 +172,6 @@ TechActionResult Trainer::OnTechAction(const TechAction& request) {
   }
   technology_unlock_.ApplyAction(result);
   if (!result.ok) return result;
-  // The server publishes the updated state only after acknowledging the action.
   if (request.source == "selection") {
     state_.ckbox_states.at(FnLabel::kUnlockSelectedTech).activate = true;
   } else {
@@ -209,9 +202,6 @@ void Trainer::OnRecallEnemyAircraftEvent() {
 }
 
 void Trainer::ApplyFeatureState(FnLabel label, bool enabled) {
-  // Protocol IDs 37 and 39 were published by former standalone shroud
-  // switches. Preserve older client compatibility by routing both to the
-  // combined shroud feature while keeping them out of newly published state.
   if (label == FnLabel::kSpecialShroudMovement ||
       label == FnLabel::kShroudForceAttack) {
     label = FnLabel::kLocalClearShroud;
@@ -249,7 +239,6 @@ void Trainer::ApplyFeatureState(FnLabel label, bool enabled) {
       break;
     case FnLabel::kCrateDisplay:
     case FnLabel::kEnemyIntentLines:
-      // The in-game overlay samples this flag on the game thread.
       actual = enabled;
       break;
     case FnLabel::kLocalClearShroud:
@@ -325,4 +314,4 @@ void Trainer::PropagateStateIfDirty() {
   }
 }
 
-}  // namespace yrtr::backend::hook
+}

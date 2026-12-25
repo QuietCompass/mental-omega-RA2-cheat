@@ -15,9 +15,6 @@ __YRTR_END_THIRD_PARTY_HEADERS
 namespace yrtr {
 namespace backend {
 
-// Keep technology IDs as data instead of a compiled enum. Mods such as Mental
-// Omega add hundreds of TechnoType IDs that cannot be known by the trainer at
-// compile time.
 using TechList = absl::flat_hash_set<std::string>;
 using TechFactionMap = absl::flat_hash_map<std::string, TechList>;
 
@@ -52,5 +49,5 @@ class Config {
   DISALLOW_COPY_AND_ASSIGN(Config);
 };
 
-}  // namespace backend
-}  // namespace yrtr
+}
+}

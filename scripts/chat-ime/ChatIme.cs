@@ -1,4 +1,3 @@
-// Local DirectX lobby adapter. Installed only on the stock XNAChatTextBox.
 using System;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
@@ -38,7 +37,6 @@ namespace ClientGUI
         static void OnSelection(object sender, EventArgs e)
         {
             XNATextBox next = (XNATextBox)sender;
-            // The manager raises the new control's event before the old one.
             if (next.WindowManager.SelectedControl != next)
             {
                 if (active != null && active.box == next) active.Detach();
@@ -70,7 +68,6 @@ namespace ClientGUI
 
         void EnableContext()
         {
-            // Preserve the user's keyboard layout and Chinese / Latin mode.
             IntPtr ctx = ImmGetContext(Handle);
             if (ctx != IntPtr.Zero) ImmReleaseContext(Handle, ctx);
             else if (ImmAssociateContextEx(Handle, IntPtr.Zero, DefaultContext)) restoredContext = true;
@@ -106,7 +103,6 @@ namespace ClientGUI
             if (ctx == IntPtr.Zero) return;
             try
             {
-                // COMPOSITIONFORM and CANDIDATEFORM contain 7 and 8 32-bit values.
                 ImmSetCompositionWindow(ctx, new int[] { Point, x, y, 0, 0, 0, 0 });
                 ImmSetCandidateWindow(ctx, new int[] { 0, CandidatePos, x, bottom, 0, 0, 0, 0 });
             }
@@ -130,8 +126,6 @@ namespace ClientGUI
 
         void Commit(string value)
         {
-            // Deliver once through WinForms -> MonoGame -> existing HandleCharInput.
-            // The client continues to enforce font, caret, limit and text events.
             foreach (char c in value)
             {
                 if (!Focused() || box.Text.Length >= box.MaximumTextLength) break;
@@ -164,7 +158,6 @@ namespace ClientGUI
                 else if (msg == End)
                 {
                     composing = false;
-                    // The game also polls Enter independently of the IME message.
                     waitForEnterUp = Microsoft.Xna.Framework.Input.Keyboard.GetState().IsKeyDown(
                         Microsoft.Xna.Framework.Input.Keys.Enter);
                 }
@@ -178,7 +171,6 @@ namespace ClientGUI
                         if (value != null)
                         {
                             Commit(value);
-                            // Do not dispatch the result a second time via DefWindowProc.
                             if ((flags & CompStr) == 0 || active != this)
                             {
                                 m.Result = IntPtr.Zero;

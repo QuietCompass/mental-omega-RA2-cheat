@@ -16,6 +16,7 @@ __YRTR_BEGIN_THIRD_PARTY_HEADERS
 #include "ObjectClass.h"
 #include "SessionClass.h"
 #include "TechnoClass.h"
+#include "UnitClass.h"
 #include "Unsorted.h"
 __YRTR_END_THIRD_PARTY_HEADERS
 #include "backend/hook/hook_point.h"
@@ -86,8 +87,6 @@ bool IsProxySource(const yrpp::TechnoClass* source) {
   return SelectedGroupOwner() == source->Owner;
 }
 
-// Additional queries are local to the tactical cursor and only apply to
-// a homogeneous selection of live mobile units from one hostile computer.
 bool EnemyComputer(const yrpp::HouseClass* house) {
   const auto* player = yrpp::HouseClass::CurrentPlayer.get();
   if (!player || !house || house == player || !IsHouseInCurrentArray(player) ||
@@ -108,6 +107,52 @@ struct CursorTrace {
 };
 CursorTrace cursor_trace;
 
+struct InfantryTrace {
+  size_t count = 0;
+  int remaining = 16;
+  yrpp::Action leader = yrpp::Action::None, resolved = yrpp::Action::None;
+};
+InfantryTrace infantry_trace;
+proxy::VehicleTrace vehicle_trace;
+uint32_t local_epoch = 0, original_house = 0;
+
+bool OriginalPlayer() {
+  const auto* player = yrpp::HouseClass::CurrentPlayer.get();
+  return local_epoch && original_house && IsHouseInCurrentArray(player) &&
+         player->UniqueID == original_house && !player->IsObserver() &&
+         !player->Defeated && !player->IsGameOver;
+}
+
+void TraceSingleVehicle(const yrpp::ObjectClass* leader, yrpp::Action action, bool fog) {
+  if (!vehicle_trace.remaining || !yrpp::Game::IsActive) return;
+  const auto selected = movement::Live(yrpp::ObjectClass::CurrentObjects.get());
+  if (selected.size() != 1 || selected.front() != leader || !leader->IsSelected ||
+      leader->WhatAmI() != yrpp::AbstractType::Unit || !OriginalPlayer()) return;
+  const auto* u = static_cast<const yrpp::UnitClass*>(leader);
+  if (!IsSupportedProxyObject(u)) return;
+  proxy::VehicleState sample;
+  sample.controlled = u->Owner->IsControlledByCurrentPlayer();
+  if (!sample.controlled) {
+    if (vehicle_trace.Record(sample))
+      LOG_F(INFO, "Single vehicle: native_control=false");
+    return;
+  }
+  sample.action = action;
+  sample.disabled = u->Deactivated;
+  sample.immobilized = u->IsImmobilized;
+  sample.deployed = u->Deployed || u->Deploying || u->Undeploying;
+  sample.fog = fog;
+  sample.plain = battlefield::PlainMap();
+  const auto* input = yrpp::InputManagerClass::Instance.get();
+  sample.forced = input && (input->IsForceSelectKeyPressed() ||
+      input->IsForceFireKeyPressed() || input->IsForceMoveKeyPressed());
+  if (!vehicle_trace.Record(sample)) return;
+  LOG_F(INFO, "Single vehicle: native_control=true action={} disabled={} immobilized={} "
+              "deployed={} fog_check={} plain={} forced={}",
+        static_cast<unsigned>(action), sample.disabled, sample.immobilized,
+        sample.deployed, sample.fog, sample.plain, sample.forced);
+}
+
 void TraceCursor(int count, bool object, yrpp::Action original, proxy::GroupResult result) {
   auto& last = cursor_trace;
   if (last.remaining <= 0 || (last.count == count && last.object == object &&
@@ -127,7 +172,10 @@ yrpp::Action GroupCursor(const yrpp::ObjectClass* leader, yrpp::Action original,
   const auto selected = movement::Live(yrpp::ObjectClass::CurrentObjects.get());
   if (selected.size() < 2 || !battlefield::PlainMap()) return original;
   const auto* first = AsTechno(leader);
-  if (!first || !EnemyComputer(first->Owner)) return original;
+  if (!first || !IsHouseInCurrentArray(first->Owner)) return original;
+  const bool native_move = proxy::NativeGroundGroup(
+      !target && cell, OriginalPlayer(), first->Owner->IsControlledByCurrentPlayer());
+  if (!native_move && !EnemyComputer(first->Owner)) return original;
   const auto* input = yrpp::InputManagerClass::Instance.get();
   if (!input || input->IsForceSelectKeyPressed() || input->IsForceFireKeyPressed() ||
       input->IsForceMoveKeyPressed()) return original;
@@ -147,22 +195,32 @@ yrpp::Action GroupCursor(const yrpp::ObjectClass* leader, yrpp::Action original,
            u->Health > 0 && !u->InLimbo && !u->IsSinking && !u->IsCrashing &&
            (u->AbstractFlags & yrpp::AbstractFlags::Foot) != yrpp::AbstractFlags::None;
   };
-  const auto result = proxy::Resolve(original, target != nullptr, leader, selected, eligible, query);
+  const auto result = proxy::Resolve(original, target != nullptr, leader, selected,
+                                     eligible, query, native_move);
   TraceCursor(static_cast<int>(selected.size()), target != nullptr, original, result);
   return result.action;
 }
 
-// DisplayClass::DecideAction passes the representative in EAX. Replay the
-// covered mov ecx,eax and tail-call a fastcall adapter (EDX unused), matching
-// the original virtual __thiscall stack cleanup, ret 0Ch / ret 8 respectively.
-// No orders are issued here. Native click handling still queries each member.
 yrpp::Action __fastcall GroupCell(const yrpp::ObjectClass* leader, void*,
                                    const yrpp::CellStruct* cell, bool fog, bool ignore_force) {
   if (!leader || !cell) return yrpp::Action::None;
   auto query = [&](const yrpp::ObjectClass* u) {
     return u->MouseOverCell(cell, fog, ignore_force);
   };
-  return GroupCursor(leader, query(leader), nullptr, cell, ignore_force, query);
+  const auto action = query(leader);
+  TraceSingleVehicle(leader, action, fog);
+  const auto resolved = GroupCursor(leader, action, nullptr, cell, ignore_force, query);
+  auto& last = infantry_trace;
+  if (last.remaining > 0 && leader->WhatAmI() == yrpp::AbstractType::Infantry) {
+    const auto count = movement::Live(yrpp::ObjectClass::CurrentObjects.get()).size();
+    if ((last.count != count || last.leader != action || last.resolved != resolved) &&
+        IsProxySource(AsTechno(leader))) {
+      last = {count, last.remaining - 1, action, resolved};
+      LOG_F(INFO, "Proxy infantry cell: selected={} leader={} resolved={}",
+            count, static_cast<unsigned>(action), static_cast<unsigned>(resolved));
+    }
+  }
+  return resolved;
 }
 
 yrpp::Action __fastcall GroupObject(const yrpp::ObjectClass* leader, void*,
@@ -234,9 +292,6 @@ bool __cdecl SourceHouseIsLocallyControllable(
   if (!IsProxySource(source)) {
     return queried_house->IsControlledByCurrentPlayer();
   }
-  // MouseOverCell/Object and the later click action use the same predicate
-  // for both source and target houses. Evaluate those checks from the selected
-  // proxy source's perspective without changing CurrentPlayer.
   return queried_house == source->Owner;
 }
 
@@ -295,6 +350,18 @@ void __declspec(naked) __cdecl CheckSelectedGroupHouse() {
   }
 }
 
+bool __fastcall InfantryCellHouse(const yrpp::HouseClass* house,
+                                  const yrpp::TechnoClass* source) {
+  return proxy::InfantryCellControl(house, source, IsProxySource, EnemyComputer);
+}
+
+void __declspec(naked) __cdecl CheckInfantryCellHouse() {
+  __asm {
+    mov edx, edi
+    jmp InfantryCellHouse
+  }
+}
+
 void __declspec(naked) __cdecl CheckSourceHouse() {
   __asm {
     push ecx
@@ -306,10 +373,6 @@ void __declspec(naked) __cdecl CheckSourceHouse() {
 }
 
 void __declspec(naked) __cdecl SelectWithinOneHouse() {
-  // ObjectClass::Select's original block groups selections by whether their
-  // owners are locally controlled, which immediately ejects a second foreign
-  // object. We enforce the stricter exact-owner grouping above, then resume
-  // after that native block.
   static constexpr uint32_t kJumpBack = 0x005F45FD;
   __asm {
     pushad
@@ -443,6 +506,12 @@ constexpr std::array<hook::HookPoint, 10> kUnitActionHouseHooks = {
     hook::kHpProxyUnitCellActionHouse03,
 };
 
+constexpr std::array kInfantryCellHooks = {
+    hook::kHpProxyInfantryCellEntry,
+    hook::kHpProxyInfantryCellWeapon,
+    hook::kHpProxyInfantryCellDeployed,
+};
+
 constexpr std::array<hook::HookPoint, 9> kOtherHooks = {
     hook::kHpProxyObjectCursor,           hook::kHpProxyCellCursor,
     hook::kHpProxySelectionGroup,         hook::kHpProxySameTypeFilter,
@@ -467,6 +536,9 @@ bool AllInstalled(hook::MemoryAPI* memory) {
       return false;
     }
   }
+  for (const hook::HookPoint point : kInfantryCellHooks) {
+    if (!memory->HasHook(point)) return false;
+  }
   for (const hook::HookPoint point : kOtherHooks) {
     if (!memory->HasHook(point)) {
       return false;
@@ -485,15 +557,20 @@ void RestoreAll(hook::MemoryAPI* memory) {
   for (const hook::HookPoint point : kUnitActionHouseHooks) {
     memory->RestoreHook(point);
   }
+  for (const hook::HookPoint point : kInfantryCellHooks) {
+    memory->RestoreHook(point);
+  }
   for (const hook::HookPoint point : kOtherHooks) {
     memory->RestoreHook(point);
   }
   memory->RestoreHook(hook::kHpProxyTargetEventHouse);
   g_command_house_index = kNativeCommandHouse;
   cursor_trace = {};
+  infantry_trace = {};
+  vehicle_trace = {};
 }
 
-}  // namespace
+}
 
 UnitProxyControl::UnitProxyControl(hook::MemoryAPI* memory) : memory_(memory) {
   CHECK_NOTNULL(memory_);
@@ -505,6 +582,15 @@ UnitProxyControl::~UnitProxyControl() {
     yrpp::MapClass::UnselectAll();
   }
 #endif
+}
+
+void UnitProxyControl::ObserveSession(uint32_t epoch, uint32_t owner) {
+  if (local_epoch == epoch && original_house == owner) return;
+  local_epoch = epoch;
+  original_house = owner;
+  cursor_trace = {};
+  infantry_trace = {};
+  vehicle_trace = {};
 }
 
 bool UnitProxyControl::SetEnabled(bool enabled) {
@@ -535,6 +621,9 @@ bool UnitProxyControl::SetEnabled(bool enabled) {
   for (const hook::HookPoint point : kUnitActionHouseHooks) {
     ok &= memory_->HookCall(point, CheckSourceHouse);
   }
+  for (const hook::HookPoint point : kInfantryCellHooks) {
+    ok &= memory_->HookCall(point, CheckInfantryCellHouse);
+  }
   ok &=
       memory_->HookJump(hook::kHpProxyActionHousePointer, ReadProxySourceHouse);
   ok &= memory_->HookJump(hook::kHpProxyPlanningHousePointer,
@@ -557,9 +646,9 @@ bool UnitProxyControl::SetEnabled(bool enabled) {
   }
   enabled_ = true;
   LOG_F(INFO,
-        "Unit proxy enabled with verified native selection, UnitClass "
+        "Unit proxy enabled with verified native selection, InfantryClass cell, UnitClass "
         "movement/action and event paths");
   return true;
 }
 
-}  // namespace yrtr::backend::features
+}

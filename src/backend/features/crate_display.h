@@ -15,13 +15,9 @@ enum class Kind {
   Shield, Darkness, Danger, Random, Other, Count
 };
 
-// The category describes the crate, before collector-specific substitutions.
 Kind Decode(unsigned data) noexcept;
 const disguise::Label& GetLabel(Kind kind);
 
-// The engine tracks spawned crates in a fixed table. Map authors can also
-// place overlays directly on terrain. Index these once, in bounded slices.
-// Keys are cell numbers only. Both sources are rechecked before projection.
 class Locations {
  public:
   void Clear() noexcept {
@@ -53,7 +49,7 @@ class Locations {
   std::vector<int> placed_, keys_;
 };
 
-}  // namespace crate
+}
 
 class CrateDisplay {
  public:
@@ -69,4 +65,4 @@ class CrateDisplay {
   std::vector<disguise::Badge> items_;
 };
 
-}  // namespace yrtr::backend::features
+}

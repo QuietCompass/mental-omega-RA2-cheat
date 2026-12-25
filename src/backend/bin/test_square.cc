@@ -85,7 +85,6 @@ void Priority() {
     if (p.orders.size() < units.size())
       Require(!std::ranges::contains(p.orders, 0, &coast::Order::unit), "distant unit stays");
   }
-  // Independently enumerate every possible matching on three usable cells.
   const std::vector<Cell> mixed{{21, 23}, {23, 23}, {24, 24}};
   for (int bits = 0; bits < 512; ++bits) {
     field.masks = {unsigned(bits & 7), unsigned((bits >> 3) & 7), unsigned(bits >> 6)};
@@ -131,7 +130,7 @@ void Batches() {
   Require(batch.Drain(send) && seen.size() == 300 && batch.accepted == 299, "changed tile");
   std::cout << "[OK] 300 units, full queue, resumed dispatch, changed destination and no replay.\n";
 }
-}  // namespace
+}
 
 int main() {
   Sizes();

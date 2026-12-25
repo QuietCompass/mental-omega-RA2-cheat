@@ -67,8 +67,6 @@ struct GroundRole {
   intent::AttackSlots slots;
 };
 
-// One cache per Sample. These are merged game types, including temporary
-// campaign entries. No table, pointer or result survives the sampling pass.
 class GroundRoles {
  public:
   explicit GroundRoles(const absl::flat_hash_set<const yrpp::TechnoTypeClass*>& types)
@@ -78,8 +76,6 @@ class GroundRoles {
     auto& by_rank = results_[elite ? 1 : 0];
     if (auto it = by_rank.find(&type); it != by_rank.end()) return it->second;
     auto role = Scan(type, elite, false);
-    // A mobile unit can carry only a placeholder before deploying. Resolve
-    // exactly one validated building form, without following reverse links.
     const auto* form = type.DeploysInto;
     if (!role.siege && role.slots.range <= intent::kLongRange && form &&
         types_.contains(form) && form->WhatAmI() == yrpp::AbstractType::BuildingType)
@@ -92,9 +88,6 @@ class GroundRoles {
   bool StructureFocus(const yrpp::WarheadTypeClass* effect) {
     if (const auto it = focus_.find(effect); it != focus_.end()) return it->second;
     if (!yrpp::RulesClass::Instance.get()) return false;
-    // The native fastcall is a pure arithmetic query (ret 8). It uses
-    // Ares's active armor coefficients, unlike the legacy Verses array.
-    // No map target is passed and no damage event is generated.
     using A = yrpp::Armor;
     auto score = [effect](A armor) -> int64_t {
       return std::max(0, yrpp::MapClass::GetTotalDamage(100, effect, armor, 0));
@@ -107,8 +100,6 @@ class GroundRoles {
     return focused;
   }
 
-  // Only inspect a registered child weapon. Do not recurse through nested
-  // spawn or airburst definitions, which may point back to the parent.
   bool Damaging(const yrpp::WeaponTypeClass* w) const {
     return w && weapons_.contains(w) && w->Damage > 0 && !w->NeverUse && !w->Camera &&
            w->Projectile && shots_.contains(w->Projectile) &&
@@ -142,7 +133,6 @@ class GroundRoles {
       const auto* spawn = item->Spawner && type.Spawns && types_.contains(type.Spawns) &&
           type.Spawns->WhatAmI() == yrpp::AbstractType::AircraftType ? type.Spawns : nullptr;
       const bool missile = spawn && spawn->MissileSpawn;
-      // An area emitter's trigger range is not its payload's attack range.
       const bool payload = missile || (spawn && ArmedSpawn(*spawn, elite)) ||
           (!item->AreaFire && shot->Airburst && Damaging(shot->AirburstWeapon));
       const bool ground = shot->AG && type.LandTargeting != yrpp::LandTargetingType::Land_Not_OK;
@@ -158,8 +148,6 @@ class GroundRoles {
 
       role.bomb |= ground && effect->IvanBomb;
       role.parasite |= ground && effect->Parasite;
-      // Keep collecting slots for mixed-weapon targets, even after the type
-      // qualifies. A long AA slot alone never implies a ground siege weapon.
       if (type.Category == yrpp::Category::LRFS) role.siege = true;
       if (!ground || role.siege || (!deployed && role.slots.range > intent::kLongRange))
         continue;
@@ -216,7 +204,6 @@ bool Matches(const yrpp::TechnoClass& object, const yrpp::TechnoTypeClass& type,
       InlineIsEqualGUID(type.Locomotor, Loco::Tunnel.get()));
   const bool cargo = naval && LandingCraft(type) && object.Passengers.NumPassengers > 0;
   if (cargo) alert = disguise::Role::Landing;
-  // Air and sea movement stays visible even for unarmed transports.
   if ((air || naval) && !object.Target) return true;
   const auto role = roles.Inspect(type, object.Veterancy.IsElite());
   slots = role.slots;
@@ -228,8 +215,6 @@ bool Matches(const yrpp::TechnoClass& object, const yrpp::TechnoTypeClass& type,
 Point Project(const yrpp::TacticalClass& view, const yrpp::CoordStruct& coord) {
   static_assert(offsetof(yrpp::TacticalClass, TacticalPos) == 0xB0);
   yrpp::Point2D point{};
-  // The supported build writes both coordinates before its viewport test.
-  // Retain off-screen endpoints, including segments crossing the entire view.
   view.CoordsToClient(coord, &point);
   return {point.X + view.TacticalPos.X, point.Y + view.TacticalPos.Y};
 }
@@ -241,8 +226,6 @@ bool LandingCraft(const yrpp::TechnoTypeClass& t) {
          t.WhatAmI() == yrpp::AbstractType::UnitType;
 }
 
-// Read live timers only. Do not evaluate triggers, create instances, run
-// actions or ask the engine to choose a random house for a reinforcement.
 void ForecastLandings(const yrpp::TacticalClass& view, int fps,
                       const EnemySet& enemies,
                       const absl::flat_hash_set<const yrpp::TechnoTypeClass*>& types,
@@ -260,7 +243,6 @@ void ForecastLandings(const yrpp::TacticalClass& view, int fps,
   const auto forces = Live(*TaskForceClass::Array);
   if (actions.empty() || teams.empty() || scripts.empty() || forces.empty()) return;
 
-  // Resolve a team only after its current trigger is inside the warning window.
   std::optional<absl::flat_hash_set<const TeamTypeClass*>> launched;
   const auto at_sea = [&](const TeamTypeClass* team) {
     if (!launched) {
@@ -391,8 +373,6 @@ void Sample(std::vector<intent::Line>& lines, std::vector<disguise::Badge>& aler
   }
   if (requests.empty()) return;
 
-  // Compare indirect references against this tick's object and cell arrays.
-  // Never dispatch a virtual call through an unverified target pointer.
   size_t remaining = endpoints.size();
   for (const auto* unit : units) {
     const auto it = endpoints.find(unit);
@@ -413,7 +393,6 @@ void Sample(std::vector<intent::Line>& lines, std::vector<disguise::Badge>& aler
         --remaining;
       }
     }
-    // New cells in a reused table are rare. Fall back once per sample.
     for (int i = 0; i < total && remaining; ++i) {
       const auto* cell = cells.Items[i];
       if (!cell) continue;
@@ -430,8 +409,6 @@ void Sample(std::vector<intent::Line>& lines, std::vector<disguise::Badge>& aler
   };
   for (const auto& item : requests) {
     const auto* attack = point(item.target);
-    // Only mixed types need the same const weapon query used by auto-clear.
-    // Both the source and target have now passed this sample's live checks.
     if (attack && item.slots.mixed &&
         !item.slots.Attacks(item.source->SelectWeapon(item.target))) attack = nullptr;
     const auto* move = point(item.destination);
@@ -440,7 +417,7 @@ void Sample(std::vector<intent::Line>& lines, std::vector<disguise::Badge>& aler
     intent::Append(lines, item.start, attack, move);
   }
 }
-}  // namespace
+}
 
 void IntentLines::Clear() noexcept {
   lines_.clear();
@@ -520,4 +497,4 @@ void IntentLines::Draw(yrpp::DSurface* surface,
   surface->Unlock();
 }
 
-}  // namespace yrtr::backend::features
+}

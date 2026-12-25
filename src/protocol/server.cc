@@ -32,8 +32,6 @@ void Server::Init(uint16_t port) {
       [this](websocketpp::connection_hdl hdl,
              WebsocketServer::message_ptr msg) { OnMessage(svr_, hdl, msg); });
   try {
-    // The controller is local-only. Do not expose memory-patch controls to the
-    // LAN now that the embedded browser frontend has been removed.
     svr_.listen("127.0.0.1", std::to_string(port));
     svr_.start_accept();
   } catch (const std::exception& e) {
@@ -59,7 +57,6 @@ void Server::Stop() {
   } catch (const std::exception& e) {
     LOG_F(ERROR, "Server stop with err={}", e.what());
   }
-  // Check if event loop had started.
   if (evloop_.joinable()) {
     evloop_.join();
   }
@@ -90,11 +87,10 @@ void Server::OnCloseConn(websocketpp::connection_hdl hdl) {
   inspections_.erase(hdl);
 }
 
-void Server::OnMessage(WebsocketServer& /*svr*/,
+void Server::OnMessage(WebsocketServer&,
                        websocketpp::connection_hdl hdl,
                        WebsocketServer::message_ptr msg) {
   DCHECK(IsWithinNetThread());
-  // Handle event message.
   std::string payload = msg->get_payload();
   try {
     json raw_data = json::parse(payload);
@@ -175,8 +171,6 @@ void Server::OnTechAction(websocketpp::connection_hdl hdl, TechAction request) {
             result.reason = "error";
           }
         }
-        // Queue the private acknowledgement first. Other clients receive only
-        // the updated state, never another client's action or serial number.
         const bool publish = result.ok;
         boost::asio::dispatch(svr_.get_io_service(),
             [this, hdl, client, result = std::move(result)] {
@@ -222,7 +216,6 @@ void Server::SendState(State&& state, websocketpp::connection_hdl hdl) {
 
 void Server::SendText(websocketpp::connection_hdl hdl, const std::string& data) {
   DCHECK(IsWithinNetThread());
-  // OnCloseConn owns removal. A broadcast may be iterating conns_ here.
   if (hdl.expired()) [[unlikely]] return;
   websocketpp::lib::error_code ec;
   svr_.send(hdl, data, websocketpp::frame::opcode::value::text, ec);
@@ -255,4 +248,4 @@ void Server::OnPostRecallEnemyAircraftEvent(Event<bool>&& event) {
       });
 }
 
-}  // namespace yrtr
+}

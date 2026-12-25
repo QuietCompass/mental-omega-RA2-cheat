@@ -53,8 +53,6 @@ struct Terrain {
   const MapClass* map;
   bool reveal;
 
-  // Shared by all trajectories in this update only. Never cache a ramp
-  // height or a cell pointer, even when adjacent frames use the same map.
   struct Sample { int key = -1; Ground ground{}; };
   mutable std::array<Sample, 256> flat{};
 
@@ -64,7 +62,6 @@ struct Terrain {
     if (sample.key == key) return sample.ground;
     auto* at = At(p);
     if (!at) return {};
-    // Read sub-cell ramp heights. A bridge can be crossed above or below.
     const Ground result{map->GetCellFloorHeight({p.x, p.y, p.z}),
                         at->ContainsBridge() ? CellClass::BridgeHeight : 0};
     if (!at->SlopeIndex) sample = {key, result};
@@ -89,7 +86,6 @@ Mark Project(const TacticalClass& view, Coord pos, Symbol kind, int radius = 0,
 }
 
 int Radius(const WarheadTypeClass* h) {
-  // A horizontal circle of one map cell projects to a 42 x 21 px radius.
   const double spread = h ? h->CellSpread : 0;
   return std::isfinite(spread) ? int(std::clamp(42.43 * spread, 0., 192.)) : 0;
 }
@@ -105,14 +101,12 @@ void Track(const TacticalClass& view, const Terrain& terrain, int gravity,
   const auto warheads = Live(*WarheadTypeClass::Array);
   const auto* player = HouseClass::CurrentPlayer.get();
   if (!player || !std::ranges::contains(houses, player)) return;
-  // Avoid rescanning the entire unit array per shell during barrages.
   std::optional<absl::flat_hash_set<const TechnoClass*>> sources;
   size_t queried = 0;
   const auto live_source = [&](const TechnoClass* source) {
     if (++queried == 24) sources.emplace(units.begin(), units.end());
     return sources ? sources->contains(source) : std::ranges::contains(units, source);
   };
-  // Resolve only live sources. A round may outlive the unit that fired it.
   for (const auto* b : bullets) {
     if (!b || !b->IsAlive || b->InLimbo || !b->Type ||
         !std::ranges::contains(types, b->Type) || !Ballistic(*b->Type)) continue;
@@ -136,7 +130,6 @@ void Track(const TacticalClass& view, const Terrain& terrain, int gravity,
                               b->Type->Cluster > 1 || b->Type->Airburst);
     marks.push_back(mark);
   }
-  // Merge identical reticles and draw hostile rounds last at shared impacts.
   const auto key = [](const Mark& m) {
     return std::tuple{m.kind == Symbol::Enemy, m.kind, m.x, m.y, m.radius, m.scattered};
   };
@@ -169,8 +162,6 @@ void Preview(const TacticalClass& view, const Terrain& terrain, int gravity,
         !std::ranges::contains(houses, u->Owner)) continue;
     const auto* type = u->GetTechnoType();
     if (!type || !types.contains(type)) continue;
-    // Resolve the current force-ground slot, including elite and alternate
-    // weapons. Never fall back to an unrelated secondary or beacon weapon.
     const int slot = u->SelectWeapon(dest);
     if (slot < 0 || slot >= TechnoTypeClass::MaxWeapons) continue;
     const auto* mount = u->GetWeapon(slot);
@@ -185,8 +176,6 @@ void Preview(const TacticalClass& view, const Terrain& terrain, int gravity,
     Gun gun{center, Read(muzzle), w->MinimumRange, u->GetWeaponRange(slot),
             Gravity(*w->Projectile, gravity), w->Lobber};
     if (!Valid(gun.muzzle)) continue;
-    // Native FLH includes the current turret angle. Isolate its fixed pivot
-    // for axial barrels. Side mounts and omni-fire keep the measured FLH.
     const int forward = mount->FLH.X;
     if (forward > 0 && forward <= 32*cell && !mount->FLH.Y && !w->OmniFire &&
         u->HasTurret()) {
@@ -219,7 +208,7 @@ void Preview(const TacticalClass& view, const Terrain& terrain, int gravity,
   marks.push_back(Project(view, aim, Symbol::Aim));
 }
 
-}  // namespace
+}
 
 void Display::Clear() noexcept {
   epoch_ = 0;
@@ -265,4 +254,4 @@ void Display::Update(bool enabled, uint64_t epoch, bool reveal, bool preview) {
   marks_.insert(marks_.end(), flight_.begin(), flight_.end());
 }
 
-}  // namespace yrtr::backend::features::arc
+}

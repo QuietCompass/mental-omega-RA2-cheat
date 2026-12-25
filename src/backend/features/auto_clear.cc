@@ -15,6 +15,7 @@ __YRTR_BEGIN_THIRD_PARTY_HEADERS
 #include "BulletTypeClass.h"
 #include "DisplayClass.h"
 #include "HouseTypeClass.h"
+#include "OverlayTypeClass.h"
 #include "RulesClass.h"
 #include "TerrainClass.h"
 #include "UnitClass.h"
@@ -28,6 +29,9 @@ namespace {
 using movement::Live;
 using movement::Lookup;
 using clearing::Position;
+using clearing::TargetKey;
+using yrpp::CellClass;
+using yrpp::OverlayTypeClass;
 using yrpp::FootClass;
 using yrpp::HouseClass;
 using yrpp::ObjectClass;
@@ -106,17 +110,26 @@ bool Safe(const yrpp::UnitClass& u, const HouseClass* player) {
   return c && !c->AttachedTag && c->GetUnit(u.OnBridge) == &u;
 }
 
+bool BuildingOwner(const yrpp::BuildingClass& b, const HouseClass* player) {
+  const auto& t = *b.Type;
+  if (!t.Wall && !(t.Nominal && !t.BaseNormal && t.Insignificant &&
+                    clearing::WallType(Text(t.Name), false)))
+    return Neutral(b.Owner, player);
+  const auto houses = Live(*HouseClass::Array);
+  const auto it = std::ranges::find(houses, b.Owner);
+  return it != houses.end() && clearing::WallOwner(int(it - houses.begin()), player, houses);
+}
+
 bool Safe(const yrpp::BuildingClass& b, const HouseClass* player) {
   if (b.Type->CanBeOccupied || b.BunkerLinkedItem ||
       b.BeingWarpedOut || b.WarpingOut) return false;
   const clearing::Status status{b.Health > 0 && b.IsAlive && !b.InLimbo && b.IsOnMap,
                                 b.Type->Immune, b.AttachedTag != nullptr,
-                                Neutral(b.Owner, player), b.Occupants.Count};
+                                BuildingOwner(b, player), b.Occupants.Count};
   if (!status.Open() || b.IsIronCurtained()) return false;
   const auto p = yrpp::CellClass::Coord2Cell(b.Location);
   const auto* base = Lookup({p.X, p.Y});
   if (!base || base->GetBuilding() != &b) return false;
-  // Tags can belong to any foundation cell, independently of the structure.
   const int w = b.Type->GetFoundationWidth(), h = b.Type->GetFoundationHeight(false);
   if (w <= 0 || h <= 0 || w > 32 || h > 32) return false;
   for (int y = 1 - h; y < h; ++y)
@@ -153,17 +166,18 @@ bool Eligible(const yrpp::TerrainTypeClass& t) {
 }
 
 bool Eligible(const yrpp::BuildingTypeClass& t) {
-  if (!t.Insignificant || t.InvisibleInGame) return false;
+  if ((!t.Insignificant && !t.Wall) || t.InvisibleInGame) return false;
   return clearing::Building({Text(t.Name), t.Nominal, t.Insignificant,
       t.CanBeOccupied, t.TechLevel,
       t.Capturable || t.NeedsEngineer, t.BridgeRepairHut,
       t.Bunker || t.IsBaseDefense || t.SecretLab || t.Hospital || t.Armory ||
       t.ProduceCashAmount > 0 || t.ConstructionYard || t.Refinery ||
-      t.WeaponsFactory || t.HasSuperWeapon() || t.Gate || t.Wall ||
+      t.WeaponsFactory || t.HasSuperWeapon() || t.Gate ||
+      t.LaserFence || t.LaserFencePost || t.FirestormWall ||
       t.PowerBonus > 0 || t.FactoryPlant || t.Radar || t.SpySat || t.Helipad ||
       t.UnitRepair || t.UnitReload || t.Cloning || t.Grinding || t.OrePurifier ||
       t.Factory != yrpp::AbstractType::None || Armed(t),
-      Explosive(t), t.Selectable, t.BaseNormal});
+      Explosive(t), t.Selectable, t.BaseNormal, t.Wall});
 }
 
 bool Eligible(const yrpp::UnitTypeClass& t) {
@@ -181,12 +195,63 @@ bool Eligible(const yrpp::UnitTypeClass& t) {
       t.Insignificant, ground, Armed(t), special, Explosive(t)});
 }
 
-// References here are limited to a single game-thread sampling pass.
-// Bind the validator at insertion so the object and its cast always agree.
+const OverlayTypeClass* Overlay(const CellClass& cell) {
+  const auto types = Live(*OverlayTypeClass::Array);
+  const int i = cell.OverlayTypeIndex;
+  return i >= 0 && i < std::ssize(types) ? types[i] : nullptr;
+}
+
+bool Eligible(const OverlayTypeClass& t) {
+  return t.Wall && !t.Immune && !t.Explodes && !t.ChainReaction &&
+         !t.Crate && !t.Tiberium && !t.IsRubble && !t.IsARock && !t.IsVeins &&
+         !t.IsVeinholeMonster && clearing::WallType(Text(t.Name), true) &&
+         (!t.CellAnim || !clearing::UnsafeEffect(t.CellAnim, Live(*yrpp::AnimTypeClass::Array)));
+}
+
+bool SafeWall(const CellClass& c, int overlay, const HouseClass* player) {
+  return c.OverlayTypeIndex == overlay && !c.AttachedTag && !c.Rubble &&
+         !c.ContainsBridge() && !c.ContainsBridgeEx() &&
+         clearing::WallOwner(c.WallOwnerIndex, player, Live(*HouseClass::Array)) &&
+         !c.GetBuilding() && !c.GetUnit(false) && !c.GetInfantry(false);
+}
+
+Position WallPos(const CellClass& c) {
+  const auto center = CellClass::Cell2Coord(c.MapCoords);
+  return {center.X, center.Y};
+}
+
+void RefreshWalls(clearing::WallIndex& walls) {
+  const auto* map = yrpp::MapClass::Instance.get();
+  const auto types = Live(*OverlayTypeClass::Array);
+  if (!map || !map->Cells.IsInitialized || !map->Cells.Items ||
+      map->Cells.Capacity <= 0 || types.empty()) {
+    walls = {};
+    return;
+  }
+  const int count = std::min(map->Cells.Capacity, int(yrpp::MapClass::MaxCells));
+  walls.Refresh(count, [&](int key) {
+    const auto* c = map->Cells.Items[key];
+    if (!c) return false;
+    const int i = c->OverlayTypeIndex;
+    return i >= 0 && i < std::ssize(types) && types[i] && types[i]->Wall &&
+           c->MapCoords.X == key % 512 && c->MapCoords.Y == key / 512;
+  });
+}
+
 struct Entry {
   ObjectClass* object;
   yrpp::Armor armor;
   bool (*safe)(const ObjectClass&, const HouseClass*);
+  CellClass* cell = nullptr;
+  int overlay = -1;
+
+  yrpp::AbstractClass* Target() const {
+    if (cell) return cell;
+    return object;
+  }
+  int Health() const {
+    return cell ? clearing::WallHealth(cell->OverlayData) : object->Health;
+  }
 
   template <class Object>
   static Entry For(Object& o) {
@@ -195,15 +260,39 @@ struct Entry {
     }};
   }
 
-  bool SafeNow(const HouseClass* player) const { return safe(*object, player); }
+  bool SafeNow(const HouseClass* player) const {
+    return cell ? SafeWall(*cell, overlay, player) : safe(*object, player);
+  }
 };
 
 struct Scene {
   std::vector<Entry> entries;
   std::vector<clearing::Candidate> candidates;
-  absl::flat_hash_map<uint32_t, ObjectClass*> tracked;
-  absl::flat_hash_set<uint32_t> allowed;
-  absl::flat_hash_set<uint32_t> requested;
+  absl::flat_hash_map<TargetKey, ObjectClass*> tracked;
+  absl::flat_hash_set<TargetKey> allowed;
+  absl::flat_hash_set<TargetKey> requested;
+  absl::flat_hash_map<const OverlayTypeClass*, bool> wall_types;
+
+  const OverlayTypeClass* Wall(const CellClass& c, int overlay, const HouseClass* p) {
+    const auto* t = Overlay(c);
+    if (!t || !t->Wall) return nullptr;
+    auto [it, fresh] = wall_types.try_emplace(t, false);
+    if (fresh) it->second = Eligible(*t);
+    return it->second && SafeWall(c, overlay, p) ? t : nullptr;
+  }
+
+  void ReadWalls(const clearing::WallIndex& walls, const HouseClass* player) {
+    walls.Each([&](int key) {
+      auto* cell = Lookup({key % 512, key / 512});
+      if (!cell) return;
+      const int overlay = cell->OverlayTypeIndex;
+      const auto* t = Wall(*cell, overlay, player);
+      if (!t) return;
+      const auto id = clearing::WallKey(key, overlay);
+      entries.push_back({nullptr, t->Armor, nullptr, cell, overlay});
+      candidates.push_back({id, WallPos(*cell), requested.contains(id)});
+    });
+  }
 
   template <class Object, class Type>
   void Read(HouseClass* player, bool search) {
@@ -249,28 +338,37 @@ struct Abilities {
     return w;
   }
 
-  int Range(const FootClass& u) const {
+  int Range(const FootClass& u, bool* walls = nullptr) const {
     const auto* t = u.GetTechnoType();
     if (!t || !types.contains(t)) return 0;
     int result = 0;
     const int count = std::clamp(t->WeaponCount, 2, int(t->MaxWeapons));
-    for (int i = 0; i < count; ++i)
-      if (Slot(u, i)) result = std::max(result, u.GetWeaponRange(i));
+    for (int i = 0; i < count; ++i) {
+      const auto* w = Slot(u, i);
+      if (!w) continue;
+      result = std::max(result, u.GetWeaponRange(i));
+      const auto* wh = w->Warhead;
+      if (walls && (wh->Wall || wh->WallAbsoluteDestroyer || wh->Wood)) *walls = true;
+    }
     return result;
   }
 
   bool Accept(const FootClass& u, const Entry& e) const {
     if (!e.SafeNow(u.Owner)) return false;
-    const int index = u.SelectWeapon(e.object);
+    auto* target = e.Target();
+    const int index = u.SelectWeapon(target);
     const auto* w = Slot(u, index);
-    if (!w || yrpp::MapClass::GetTotalDamage(w->Damage, w->Warhead, e.armor, 0) <= 0)
+    if (!w) return false;
+    if (e.cell && !clearing::BreaksWall(w->Warhead->Wall, w->Warhead->WallAbsoluteDestroyer,
+                                        w->Warhead->Wood, e.armor == yrpp::Armor::Wood))
       return false;
-    // Range orders candidates but does not reject a distant object. The
-    // engine resolves the approach and path for an object-directed order.
+    if ((!e.cell || !w->Warhead->WallAbsoluteDestroyer) &&
+        yrpp::MapClass::GetTotalDamage(w->Damage, w->Warhead, e.armor, 0) <= 0)
+      return false;
     if ((u.IsImmobilized || u.GetTechnoType()->Speed <= 0) &&
-        !u.IsCloseEnough(e.object, index)) return false;
+        !u.IsCloseEnough(target, index)) return false;
     using F = yrpp::FireError;
-    switch (u.GetFireErrorWithoutRange(e.object, index)) {
+    switch (u.GetFireErrorWithoutRange(target, index)) {
       case F::OK: case F::REARM: case F::ROTATING: case F::FACING:
       case F::CLOAKED: case F::RANGE: return true;
       default: return false;
@@ -278,15 +376,12 @@ struct Abilities {
   }
 };
 
-// Both events use verified YRpp constructors on the game thread. Give
-// Mission::Attack the exact object ID, never a forced shot at its old cell.
-// IDLE is the normal stop event and is used only for this group's own task.
 bool Room() {
   const auto& q = EventClass::OutList.get();
   return q.Count >= 0 && q.Count < 128 && q.Tail >= 0 && q.Tail < 128;
 }
 
-bool Send(FootClass* u, HouseClass* p, ObjectClass* target) {
+bool Send(FootClass* u, HouseClass* p, const Entry* target) {
   if (!Room() || !LiveSource(u, p) || p != HouseClass::CurrentPlayer.get())
     return false;
   const TargetClass source(u);
@@ -295,8 +390,9 @@ bool Send(FootClass* u, HouseClass* p, ObjectClass* target) {
     const EventClass stop(p->ArrayIndex, EventType::IDLE, source.m_ID, rtti);
     return EventClass::AddEvent(stop);
   }
-  const TargetClass to(target);
-  if (!to.m_ID || to.m_RTTI == static_cast<int>(yrpp::AbstractType::Cell)) return false;
+  const TargetClass to(target->Target());
+  const bool cell = to.m_RTTI == static_cast<int>(yrpp::AbstractType::Cell);
+  if (!to.m_ID || cell != (target->cell != nullptr)) return false;
   EventClass event(p->ArrayIndex, source, Mission::Attack, to,
                    TargetClass{}, TargetClass{});
   event.IsExecuted = false;
@@ -307,18 +403,16 @@ bool Send(FootClass* u, HouseClass* p, ObjectClass* target) {
       EventClass::AddEvent(event);
 }
 
-}  // namespace
+}
 
 void AutoClear::Reset() {
   group_ = {};
+  walls_ = {};
   outgoing_ = {};
   frame_ = -1;
   stopping_ = false;
 }
 
-// Consume only new local orders, including orders already drained by the
-// network between two samples. Remember the cursor again after sending our
-// own orders. Selection changes create no order, unlike a stop or a move.
 void AutoClear::ObserveOrders(bool baseline) {
   const auto& q = EventClass::OutList.get();
   if (q.Tail < 0 || q.Tail >= 128) { Reset(); return; }
@@ -342,8 +436,6 @@ void AutoClear::ObserveOrders(bool baseline) {
 
 uint32_t AutoClear::Toggle(bool enabled, uint32_t epoch, uint32_t owner) {
   if (!enabled) {
-    // Only retry stops that could not be posted because the ring was full.
-    // New manual orders still remove the affected member before any retry.
     stopping_ = true;
     return Update(epoch, owner);
   }
@@ -397,16 +489,23 @@ void AutoClear::Tick(uint32_t epoch, uint32_t owner, bool stop) {
   }
   std::erase_if(group_.units, [&](const auto& m) { return !sources.contains(m.first); });
   Scene scene;
-  bool search = false;
+  bool search = false, track_objects = false;
   for (const auto& [id, job] : group_.units) {
-    if (job.target) scene.requested.insert(job.target);
-    else if (search_allowed && now >= job.next_scan &&
+    if (job.target) {
+      scene.requested.insert(job.target);
+      track_objects |= !clearing::IsCellWall(job.target);
+    } else if (search_allowed && now >= job.next_scan &&
              Ready(*sources.at(id)) && Idle(*sources.at(id))) search = true;
   }
+  if (search_allowed) RefreshWalls(walls_);
   if (scene.requested.empty() && !search) return;
-  scene.Read<yrpp::TerrainClass, yrpp::TerrainTypeClass>(p, search);
-  scene.Read<yrpp::BuildingClass, yrpp::BuildingTypeClass>(p, search);
-  scene.Read<yrpp::UnitClass, yrpp::UnitTypeClass>(p, search);
+  if (search || track_objects) {
+    scene.Read<yrpp::TerrainClass, yrpp::TerrainTypeClass>(p, search);
+    scene.Read<yrpp::BuildingClass, yrpp::BuildingTypeClass>(p, search);
+    scene.Read<yrpp::UnitClass, yrpp::UnitTypeClass>(p, search);
+  }
+  const size_t object_count = scene.candidates.size();
+  bool walls_read = false;
   std::optional<Abilities> abilities;
   for (auto& [id, job] : group_.units) {
     auto* u = sources.at(id);
@@ -415,45 +514,65 @@ void AutoClear::Tick(uint32_t epoch, uint32_t owner, bool stop) {
       continue;
     }
     if (job.target) {
-      const auto it = scene.tracked.find(job.target);
-      if (it == scene.tracked.end()) {
+      CellClass* cell = nullptr;
+      ObjectClass* object = nullptr;
+      bool allowed = false;
+      if (clearing::IsCellWall(job.target)) {
+        const int key = clearing::WallCell(job.target);
+        cell = Lookup({key % 512, key / 512});
+        allowed = cell && scene.Wall(*cell, clearing::WallOverlay(job.target), p);
+      } else {
+        const auto it = scene.tracked.find(job.target);
+        if (it != scene.tracked.end()) object = it->second;
+        allowed = scene.allowed.contains(job.target);
+      }
+      if (!cell && !object) {
         job.Release(now, false);
         continue;
       }
-      auto* object = it->second;
-      const bool ours = u->Target == object;
+      const bool ours = cell ? u->Target == cell : u->Target == object;
       if (ours) job.accepted = true;
       const bool pending = !job.accepted && now - job.sent < 45 && !u->Target;
-      if (stop || !scene.allowed.contains(job.target)) {
+      if (stop || !allowed) {
         if ((ours || pending) && !Send(u, p, nullptr)) continue;
         job.Release(now, false);
         continue;
       }
       if (ours) {
-        if (job.Stalled(now, object->Health, Pos(*u).Distance2(Pos(*object))) &&
+        const int hp = cell ? clearing::WallHealth(cell->OverlayData) : object->Health;
+        const auto position = cell ? WallPos(*cell) : Pos(*object);
+        if (job.Stalled(now, hp, Pos(*u).Distance2(position)) &&
             Send(u, p, nullptr)) job.Release(now, true);
         continue;
       }
-      // A rejected or interrupted approach can drop the target before
-      // the stall timer expires. Try another object before returning to it.
       if (!pending) job.Release(now, true);
       continue;
     }
     if (!search || now < job.next_scan || !Idle(*u) || !Room()) continue;
     if (!abilities) abilities.emplace();
-    const int range = abilities->Range(*u);
+    bool can_breach = false;
+    const int range = abilities->Range(*u, &can_breach);
     if (range <= 0) { job.next_scan = now + 15; continue; }
+    if (can_breach && !walls_read) {
+      scene.ReadWalls(walls_, p);
+      walls_read = true;
+    }
     const Position here = Pos(*u);
-    const auto pick = clearing::Choose(job, now, here, range, scene.candidates,
+    const auto candidates = std::span(scene.candidates);
+    const auto pick = clearing::Choose(job, now, here, range,
+        can_breach ? candidates : candidates.first(object_count),
         [&](size_t i) { return abilities->Accept(*u, scene.entries[i]); });
     if (!pick) { job.next_scan = now + 15; continue; }
     const auto& e = scene.entries[*pick];
     auto& choice = scene.candidates[*pick];
-    if (e.object->UniqueID == choice.id && e.SafeNow(p) && Send(u, p, e.object)) {
-      job.Start(choice.id, now, e.object->Health, here.Distance2(choice.position));
+    const bool safe = e.cell
+        ? scene.Wall(*e.cell, clearing::WallOverlay(choice.id), p) != nullptr
+        : e.object->UniqueID == choice.id && e.SafeNow(p);
+    if (safe && Send(u, p, &e)) {
+      job.Start(choice.id, now, e.Health(), here.Distance2(choice.position));
       choice.assigned = true;
     }
   }
   ObserveOrders(true);
 }
-}  // namespace yrtr::backend::features
+}

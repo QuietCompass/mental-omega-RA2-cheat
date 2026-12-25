@@ -19,8 +19,6 @@ __YRTR_END_THIRD_PARTY_HEADERS
 namespace yrtr::backend::features {
 namespace {
 
-// YRpp's GetItem is an unchecked Items[i]. Refuse an incomplete vector
-// during loading/teardown and keep each supplemental pass bounded.
 template <typename T>
 bool ValidList(const yrpp::DynamicVectorClass<T>& list) {
   return list.IsInitialized && list.Items && list.Count > 0 &&
@@ -31,7 +29,6 @@ template <typename T>
 bool IsCurrentType(const T* type) {
   const auto& types = *T::Array;
   if (!type || !ValidList(types)) return false;
-  // A stale pointer must never be dereferenced to obtain its own index.
   return std::find(types.Items, types.Items + types.Count, type) !=
          types.Items + types.Count;
 }
@@ -56,12 +53,6 @@ bool __cdecl ShouldDrawHiddenTechno(const yrpp::ObjectClass* object) {
          techno->InWhichLayer() == yrpp::Layer::Underground;
 }
 
-// Underground tunnel units are deliberately removed from the map layer lists
-// while travelling, but remain in TechnoClass::Array with IsOnMap=false and
-// InLimbo=false. Scan that vanilla collection rather than Phobos' private
-// ScenarioExt ABI, and invoke only the normal renderer. This code never writes
-// object, cell, locomotor, visibility, or pathfinding state; the renderer may
-// still maintain its ordinary local redraw and selectable caches.
 void __cdecl DrawUndergroundUnitsLocally() {
   const auto& units = *yrpp::TechnoClass::Array;
   if (!ValidList(units)) return;
@@ -80,8 +71,6 @@ void __cdecl DrawUndergroundUnitsLocally() {
   }
 }
 
-// Only the synchronous supplemental draw may substitute its SHP visual.
-// No object address is retained past DrawIfVisible, even on nested draws.
 static const yrpp::TechnoClass* volatile supplemental_shape = nullptr;
 
 void DrawOneShape(const yrpp::TechnoClass* body, yrpp::RectangleStruct* bounds) {
@@ -91,10 +80,6 @@ void DrawOneShape(const yrpp::TechnoClass* body, yrpp::RectangleStruct* bounds) 
   supplemental_shape = outer;
 }
 
-// Infantry and UnitClass's non-voxel renderer both use the +0x50C dispatcher.
-// DrawObject calls VisualCharacter at +0x24 and case 5 returns at 0x706602.
-// ESI=this, EAX=visual. Replay the ECX load, preserving the caller's stack.
-// No change to VisualCharacter, visibility flags or native draw submissions.
 void __declspec(naked) __cdecl DrawHiddenShapeLocally() {
   static constexpr uint32_t kJumpBack =
       hook::GetJumpBack(hook::kHpInfantryShapeVisual);
@@ -110,13 +95,6 @@ void __declspec(naked) __cdecl DrawHiddenShapeLocally() {
   }
 }
 
-// Fully hidden infantry may no longer be submitted to DrawIfVisible because
-// NeedsRedraw is clear. The former hook at 0x006F536F was not an SHP-body gate:
-// Phobos' 0x006F534E DrawExtras hook skips that block, and vtable slot 0x454 is
-// DrawVeterancyPips. After the native Ground layer, enumerate the live
-// InfantryClass collection and submit only objects whose renderer-local
-// VisualCharacter is actually Hidden. This excludes cloak transitions and
-// detected/shadowy infantry, preventing a second draw of their native pass.
 void __cdecl DrawHiddenInfantryLocally() {
   const auto& infantry_list = *yrpp::InfantryClass::Array;
   if (!ValidList(infantry_list)) return;
@@ -136,9 +114,6 @@ void __cdecl DrawHiddenInfantryLocally() {
   }
 }
 
-// UnitClass::DrawIt dispatches non-voxel bodies through +0x558. Their SHP
-// calls reach the same Hidden exit as infantry. Submit only a fully hidden
-// live shape in the ground pass. Never send a SHP to the voxel renderer.
 void __cdecl DrawHiddenUnitShapesLocally() {
   const auto& units = *yrpp::UnitClass::Array;
   if (!ValidList(units)) return;
@@ -157,14 +132,6 @@ void __cdecl DrawHiddenUnitShapesLocally() {
   }
 }
 
-// ObjectClass::DrawIfVisible reads EvenIfCloaked at 0x005F4B2C. When the
-// original caller did not already request drawing, replace only that local
-// argument result for a cloaked or currently underground techno. The original
-// InLimbo check at 0x005F4B3E and all later clipping/drawing code still run.
-//
-// At this point ESI is ObjectClass* and the argument is [esp + 0x2C].
-// pushad preserves the renderer's registers; its saved EAX is at [esp + 0x1C],
-// so writing AL there reproduces the original `mov al`/`test al` contract.
 void __declspec(naked) __cdecl DrawHiddenTechnoLocally() {
   static constexpr uint32_t kJumpBack =
       hook::GetJumpBack(hook::kHpHiddenUnitDisplay);
@@ -186,11 +153,6 @@ void __declspec(naked) __cdecl DrawHiddenTechnoLocally() {
   }
 }
 
-// UnitClass::DrawIt receives VisualCharacter's result in EAX and keeps the
-// UnitClass pointer in ESI. Preserve the native Hidden exit for every object
-// except a cloaked or currently underground techno. This is intentionally
-// renderer-local: VisualCharacter itself remains untouched for selection,
-// targeting, AI, and network simulation callers.
 void __declspec(naked) __cdecl DrawHiddenUnitLocally() {
   static constexpr uint32_t kContinueDrawing =
       hook::GetJumpBack(hook::kHpHiddenUnitConcreteDraw);
@@ -213,10 +175,6 @@ void __declspec(naked) __cdecl DrawHiddenUnitLocally() {
   }
 }
 
-// TacticalClass::RenderLayers enters 0x006D95A1 with EAX equal to the layer it
-// has just finished. Render the off-map underground list after Underground and
-// the fully Hidden SHP bodies after Ground, then reproduce the overwritten
-// instructions. pushad preserves the complete native layer-loop contract.
 void __declspec(naked) __cdecl DrawSupplementalLayersLocally() {
   static constexpr uint32_t kJumpBack =
       hook::GetJumpBack(hook::kHpUndergroundUnitRenderPass);
@@ -244,10 +202,6 @@ void __declspec(naked) __cdecl DrawSupplementalLayersLocally() {
   }
 }
 
-// UnitClass::DrawIt has already kept the real UnitTypeClass in EDI. The
-// original block replaces EDI with GetDisguise(true), and the next block uses
-// that replacement to choose VXL versus SHP. Omitting the lookup here keeps a
-// Mirage-style vehicle on the real tank renderer instead of the tree renderer.
 void __declspec(naked) __cdecl SelectOriginalUnitDrawType() {
   static constexpr uint32_t kJumpBack =
       hook::GetJumpBack(hook::kHpDisguisedUnitTypeSelection);
@@ -256,8 +210,6 @@ void __declspec(naked) __cdecl SelectOriginalUnitDrawType() {
   }
 }
 
-// DrawVXL immediately divides by the main HVA frame count and may do
-// the same for a turret. Never pass a terrain SHP or incomplete art here.
 bool HasVoxelFrames(const yrpp::ObjectTypeClass* type) {
   const auto& body = type->MainVoxel;
   const auto* turret = type->TurretVoxel.HVA;
@@ -272,8 +224,6 @@ yrpp::ObjectTypeClass* __cdecl ResolveAresUnitDrawType(
   if (selected_type == disguise && selected_type != unit->Type) {
     selected_type = unit->Type;
   }
-  // Preserve valid deployed, water and other Ares art. Compare addresses
-  // before touching an unfamiliar type, including a just-expired disguise.
   if (selected_type != unit->Type && selected_type) {
     const auto& types = *yrpp::UnitTypeClass::Array;
     if (ValidList(types) &&
@@ -285,10 +235,6 @@ yrpp::ObjectTypeClass* __cdecl ResolveAresUnitDrawType(
   return HasVoxelFrames(unit->Type) ? unit->Type : nullptr;
 }
 
-// Ares' hook at 0x0073B4A0 returns directly to 0x0073B4DA with UnitClass* in
-// EBP and its effective draw type in EBX. pushad keeps the renderer state; its
-// saved EBX slot is [esp + 0x10]. Correct only an actual disguise, reproduce
-// the overwritten `mov eax,[ebp+0x538]`, then resume at 0x0073B4E0.
 void __declspec(naked) __cdecl CorrectDisguisedUnitDrawTypeAfterAres() {
   static constexpr uint32_t kJumpBack =
       hook::GetJumpBack(hook::kHpDisguisedUnitAresContinuation);
@@ -310,7 +256,7 @@ void __declspec(naked) __cdecl CorrectDisguisedUnitDrawTypeAfterAres() {
   }
 }
 
-}  // namespace
+}
 
 HiddenUnitDisplay::HiddenUnitDisplay(hook::MemoryAPI* memory)
     : memory_(memory) {
@@ -355,8 +301,6 @@ bool HiddenUnitDisplay::SetEnabled(bool enabled) {
     return item.call ? memory_->HookCall(item.point, item.procedure)
                      : memory_->HookJump(item.point, item.procedure);
   };
-  // Draw first, route clicks last. Undo only the changes made by this
-  // transition, in reverse order, including a failed disable.
   std::array<const Binding*, std::size(bindings)> changed{};
   size_t count = 0;
   for (size_t i = 0; i < std::size(bindings); ++i) {
@@ -380,4 +324,4 @@ bool HiddenUnitDisplay::SetEnabled(bool enabled) {
   return enabled_;
 }
 
-}  // namespace yrtr::backend::features
+}

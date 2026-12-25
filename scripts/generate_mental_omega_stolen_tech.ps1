@@ -91,12 +91,6 @@ if ($stolenTypeCount -eq 0) {
 }
 
 $output = [Collections.Generic.List[string]]::new()
-$output.Add(
-  '# Generated from Mental Omega 3.3.6 "INI/Game Options/Stolen Tech.ini".'
-)
-$output.Add(
-  '# The common CYCOM entry is deliberately assigned to every playable faction.'
-)
 $output.Add('[tech_stolen_additions]')
 foreach ($faction in $ownerGroups.Keys) {
   $output.Add("$faction = [")

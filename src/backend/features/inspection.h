@@ -17,7 +17,6 @@ class Inspection {
                        const TechnologyUnlock& unlock);
 
  private:
-  // Identity tokens are compared only, never used to recover pointers.
   struct Identity {
     uintptr_t scenario = 0, player = 0;
     uint32_t house_id = 0;
@@ -35,5 +34,5 @@ class Inspection {
   std::shared_ptr<const TechCatalog> catalog_;
 };
 
-}  // namespace features
-}  // namespace yrtr::backend
+}
+}

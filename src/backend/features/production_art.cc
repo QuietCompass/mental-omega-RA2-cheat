@@ -30,7 +30,6 @@ std::string Name(yrpp::CCINIClass& art, const char* section) {
 
 Thumbnail Read(const std::string& filename) {
   if (!SafeName(filename)) return {};
-  // CCFileClass resolves both loose files and the game's mounted MIX files.
   std::unique_ptr<yrpp::CCFileClass, yrpp::GameDeleter> file(
       yrpp::GameCreate<yrpp::CCFileClass>(filename.c_str()));
   if (!file || !file->Exists() || !file->Open(yrpp::FileAccessMode::Read)) return {};
@@ -42,7 +41,7 @@ Thumbnail Read(const std::string& filename) {
   return got == size ? Decode(bytes) : Thumbnail{};
 }
 
-}  // namespace
+}
 
 Thumbnail Cache::For(const yrpp::TechnoTypeClass& type) {
   const auto* id = Section(type.ID);
@@ -53,8 +52,6 @@ Thumbnail Cache::For(const yrpp::TechnoTypeClass& type) {
   auto& art = yrpp::CCINIClass::INI_Art.get();
   auto filename = Name(art, image);
   if (filename.empty()) filename = Name(art, id);
-  // Some game sessions no longer retain all art sections. Reopen artmo.ini
-  // at most once per scenario and save names only, never engine objects.
   if (filename.empty() && !tried_art_) {
     tried_art_ = true;
     std::unique_ptr<yrpp::CCINIClass, yrpp::GameDeleter> source(
@@ -83,4 +80,4 @@ Thumbnail Cache::For(const yrpp::TechnoTypeClass& type) {
   entry->second = Read(filename);
   return entry->second;
 }
-}  // namespace yrtr::backend::features::cameo
+}

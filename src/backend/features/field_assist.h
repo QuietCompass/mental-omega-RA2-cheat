@@ -33,4 +33,4 @@ class FieldAssist {
   clearing::Outgoing commands_;
   std::unordered_map<uint32_t, support::Miner> miners_;
 };
-}  // namespace yrtr::backend::features
+}

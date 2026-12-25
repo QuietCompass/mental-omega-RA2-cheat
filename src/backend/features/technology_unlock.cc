@@ -114,8 +114,6 @@ SidebarModule ResolveSidebarModule() {
 }
 
 const SidebarModule& SidebarRuntime() {
-  // Syringe loads all extensions before the first gameplay update. Only the
-  // module base survives a match change, never a vector allocation or object.
   static const SidebarModule module = ResolveSidebarModule();
   return module;
 }
@@ -147,10 +145,6 @@ sidebar::AddResult AddMissingCameo(yrpp::AbstractType kind, int index) {
 using RecheckCameosFn = bool(__thiscall*)(yrpp::StripClass*);
 thread_local std::optional<sidebar::Key> revoking_cameo;
 
-// Ares's first-rejection scan and subsequent compaction each push one row.
-// The original predicate returns bool in AL and pops four bytes (ret 4).
-// Intercept only these two UI decisions, before the native removal path
-// could abandon a retained order. All other checks retain their original ABI.
 bool __stdcall AresShouldRemoveCameo(const yrpp::BuildType* row) {
   if (!row) return false;
   using Predicate = bool(__stdcall*)(const yrpp::BuildType*);
@@ -185,7 +179,7 @@ yrpp::TechnoTypeClass* FindBuildType(yrpp::AbstractType type, int index) {
   }
 }
 
-}  // namespace
+}
 
 TechnologyUnlock* TechnologyUnlock::active_instance_ = nullptr;
 
@@ -215,11 +209,6 @@ yrpp::CanBuildResult __fastcall TechnologyUnlock::CanBuildHook(
 yrpp::CanBuildResult __fastcall TechnologyUnlock::SingleplayerFactorySearchHook(
     yrpp::HouseClass* house, void*, const yrpp::TechnoTypeClass* tech,
     bool build_limit_only, bool allow_if_in_production) {
-  // 0x5F79A3 runs again when a synchronized Produce event searches for a
-  // compatible factory. Bypassing this call in LAN/Internet would let only
-  // the modified peer create the production queue and desynchronize the
-  // match, so map-level TechLevel/prerequisite overrides are bypassed only
-  // when no remote simulation exists.
   if (yrpp::SessionClass::IsSingleplayer() && active_instance_ != nullptr &&
       house == yrpp::HouseClass::CurrentPlayer &&
       active_instance_->IsExplicitlyUnlocked(tech)) {
@@ -251,17 +240,6 @@ bool __cdecl ShouldRetainUnlockedBuildType(yrpp::AbstractType type, int index) {
   return TechnologyUnlock::ShouldRetainBuildType(type, index);
 }
 
-// All rejection paths in StripClass::RecheckCameos converge at 0x006AA7B6
-// with ESI pointing to the current 0x34-byte BuildType and EDI equal to zero.
-// The following native block may enqueue EventType::Abandon through
-// BuildType::CurrentFactory, clear the row, and decrement CameoCount.
-//
-// Resolve the type from the stable ItemType/ItemIndex pair rather than EBX:
-// the null-FindFactory path can arrive here without a usable EBX. Explicitly
-// retained rows take the native keep exit before any queue or progress write.
-// Otherwise reproduce the overwritten mov/cmp exactly. pushad protects the
-// game's registers while the __cdecl predicate is evaluated; popad does not
-// alter the flags produced by test.
 void __declspec(naked) PreventUnlockedCameoRemovalHook() {
   static constexpr uint32_t kResumeOriginal =
       hook::GetJumpBack(hook::kHpLocalTechPreventUnlockedCameoRemoval);
@@ -287,7 +265,7 @@ void __declspec(naked) PreventUnlockedCameoRemovalHook() {
   }
 }
 
-}  // namespace
+}
 
 bool TechnologyUnlock::IsExplicitlyUnlocked(
     const yrpp::TechnoTypeClass* tech) const {
@@ -318,9 +296,6 @@ bool TechnologyUnlock::HasProductionQueued(const yrpp::TechnoTypeClass* tech) {
   if (tech == nullptr || player == nullptr) {
     return false;
   }
-  // FindByOwnerAndProduct only reads FactoryClass::CountTotal. Do not copy its
-  // result into BuildType::CurrentFactory or otherwise rebind a cameo: that
-  // previously caused one factory to be shared by unrelated BuildType rows.
   return !ProductionReady() ||
          yrpp::FactoryClass::FindByOwnerAndProduct(player, tech) != nullptr;
 }
@@ -352,8 +327,6 @@ void TechnologyUnlock::Inspect(const yrpp::TechnoTypeClass* type,
   status.retiring = retiring_ids_.contains(id);
   status.sidebar = SidebarContains(kind, index);
   status.queued = HasProductionQueued(type);
-  // The trainer replaces individual UI call sites only. A direct query here
-  // preserves native/Ares checks, including build limits for a fresh order.
   status.can_build = static_cast<int>(player->CanBuild(type, false, false));
 }
 
@@ -415,8 +388,6 @@ bool TechnologyUnlock::Unlock(yrpp::TechnoTypeClass* tech, TechList& source) {
 }
 
 bool TechnologyUnlock::SidebarChanged() {
-  // Placement and production completion can rebuild a strip without going
-  // through the RecheckCameos call site. Counts alone miss same-size swaps.
   const auto view = ReadSidebar();
   return view && view->Observe(sidebar_items_);
 }
@@ -424,8 +395,6 @@ bool TechnologyUnlock::SidebarChanged() {
 bool TechnologyUnlock::EnsureRetainedCameos() {
   bool added = false;
   bool deferred = false;
-  // Reuse the validated view only while doing lookups. A native insertion
-  // may sort or reallocate any strip, so always discard it before the call.
   auto view = ReadSidebar();
   auto ensure_source = [&added, &deferred, &view](const TechList& source) {
     for (const std::string& id : source) {
@@ -492,9 +461,6 @@ size_t TechnologyUnlock::UnlockScenarioOwnerTechnology(int side_index) {
     if (house_type == nullptr || house_type->SideIndex != side_index) {
       continue;
     }
-    // Owner= is parsed as a HouseType bitfield. Match the exact parent
-    // country index used by HouseClass::InOwners/CanExpectToBuild so custom
-    // countries and Ares inheritance retain the game's own semantics.
     const int owner_index = house_type->FindParentCountryIndex();
     if (owner_index >= 0 && owner_index < 32) {
       side_owner_mask |= DWORD{1} << owner_index;
@@ -583,8 +549,6 @@ bool TechnologyUnlock::RemoveSidebarCameo(yrpp::TechnoTypeClass* tech) {
   const yrpp::AbstractType type = tech->WhatAmI();
   const int index = tech->GetArrayIndex();
   if (SidebarRuntime().base) {
-    // Ares owns the strip, scroll position and row lifetime. Ask it to
-    // compact this idle key only, without evaluating any other order.
     const sidebar::Key key{type, index};
     for (const auto& check : hook::AresCameoChecks(SidebarRuntime().base)) {
       if (!memory_->HasHook(check)) return false;
@@ -700,9 +664,6 @@ void TechnologyUnlock::Update(bool game_active) {
         Relock(scenario_faction_ids_, true);
         faction_sources_loaded_ = false;
       } else {
-        // A new scenario owns a new set of runtime type objects and a rebuilt
-        // sidebar. Drop only stable IDs here; never resolve the previous
-        // map's temporary types against the new arrays.
         ClearFactionSourcesForUnloadedScenario();
       }
       LoadFactionSourcesForCurrentScenario();
@@ -757,7 +718,6 @@ yrpp::TechnoTypeClass* TechnologyUnlock::FirstSelectedType() {
 }
 
 void TechnologyUnlock::ResetSessionSources() {
-  // Do not resolve old IDs against new arrays or remove another house's rows.
   ClearFactionSourcesForUnloadedScenario();
   selected_ids_.clear();
   catalog_ids_.clear();
@@ -809,8 +769,6 @@ void TechnologyUnlock::ApplyAction(TechActionResult& result) {
     }
     sidebar->SidebarNeedsRepaint();
   } else if (catalog && catalog_ids_.erase(key)) {
-    // Retire just this source. A queued product keeps its native factory
-    // until the order drains, and independent permissions stay effective.
     TechList removed{key};
     Relock(removed, true);
   }
@@ -868,8 +826,6 @@ bool TechnologyUnlock::SetFactionEnabled(bool enabled, bool game_active) {
 }
 
 int TechnologyUnlock::ClearManualUnlocks() {
-  // Drain both manual sources before checking any sidebar entry. A shared
-  // type is retired once. Relock still honours factions and active orders.
   if (selected_ids_.empty() && catalog_ids_.empty()) return 0;
   selected_ids_.insert(catalog_ids_.begin(), catalog_ids_.end());
   catalog_ids_.clear();
@@ -896,4 +852,4 @@ bool TechnologyUnlock::SetSelectedEnabled(bool enabled, bool game_active) {
   return true;
 }
 
-}  // namespace yrtr::backend::features
+}

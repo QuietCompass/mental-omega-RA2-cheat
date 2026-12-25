@@ -1,7 +1,7 @@
 #include "backend/hook/memory_api.h"
 
 #include "base/windows_shit.h"
-#define EAT_SHIT_FIRST  // prevent linter move windows shit down
+#define EAT_SHIT_FIRST
 #include "base/logging.h"
 
 namespace yrtr {
@@ -111,16 +111,15 @@ bool MemoryAPI::HookJump(const HookPoint hook_point, void* dest) {
   if (hooks_.contains(addr)) {
     return true;
   }
-  // jmp <function>
   if (asm_len < 5) {
     asm_len = 5;
   }
   absl::InlinedVector<uint8_t, 10> asm_code(asm_len);
-  asm_code[0] = static_cast<uint32_t>(0xE9);  // jmp
+  asm_code[0] = static_cast<uint32_t>(0xE9);
   *reinterpret_cast<int32_t*>(&asm_code[1]) =
       static_cast<int32_t>(reinterpret_cast<uint32_t>(dest) - (addr + 5));
   for (size_t i = 5; i < asm_len; i++) {
-    asm_code[i] = static_cast<uint32_t>(0x90);  // nop
+    asm_code[i] = static_cast<uint32_t>(0x90);
   }
   return WriteHook(hook_point, asm_code);
 }
@@ -136,11 +135,11 @@ bool MemoryAPI::HookCall(const HookPoint hook_point, void* dest) {
     asm_len = 5;
   }
   absl::InlinedVector<uint8_t, 10> asm_code(asm_len);
-  asm_code[0] = static_cast<uint32_t>(0xE8);  // call
+  asm_code[0] = static_cast<uint32_t>(0xE8);
   *reinterpret_cast<int32_t*>(&asm_code[1]) =
       static_cast<int32_t>(reinterpret_cast<uint32_t>(dest) - (addr + 5));
   for (size_t i = 5; i < asm_len; i++) {
-    asm_code[i] = static_cast<uint32_t>(0x90);  // nop
+    asm_code[i] = static_cast<uint32_t>(0x90);
   }
   return WriteHook(hook_point, asm_code);
 }
@@ -185,7 +184,7 @@ bool MemoryAPI::WriteHook(HookPoint hook_point,
                           std::span<const uint8_t> code) {
   const uint32_t addr = hook_point.address;
   absl::InlinedVector<uint8_t, 10> original_code(code.size(), 0);
-  if (!ReadMemory(addr, /*out*/ original_code)) {
+  if (!ReadMemory(addr, original_code)) {
     return false;
   }
   const std::span<const uint8_t> expected = hook_point.ExpectedBytes();
@@ -212,6 +211,6 @@ void MemoryAPI::RestoreAllHooks() {
   hooks_.clear();
 }
 
-}  // namespace hook
-}  // namespace backend
-}  // namespace yrtr
+}
+}
+}

@@ -33,16 +33,12 @@ void Inspection::Observe(bool available) {
     next.side = player->Type->SideIndex;
     next.file = InspectionText(scenario->FileName, std::size(scenario->FileName));
   }
-  // Scenario::UniqueID also advances when objects spawn. A frame rewind
-  // covers a same-map restart even when the allocator reuses addresses.
   if (identity_ != next || frame < last_frame_) {
     identity_ = std::move(next);
     catalog_.reset();
     SessionCells().Clear();
     ++epoch_;
   }
-  // A vector reallocation in a live scenario invalidates the catalog, not
-  // permissions. Its storage address is only a comparison token.
   const auto storage = identity_.scenario ? reinterpret_cast<uintptr_t>(types->Items) : 0;
   const int count = identity_.scenario ? types->Count : 0;
   if (storage != types_identity_ || count != type_count_) {
@@ -97,4 +93,4 @@ InspectionReply Inspection::Read(const InspectionRequest& request,
   return result;
 }
 
-}  // namespace yrtr::backend::features
+}

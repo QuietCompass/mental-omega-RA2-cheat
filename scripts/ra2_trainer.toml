@@ -1,8 +1,5 @@
 [ra2_trainer]
 port = 35271
-# Ctrl+Alt+Space: show/minimize. Ctrl+Alt+U: snapshot without changing focus.
 window_shortcuts = true
 
-# In-game actions are handled by the overlay. Leave desktop bindings empty
-# so a separate debug client cannot intercept game commands.
 [hotkeys]

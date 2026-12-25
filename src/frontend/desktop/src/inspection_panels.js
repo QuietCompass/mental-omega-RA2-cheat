@@ -10,7 +10,6 @@ const format = (value) => Number.isFinite(value) ? number.format(value) : '—';
 const kindName = (key) => KINDS[key] || '其他';
 const splitIds = (text) => (text || '').split(',').map((id) => id.trim()).filter(Boolean);
 
-// Game and map text is always inserted as text, including names and internal IDs.
 function el(tag, css, ...content) {
   const node = document.createElement(tag);
   if (css) node.className = css;
@@ -230,7 +229,6 @@ function factoryCard() {
         balance.textContent = '剩余费用 ' + format(factory.remaining_cost);
       }
 
-      // Retain unchanged queue rows while progress and resources tick.
       const waiting = factory.queue;
       if (waiting.length === lastQueue?.length && waiting.every((item, i) =>
         item.id === lastQueue[i].id && item.count === lastQueue[i].count &&
@@ -344,7 +342,6 @@ function compareRules(entry, rulesRead) {
     const ids = typeof base === 'string';
     const original = ids ? splitIds(base).join('、') : base >= 0 ? format(base) : '';
     const current = ids ? splitIds(live).join('、') : format(live);
-    // Country masks expand in game order, which may differ from INI order.
     const canonical = (text) => [...new Set(splitIds(text.toLowerCase()))].sort().join(',');
     const changed = original && current &&
       (ids ? canonical(base) !== canonical(live) : base !== live);

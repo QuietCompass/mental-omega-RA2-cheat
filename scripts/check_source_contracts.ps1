@@ -208,13 +208,13 @@ foreach ($requiredLocalSelectionGuard in @(
     'kHpLocalSelectAllUnitsRectangle',
     'AbstractFlags::Foot',
     'IsUnitSelectionCandidate',
-    'buildings, targeting and simulation callers retain',
+    'jne restore_edx',
     'call dword ptr [eax + 13Ch]',
-    'ObjectClass::Select',
-    'DisplayClass::DecideAction',
-    'instance-only Spawned byte',
-    'Tactical rectangle selection',
-    'CanBeSelectedNow')) {
+    'ReadSpawnedForObjectSelect',
+    'ReadSpawnedForLocalSelectionAction',
+    'mov al, byte ptr [edi + 3D4h]',
+    'AllowRectangleSelectionCandidate',
+    'jz native_call')) {
   if (-not $selectAllUnits.Contains($requiredLocalSelectionGuard)) {
     throw "Local selection is missing its UI-only guard: $requiredLocalSelectionGuard"
   }
@@ -250,8 +250,8 @@ foreach ($requiredHiddenInfantryGuard in @(
     'VisualType::Hidden',
     'DrawIfVisible(bounds, true, 0)',
     'cmp eax, 2',
-    'vtable slot 0x454 is',
-    'Phobos'' 0x006F534E')) {
+    'call DrawHiddenInfantryLocally',
+    'kHpInfantryShapeVisual, DrawHiddenShapeLocally')) {
   if (-not $hiddenUnitDisplay.Contains($requiredHiddenInfantryGuard)) {
     throw "Hidden infantry redraw is missing its visual guard: $requiredHiddenInfantryGuard"
   }
@@ -353,6 +353,11 @@ foreach ($requiredProxyGuard in @(
     'kHpProxyMegaMissionCall',
     'kHpProxyTargetEventHouse',
     'kHpProxyUnitCellActionHouse01',
+    'kHpProxyInfantryCellEntry',
+    'kHpProxyInfantryCellWeapon',
+    'kHpProxyInfantryCellDeployed',
+    'proxy::InfantryCellControl(house, source, IsProxySource, EnemyComputer)',
+    'CheckInfantryCellHouse',
     'kHpProxyObjectCursor',
     'kHpProxyCellCursor',
     'EnemyComputer(first->Owner)',
@@ -876,6 +881,12 @@ if ($enumByName['AutoClear'] -ne 46 -or $defaultByName['AutoClear'] -or
     !$clear.Contains('u.Passengers.FirstPassenger') -or !$clear.Contains('t.Explodes') -or
     !$clear.Contains('t.DeathWeapon != rules->DeathWeapon') -or !$clear.Contains('clearing::UnsafeEffect(') -or
     !$clear.Contains('e.SafeNow(p)') -or !$clear.Contains('scene.allowed.contains(job.target)') -or
+    !$clear.Contains('clearing::WallOwner(c.WallOwnerIndex, player') -or
+    !$clear.Contains('scene.Wall(*cell, clearing::WallOverlay(job.target), p)') -or
+    !$clear.Contains('clearing::BreaksWall(') -or !$clear.Contains('!t.ChainReaction') -or
+    !$clear.Contains('cell != (target->cell != nullptr)') -or
+    !$clear.Contains('scene.ReadWalls(walls_, p)') -or
+    $clear -match 'SetWallOwner|->(OverlayData|OverlayTypeIndex|WallOwnerIndex)\s*=(?!=)' -or
     ($clear + $clearingPlan) -match 'spawnmap\.ini|FindOrAllocate|(?-i:(?:\.|->)ID\b)' -or
     !$clear.Contains('t.CanBeOccupied') -or !$clear.Contains('b.Type->CanBeOccupied') -or
     !$clearingPlan.Contains('t.garrisonable') -or
@@ -889,7 +900,7 @@ if ($enumByName['AutoClear'] -ne 46 -or $defaultByName['AutoClear'] -or
     $clearingPlan -match 'yrpp::|EventClass') {
   throw 'Clearing requires a captured own group, object guards and native orders only.'
 }
-Write-Output '[OK] Continuous clearing, independent takeover and guarded civilian objects.'
+Write-Output '[OK] Continuous clearing, independent takeover, guarded civilian objects and wall cells.'
 Write-Output '[OK] Eleven action hotkeys, three tab hotkeys, 23 click-only actions, native square and coast movement.'
 
 
@@ -970,6 +981,19 @@ if (!$field.Contains('current_objects.contains(entry)') -or
   throw 'Balanced transport must use checked, read-only cargo and native-compatible orders.'
 }
 Write-Output '[OK] Proportional transport uses current passenger kinds and preloaded cargo.'
+if (!$supportPlan.Contains('engineer && !vehicle_thief') -or
+    !$supportPlan.Contains('return a == Action::Capture;') -or
+    !$field.Contains('support::Role(t->Occupier, t->Engineer, t->VehicleThief)') -or
+    !$field.Contains('owner->IsNeutral()') -or
+    !$field.Contains('seats.push_back({1, true})') -or
+    !$field.Contains('p.driver != t.vehicle') -or
+    !$field.Contains('support::DriveCursor(p.unit->MouseOverObject(t.unit, true))') -or
+    !$field.Contains('!driver_target(target)') -or
+    !$field.Contains('!support::DriveCursor(action)') -or
+    !$field.Contains('!CanApproach(*source, *mover, approaches[item.seat])')) {
+  throw 'Driving requires a selected engineer, reachable vehicle, one seat and native Capture.'
+}
+Write-Output '[OK] Engineer driving uses one native capture per reachable vacant vehicle.'
 if (!$supportPlan.Contains('a == Action::Capture') -or
     !$field.Contains('support::GarrisonEdges(') -or
     !$field.Contains('c->GetBuilding() == &b') -or
@@ -1060,8 +1084,8 @@ $productVersions = @(
 if (@($productVersions | Select-Object -Unique).Count -ne 1) {
   throw "Product versions differ: $($productVersions -join ', ')"
 }
-if ($productVersions[0] -ne '7.40.17') {
-  throw "Unexpected product version: $($productVersions[0]); expected 7.40.17"
+if ($productVersions[0] -ne '7.40.21') {
+  throw "Unexpected product version: $($productVersions[0]); expected 7.40.21"
 }
 foreach ($placeholder in @(
     '@PROJECT_VERSION_MAJOR@',

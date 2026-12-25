@@ -1,12 +1,11 @@
 [package]
 name = "ra2_trainer"
-version = "7.40.17"
+version = "7.40.21"
 description = "Mental Omega Local Assist"
 authors = ["AdjWang", "Mental Omega Local Assist contributors"]
 edition = "2021"
 
 [lib]
-# Keep the library name distinct from the Windows executable target.
 name = "ra2_trainer_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 

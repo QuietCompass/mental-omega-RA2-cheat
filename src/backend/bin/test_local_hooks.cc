@@ -1,5 +1,3 @@
-// Exercise the actual Win32 feature transactions against inert copies of
-// the documented bytes. This executable never opens or runs the game.
 #include "base/windows_shit.h"
 
 #include <algorithm>
@@ -18,6 +16,7 @@
 #include "backend/features/local_movement.h"
 #include "backend/features/local_shroud.h"
 #include "backend/features/proxy_cursor.h"
+#include "backend/features/proxy_input.h"
 #include "backend/features/unit_proxy_control.h"
 #include "backend/features/sidebar_cameos.h"
 #include "backend/features/unit_activity.h"
@@ -32,7 +31,7 @@ uint8_t* TestImageBytes(uint32_t address, size_t size) {
   CHECK_LE(size, image.size() - offset);
   return image.data() + offset;
 }
-}  // namespace yrtr::backend::hook
+}
 
 namespace {
 using namespace yrtr::backend;
@@ -60,7 +59,6 @@ class Fixture {
     CHECK(toggle(true));
     CHECK(!toggle(false));
     check(false);
-    // A mismatch must leave that site untouched and restore all earlier sites.
     for (size_t i = every_site ? 0 : N - 1; i < N; ++i) {
       auto* byte = TestImageBytes(points[i].address, 1);
       *byte ^= 1;
@@ -87,23 +85,23 @@ void VerifyAutoRepair() {
   CHECK(!item.Ready(true, true, 3000));
   CHECK(item.Ready(true, true, 3001));
   item.Submitted(false);
-  CHECK(item.Ready(true, true, 3001));  // queue was full
+  CHECK(item.Ready(true, true, 3001));
   item.Submitted(true);
-  item.Observe(17, 52, 105, true, false, false);  // delayed delivery
+  item.Observe(17, 52, 105, true, false, false);
   CHECK(!item.Ready(true, true, 4000));
   item.Observe(17, 52, 110, true, true, false);
-  item.Observe(17, 52, 115, true, false, false);  // manual cancellation
+  item.Observe(17, 52, 115, true, false, false);
   CHECK(!item.Ready(true, true, 5000));
   item.Observe(17, 52, 120, false, false, false);
-  item.Observe(17, 52, 125, true, false, false);  // damage after full repair
+  item.Observe(17, 52, 125, true, false, false);
   CHECK(item.Ready(true, true, 5000));
   item.Observe(17, 52, 130, true, false, true);
-  CHECK(!item.Ready(true, true, 5000));  // manual order in flight
+  CHECK(!item.Ready(true, true, 5000));
   item.Observe(18, 52, 135, true, false, false);
   CHECK(item.Ready(true, true, 5000));
   item.Observe(18, 52, 140, true, true, false);
   item.Observe(18, 52, 145, true, false, false);
-  CHECK(!item.Ready(true, true, 5000));  // manually started then cancelled
+  CHECK(!item.Ready(true, true, 5000));
   std::cout << "[OK] Auto repair: funds > 3000, own and occupied, delayed orders, cancellation and rearm.\n";
 }
 
@@ -237,7 +235,6 @@ void VerifyGroundFire(Fixture& fixture) {
 
 void VerifyGarrisonRepair(Fixture& fixture) {
   using features::garrison::OfferWrench;
-  // Only damaged structures for which ClickRepairable alone is off.
   for (unsigned mask = 0; mask < 16; ++mask) {
     for (int hp : {-1, 0, 1, 150, 299, 300, 301}) {
       const bool offer = OfferWrench({bool(mask & 1), bool(mask & 2), bool(mask & 4),
@@ -248,7 +245,6 @@ void VerifyGarrisonRepair(Fixture& fixture) {
   const std::array sites{kHpGarrisonRepairOwner, kHpGarrisonRepairCursor};
   features::GarrisonedBuildingRepair feature(&fixture.memory);
   fixture.Verify(sites, [&](bool on) { return feature.SetEnabled(on); }, true);
-  // Both toggles use neighboring instructions. Neither owns the other's site.
   const auto proxy = kHpProxyCursorCandidateHouse;
   fixture.Seed(proxy.address, proxy.ExpectedBytes());
   CHECK(fixture.memory.HookCall(proxy, VerifyGarrisonRepair));
@@ -265,18 +261,120 @@ void VerifyGarrisonRepair(Fixture& fixture) {
 
 void VerifyProxyCursor(Fixture& fixture) {
   using namespace features::proxy;
+  for (unsigned key = 0; key < 256; ++key) {
+    KeyRoutes keys;
+    const unsigned scan = key + 1;
+    int callbacks = 0;
+    auto unused = [&] { ++callbacks; return false; };
+    auto claimed = [&] { ++callbacks; return true; };
+    CHECK(!keys.Down(key, scan, false, true, unused));
+    CHECK(!keys.ConsumeChar(key, scan, true, false));
+    CHECK(!keys.ConsumeChar(key, 0, true, false));
+    CHECK(!keys.ConsumeChar(1, scan, true, false));
+    CHECK(keys.ConsumeChar(key, scan, true, true));
+    CHECK(!keys.Down(key, scan, true, true, claimed));
+    CHECK_EQ(callbacks, 1);
+    CHECK(!keys.Up(key));
+    CHECK(keys.ConsumeChar(key, scan, true, false));
+    CHECK(keys.Down(key, scan, false, true, claimed));
+    CHECK(keys.ConsumeChar(key, scan, false, false));
+    CHECK(keys.Down(key, scan, true, true, unused));
+    CHECK(keys.Up(key));
+    CHECK(!keys.Down(key, scan, false, false, unused));
+    CHECK(keys.ConsumeChar(key, scan, true, false));
+    CHECK(!keys.ConsumeChar(key, scan, false, false));
+    keys = {};
+    CHECK(!keys.Up(key));
+  }
+  KeyRoutes held;
+  CHECK(!held.Down('Z', 44, false, true, [] { return false; }));
+  CHECK(!held.Down('1', 2, false, true, [] { return false; }));
+  CHECK(held.Down('S', 31, false, true, [] { return true; }, true));
+  int typed = 0;
+  auto type = [&] { ++typed; return true; };
+  CHECK(held.Down('S', 31, true, true, type));
+  CHECK_EQ(typed, 0);
+  CHECK(held.Down('A', 30, false, true, type));
+  CHECK(held.Down('A', 30, true, true, type));
+  CHECK(held.Up('A') && typed == 2);
+  CHECK(held.Up('S') && !held.Up('1'));
+  CHECK(!held.ConsumeChar('Z', 44, true, false));
+  held = {};
+  CHECK(held.ConsumeChar('Z', 44, true, false));
+  for (unsigned n = 0; n <= 72; ++n) {
+    const auto a = static_cast<Action>(n);
+    CHECK(!PreserveCommand(false, true, a));
+    CHECK(!PreserveCommand(true, false, a));
+    constexpr unsigned unresolved[] = {0, 2, 7, 8, 14, 15, 30, 31, 32, 34, 36, 54, 70};
+    CHECK_EQ(PreserveCommand(true, true, a), !std::ranges::contains(unresolved, n));
+  }
+  std::cout << "[OK] Proxy input: 256 virtual keys, simultaneous input, editing, "
+               "repeats, release, reset and 73 mouse actions.\n";
+  struct House {
+    bool native;
+    bool IsControlledByCurrentPlayer() const { return native; }
+  } local{true}, ai{false}, other{false};
+  struct Soldier { const House* Owner; bool selected; };
+  Soldier soldier{&ai, true};
+  auto allowed = [&](const House* house, const Soldier* unit) {
+    return InfantryCellControl(house, unit,
+        [](const Soldier* u) { return u->selected; },
+        [&](const House* owner) { return owner == &ai; });
+  };
+  CHECK(allowed(&ai, &soldier));
+  CHECK(!allowed(&ai, nullptr) && !allowed(nullptr, &soldier));
+  CHECK(!allowed(&other, &soldier));
+  soldier.selected = false;
+  CHECK(!allowed(&ai, &soldier));
+  soldier = {&other, true};
+  CHECK(!allowed(&other, &soldier) && !allowed(&ai, &soldier));
+  soldier = {&local, false};
+  CHECK(allowed(&local, &soldier));
+
+  for (unsigned mask = 0; mask < 8; ++mask)
+    CHECK_EQ(NativeGroundGroup(mask & 1, mask & 2, mask & 4), mask == 7);
+
+  VehicleTrace trace;
+  VehicleState sample{.action = Action::NoMove, .controlled = true};
+  CHECK(trace.Record(sample));
+  CHECK(!trace.Record(sample));
+  sample.disabled = true;
+  CHECK(trace.Record(sample));
+  for (int i = 2; i < VehicleTrace::kLimit; ++i) {
+    sample.deployed = !sample.deployed;
+    CHECK(trace.Record(sample));
+  }
+  sample.immobilized = true;
+  CHECK(!trace.Record(sample));
+  trace = {};
+  CHECK(trace.Record(sample));
+
   struct Member { bool valid = true; Action action = Action::None; };
   Member a, b, c, outside;
   std::array<Member*, 3> picked{&a, &b, &c};
   int queries = 0;
   auto resolve = [&](Action action, bool object = false, const Member* leader = nullptr,
-                     size_t count = 3) {
+                     size_t count = 3, bool move_only = false) {
     queries = 0;
     return Resolve(action, object, leader ? leader : &a,
                    std::span<Member* const>(picked.data(), count),
                    [](const Member* m) { return m->valid; },
-                   [&](const Member* m) { ++queries; return m->action; });
+                   [&](const Member* m) { ++queries; return m->action; }, move_only);
   };
+  for (unsigned n = 0; n <= 72; ++n) {
+    const auto action = static_cast<Action>(n);
+    CHECK(resolve(action, false, &a, 1, true).action == action && queries == 0);
+  }
+  b.action = Action::Attack;
+  c.action = Action::Enter;
+  CHECK(resolve(Action::NoMove, false, &a, 3, true).action == Action::NoMove);
+  c.action = Action::Move;
+  CHECK(resolve(Action::None, false, &a, 3, true).action == Action::Move && queries == 2);
+  b.valid = false;
+  CHECK(resolve(Action::None, false, &a, 3, true).action == Action::None && queries == 0);
+  b.valid = true;
+  std::cout << "[OK] Native ground groups: authority, move only, single vehicle "
+               "passthrough, bounded trace and reset.\n";
   for (const auto blocked : {Action::None, Action::NoMove}) {
     b.action = Action::NoMove;
     c.action = Action::Move;
@@ -325,18 +423,20 @@ void VerifyProxyCursor(Fixture& fixture) {
       kHpProxyUnitObjectActionHouse04, kHpProxyUnitObjectActionHouse05,
       kHpProxyUnitObjectActionHouse06, kHpProxyUnitObjectActionHouse07,
       kHpProxyUnitCellActionHouse01, kHpProxyUnitCellActionHouse02,
-      kHpProxyUnitCellActionHouse03, kHpProxySelectionGroup,
+      kHpProxyUnitCellActionHouse03, kHpProxyInfantryCellEntry,
+      kHpProxyInfantryCellWeapon, kHpProxyInfantryCellDeployed,
+      kHpProxySelectionGroup,
       kHpProxySameTypeFilter, kHpProxyActionHousePointer,
       kHpProxyPlanningHousePointer, kHpProxyMegaMissionCall,
       kHpProxyMegaMissionHouse, kHpProxyDirectMegaMissionHouse,
       kHpProxyTargetEventHouse, kHpProxyObjectCursor,
       kHpProxyCellCursor,
   };
-  static_assert(points.size() == 39);
+  static_assert(points.size() == 42);
   features::UnitProxyControl proxy(&fixture.memory);
   fixture.Verify(points, [&](bool enabled) { return proxy.SetEnabled(enabled); }, true);
   std::cout << "[OK] Proxy cursor: single, mixed, blocked, secondary action, "
-               "leader order, unchanged modes, 39-site rollback.\n";
+               "infantry cell control, leader order, unchanged modes, 42-site rollback.\n";
 }
 
 void VerifyPlanningState() {
@@ -358,7 +458,7 @@ void VerifyPlanningState() {
   auto idle = [&] { return features::activity::Idle(unit, tokens); };
   CHECK(idle());
   unit.PlanningToken = &empty;
-  CHECK(idle());  // Observed MO guard with an allocated, empty token.
+  CHECK(idle());
   empty.PlanningNodes.Count = 1;
   CHECK(!idle());
   empty.PlanningNodes.Count = 0;
@@ -590,7 +690,6 @@ void VerifyPlacementAndMove(Fixture& fixture) {
       CHECK_EQ(point.size, 9u);
       for (size_t i = 0; i < point.size; ++i)
         CHECK_EQ(bytes[i], i == 5 ? 0x30 : point.expected[i]);
-      // Both original conditional branches must select the explored path.
       CHECK_EQ(bytes[6], 0xC0);
       CHECK_EQ(bytes[7], point.address == kHpBuildPreviewShroud.address ? 0x74 : 0x75);
     }
@@ -600,8 +699,6 @@ void VerifyPlacementAndMove(Fixture& fixture) {
     for (const auto& point : shroud_sites)
       CHECK_EQ(fixture.memory.HasHook(point), !reveal);
   }
-  // A failed second site must also undo the first, leaving the distance
-  // restriction and the footprint decision consistent.
   auto* preview = TestImageBytes(kHpBuildPreviewShroud.address, 1);
   *preview ^= 1;
   CHECK(!placement.SetEnabled(true));
@@ -650,7 +747,6 @@ void VerifySidebar(Fixture& fixture) {
                  static_cast<int>(rows.size()), 100};
   };
   sync();
-  // Stale inline slot still claims the icon is present after replacement.
   tabs[3].Cameos[0] = {key.index, key.type};
   auto readable = [](const void*, size_t) { return true; };
   auto read = [&] { return sb::Read(tabs, 0, strips, readable); };
@@ -676,7 +772,7 @@ void VerifySidebar(Fixture& fixture) {
   int inserts = 0;
   auto ensure = [&] {
     return sb::Ensure(key, read, [](sb::Key) { return 3; }, [&](sb::Key item) {
-      if (++inserts == 1) return;  // transiently unavailable at completion
+      if (++inserts == 1) return;
       rows.reserve(rows.capacity() + 100);
       rows.emplace_back(item.index, item.type);
       sync();
@@ -728,7 +824,7 @@ void VerifySidebar(Fixture& fixture) {
   std::cout << "[OK] Ares sidebar: repeated completion, same-count changes, 100+ rows, "
                "retry, overlapping grants, retirement, invalid views and rollback.\n";
 }
-}  // namespace
+}
 
 int main() {
   yrtr::logging::InitLogging();

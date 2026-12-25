@@ -6,9 +6,6 @@
 
 namespace yrtr::backend::features::activity {
 
-// A PlanningToken is allocated even for an idle Guard. Its presence does
-// not mean the unit has waypoints. Validate the token against the current
-// game table before inspecting its owner or outstanding planning nodes.
 template <class Unit, class Plans>
 bool Idle(const Unit& u, const Plans& plans) {
   using yrpp::Mission;
@@ -30,9 +27,6 @@ bool Idle(const Unit& u, const Plans& plans) {
                     token->OwnerUnit == &u && token->PlanningNodes.Count == 0);
 }
 
-// An empty harvester can keep its Harvest mission and the destination
-// of a depleted field. Only this mission may retain a stale destination.
-// Actual movement and cargo changes are checked by the caller.
 template <class Unit, class Plans>
 bool MinerAvailable(const Unit& u, const Plans& plans) {
   using yrpp::Mission;
@@ -47,4 +41,4 @@ bool MinerAvailable(const Unit& u, const Plans& plans) {
 inline bool Idle(const yrpp::FootClass& u) {
   return Idle(u, movement::Live(*yrpp::PlanningTokenClass::Array));
 }
-}  // namespace yrtr::backend::features::activity
+}

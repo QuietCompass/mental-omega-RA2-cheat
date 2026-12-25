@@ -21,29 +21,21 @@ class Server {
 
  private:
   struct quiet_config : public websocketpp::config::asio {
-    // Exclude frame_header from logging.
     static const long alog_level = websocketpp::config::asio::alog_level &
                                    ~websocketpp::log::alevel::frame_header;
   };
-  // using WebsocketServer = websocketpp::server<websocketpp::config::asio>;
   using WebsocketServer = websocketpp::server<quiet_config>;
 
-  // The client connects over loopback. A longer timeout can queue enough sends
-  // to make native window actions lag while the backend is shutting down.
   static constexpr int kConnTimeoutMilliseconds = 50;
 
   backend::hook::ITrainer* trainer_;
   std::thread evloop_;
   WebsocketServer svr_;
-  // websocketpp can retain a connection after the close callback. Only the
-  // network thread owns this token, and queued commands observe it weakly.
   struct OpenClient {};
   std::map<websocketpp::connection_hdl, std::shared_ptr<OpenClient>,
            std::owner_less<websocketpp::connection_hdl>>
       conns_;
   TaskQueue game_loop_ch_;
-  // Unlike commands, an unread snapshot request is superseded by the next
-  // tab or retry from that connection while the game loop is paused.
   using InspectionQueue = std::map<websocketpp::connection_hdl, InspectionRequest,
                                    std::owner_less<websocketpp::connection_hdl>>;
   std::mutex inspection_mutex_;
@@ -68,4 +60,4 @@ class Server {
   DISALLOW_COPY_AND_ASSIGN(Server);
 };
 
-}  // namespace yrtr
+}

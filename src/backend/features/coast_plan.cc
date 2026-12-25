@@ -33,8 +33,6 @@ class Coast {
     return it->second;
   }
 
-  // A custom map may have a strip of several Beach cells, or isolated
-  // decorative sand. Only accept a strip connected to navigable water.
   bool LeadsToWater(Cell first) {
     const Tile t = At(first);
     if (!t.passable) return false;
@@ -59,8 +57,6 @@ class Coast {
     return water;
   }
 
-  // Keep occupied positions in the contour so that a vehicle or building
-  // doesn't split a continuous shoreline. Test occupation when matching.
   int Front(Cell p) {
     const Tile here = At(p);
     if (here.surface != Surface::Land) return 0;
@@ -70,9 +66,6 @@ class Coast {
         const Cell n = p + offset[j];
         if (Connected(here, At(n)) && LeadsToWater(n)) it->second |= 1 << j;
       }
-      // A landing can cross a grid corner between two shoreline cells.
-      // Include the dry cell on the inland side so their diamonds share
-      // edges via this cell. Never extend a straight beach past its end.
       if (!it->second) {
         for (int j = 4; j < 8; ++j) {
           const Cell d = offset[j];
@@ -90,7 +83,6 @@ class Coast {
 
   std::optional<Cell> Snap(Cell p) {
     if (!p.Valid()) return {};
-    // Limit only the mouse snap distance, never the length of a beach.
     constexpr int radius = 8;
     std::optional<Cell> found;
     int best = radius * radius + 1;
@@ -108,9 +100,6 @@ class Coast {
   }
 
   std::vector<Cell> Trace(Cell first, std::optional<Cell> last) {
-    // Walk water-facing edges, not a shortest path through the land cells.
-    // A one-cell spit can have three such edges; visiting just its inland
-    // neighbor leaves a free landing. Deduplicate cells only after walking.
     struct Edge {
       Cell land;
       int side;
@@ -130,7 +119,6 @@ class Coast {
     const int start = Front(first);
     for (int j = 0; j < 4; ++j)
       if (start & (1 << j)) add(first, j, -1);
-    // A click in a diagonal gap lies between two orthogonal shore edges.
     for (int j = 4; j < 8; ++j) {
       if (!(start & (1 << j))) continue;
       Cell dx{offset[j].x, 0}, dy{0, offset[j].y};
@@ -151,22 +139,17 @@ class Coast {
       for (Cell t : {Cell{-d.y, d.x}, Cell{d.y, -d.x}}) {
         const Cell a = p + t, b = a + d;
         if (Front(p) & (1 << sideOf(t))) {
-          // Outside turn: the next edge belongs to the same land cell.
           add(p, sideOf(t), i);
         } else if (At(a).surface == Surface::Land && Connected(At(p), At(a))) {
           if (Front(a) & (1 << edge.side)) {
             add(a, edge.side, i);
           } else if (Front(a) && Connected(At(a), At(b))) {
-            // Inside turn: include the diagonal gap on the landward side
-            // as well as both direct contacts with the same water cell.
             const int nextSide = sideOf({-t.x, -t.y});
             if (!(Front(b) & (1 << nextSide))) continue;
             if (a == last) {
               end = i;
               break;
             }
-            // Two searches can meet at an already visited edge around
-            // a closed lake. The corner between them is still a landing.
             if (!last && seen.contains(4 * b.Key() + nextSide))
               closingCorners.push_back(a);
             add(b, nextSide, i, a);
@@ -206,8 +189,6 @@ class Coast {
   std::unordered_map<int, bool> beach_;
 };
 
-// Look through possible swaps before accepting a lower-priority unit on
-// the front. A rear assignment must never demote a front-row vehicle.
 class Matching {
  public:
   Matching(const Board& board, std::span<const Cell> units)
@@ -272,7 +253,7 @@ class Matching {
   std::vector<Order> orders_;
 };
 
-}  // namespace
+}
 
 Plan Arrange(const Board& board, std::span<const Cell> units, Cell start,
              std::optional<Cell> finish) {
@@ -283,7 +264,7 @@ Plan Arrange(const Board& board, std::span<const Cell> units, Cell start,
   if (finish) {
     end = coast.Snap(*finish);
     if (!end) return {};
-    if (end == first) end.reset();  // Both pixels snapped to the same shore cell.
+    if (end == first) end.reset();
   }
   const auto line = coast.Trace(*first, end);
   if (line.empty()) return {Result::Disconnected, {}};
@@ -315,4 +296,4 @@ Plan Arrange(const Board& board, std::span<const Cell> units, Cell start,
   return match.Finish();
 }
 
-}  // namespace yrtr::backend::features::coast
+}

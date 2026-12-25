@@ -108,7 +108,7 @@ void CheckTechProtocol() {
   CHECK(success.at("sidebar").get<bool>());
   CHECK(success.at("retained").get<bool>());
 }
-}  // namespace
+}
 
 int main() {
   using namespace yrtr;

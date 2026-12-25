@@ -1,5 +1,3 @@
-# Generated from Mental Omega 3.3.6 "INI/Game Options/Stolen Tech.ini".
-# The common CYCOM entry is deliberately assigned to every playable faction.
 [tech_stolen_additions]
 allied = [
   "ahvybot2",

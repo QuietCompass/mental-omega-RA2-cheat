@@ -25,13 +25,12 @@ struct Option {
   std::wstring_view hint{};
 };
 
-// A zero key is a mouse-only row. Keep action identity independent of bindings.
 constexpr Option kOptions[] = {
     {'P', L"单位代理控制", FnLabel::kProxyUnitControl, Action::Toggle, L"Proxy"},
     {'U', L"追加所选单位科技", FnLabel::kUnlockSelectedTech, Action::Unit, L"Unit"},
     {'F', L"解锁本阵营科技", FnLabel::kUnlockPlayerFactionTech, Action::Toggle, L"Faction"},
     {'C', L"自动清场", FnLabel::kAutoClear, Action::Toggle, L"Clear",
-     L"保留可驻军建筑  ·  跳过爆炸物  ·  再按全停"},
+     L"清中立和敌方墙  ·  保留可驻军建筑和爆炸物  ·  再按全停"},
     {'S', L"快速方阵", FnLabel::kInvalid, Action::Square, L"Square",
      L"3×3 起自动扩展  ·  左键确认中心  ·  右键取消"},
     {'R', L"坦克旋转", FnLabel::kTankSpin, Action::Toggle, L"Rotate",
@@ -59,7 +58,7 @@ constexpr Option kOptions[] = {
     {'L', L"自动装载", FnLabel::kInvalid, Action::Load, L"Load",
      L"按兵种均分，计入已有乘员  ·  混选乘员和载具"},
     {'G', L"自动驻军", FnLabel::kInvalid, Action::Garrison, L"Garrison",
-     L"全图寻找可达民房  ·  先分占空楼，再补齐驻军"},
+     L"步兵先分占空楼再补齐  ·  工程师就近接管空车"},
     {0, L"工厂生产进度", FnLabel::kInvalid, Action::Production, {},
      L"在玩家和 AI 的工厂上方显示在产项目图标与进度"},
     {0, L"红血单位标记", FnLabel::kInvalid, Action::Red, {},
@@ -126,8 +125,6 @@ std::wstring Capacity(int used, int limit) {
   return limit > 0 || used > 0 ? std::format(L"{} / {}", used, limit) : L"—";
 }
 
-// Prefer whole country IDs and prerequisite groups on each detail line.
-// Fall back to smaller pieces only for a single very long custom identifier.
 std::vector<std::wstring> DetailLines(std::wstring_view field, int limit) {
   std::vector<std::wstring> lines;
   while (!field.empty()) {
@@ -158,7 +155,7 @@ std::wstring Feedback(const TechActionResult& result) {
   if (result.reason == "stale") return L"对局已变化，请重新选择";
   return L"无法添加此类型 · 请检查侧栏与对局状态";
 }
-}  // namespace
+}
 
 std::wstring_view MenuInput::HomeWord(int index) {
   if (index < 0 || index >= kHomeOptions) return {};
@@ -392,6 +389,8 @@ bool OverlayMenu::RunOption(hook::ITrainer& trainer, const State& state, int ind
     frame_.notice = actual != desired ? L"未能切换，请检查当前对局"
                     : std::wstring(option.name) +
                                        (actual ? L" · 已开启" : L" · 已关闭");
+    if (label == FnLabel::kProxyUnitControl && desired && actual)
+      frame_.notice = L"单位代理控制已开启 · 结盟不会授予共享控制权";
     if (label == FnLabel::kAutoRetreat && desired && actual)
       frame_.notice = L"回撤已开启 · 成功下令后离队，优先安全维修点";
     if (label == FnLabel::kTankSpin && desired)
@@ -553,8 +552,6 @@ bool OverlayMenu::Update(hook::ITrainer& trainer, const State& state,
         break;
       case MenuInput::Shortcut:
         if (value < 0 || value >= kHomeOptions || !kOptions[value].key) break;
-        // Alt+T may start on any tab, including a scrolled or hidden one.
-        // Focus the real text row so Enter and clicks use the same action.
         if (kOptions[value].action == Action::Text) {
           ClearPreview();
           tab_ = 0;
@@ -657,7 +654,6 @@ bool OverlayMenu::Update(hook::ITrainer& trainer, const State& state,
         break;
     }
   }
-  // A closed-panel shortcut never samples an invisible catalog or selection.
   if (!visible || state.tech_epoch != epoch_) return changed;
   if (refresh || now >= next_sample_ ||
       (tab_ == 1 &&
@@ -776,7 +772,6 @@ void OverlayMenu::ComposeCatalog(const State& state) {
       (item.sides.empty() ? L"" : Wide(item.sides) + L"  ") + Wide(item.owners);
   auto prerequisites =
       item.prerequisite.empty() ? L"无" : Wide(item.prerequisite);
-  // Long map-specific strings remain accessible without enlarging the panel.
   const int limit = (frame_.layout.W() - 110) / 9;
   const auto owner_lines = DetailLines(owners, limit);
   const auto prerequisite_lines = DetailLines(prerequisites, limit);
@@ -933,4 +928,4 @@ void OverlayMenu::Compose(const State& state) {
       L"当前阵营   " + Wide(production_.owner) + L"    ·    只读监控";
 }
 
-}  // namespace yrtr::backend::features
+}

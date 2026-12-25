@@ -12,8 +12,6 @@
 
 namespace yrtr::backend::features {
 
-// One explicit gesture on the game thread. Even a long drag retains only
-// values; every preview and release resolves the current live selection.
 class FormationDeployment {
  public:
   using Clock = std::chrono::steady_clock;
@@ -52,4 +50,4 @@ class FormationDeployment {
   std::vector<intent::Marker> markers_;
 };
 
-}  // namespace yrtr::backend::features
+}
