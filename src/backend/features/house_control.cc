@@ -1,5 +1,8 @@
 #include "backend/features/house_control.h"
 
+#include <algorithm>
+#include <string_view>
+
 #include "base/macro.h"
 __YRTR_BEGIN_THIRD_PARTY_HEADERS
 #include "HouseClass.h"
@@ -17,6 +20,11 @@ bool HousesReady() {
   const auto* houses = yrpp::HouseClass::Array.get();
   return houses && houses->IsInitialized && houses->Items &&
          houses->Count > 0 && houses->Count <= houses->Capacity;
+}
+
+template<class Char, size_t N>
+std::basic_string_view<Char> NameView(const Char (&text)[N]) {
+  return {text, std::find(text, text + N, Char{})};
 }
 
 std::string WideToUtf8(const wchar_t* value) {
@@ -92,26 +100,38 @@ bool HouseControl::IsHouseInCurrentArray(
   return false;
 }
 
-std::string HouseControl::DisplayName(
+const std::string& HouseControl::DisplayName(
     const yrpp::HouseClass* house) {
-  const std::string plain = AnsiToUtf8(house->PlainName);
-  const std::string ui_name = WideToUtf8(house->UIName);
+  const auto raw_plain = NameView(house->PlainName);
+  const auto raw_ui = NameView(house->UIName);
+  const auto country = raw_plain.empty() && raw_ui.empty() && house->Type
+      ? NameView(house->Type->ID) : std::string_view{};
+  auto& name = names_[house->UniqueID];
+  if (!name.display.empty() && name.index == house->ArrayIndex &&
+      name.plain == raw_plain && name.ui == raw_ui && name.country == country)
+    return name.display;
+  name.index = house->ArrayIndex;
+  name.plain = raw_plain;
+  name.ui = raw_ui;
+  name.country = country;
+  const auto plain = AnsiToUtf8(name.plain.c_str());
+  const auto ui_name = WideToUtf8(name.ui.c_str());
   if (!plain.empty() && !ui_name.empty() && plain != ui_name) {
-    return plain + " · " + ui_name;
+    name.display = plain + " · " + ui_name;
+  } else if (!plain.empty()) {
+    name.display = plain;
+  } else if (!ui_name.empty()) {
+    name.display = ui_name;
+  } else if (!name.country.empty()) {
+    name.display = AnsiToUtf8(name.country.c_str());
+  } else {
+    name.display = "House #" + std::to_string(house->ArrayIndex);
   }
-  if (!plain.empty()) {
-    return plain;
-  }
-  if (!ui_name.empty()) {
-    return ui_name;
-  }
-  if (house->Type != nullptr && house->Type->ID[0] != '\0') {
-    return AnsiToUtf8(house->Type->ID);
-  }
-  return "House #" + std::to_string(house->ArrayIndex);
+  return name.display;
 }
 
 void HouseControl::ResetSession() {
+  names_.clear();
   scenario_identity_ = 0;
   scenario_file_.clear();
   original_house_id_ = 0;
@@ -122,6 +142,7 @@ void HouseControl::ResetSession() {
 
 void HouseControl::CaptureSession(
     yrpp::ScenarioClass* scenario, yrpp::HouseClass* original) {
+  ++session_;
   scenario_identity_ = reinterpret_cast<uintptr_t>(scenario);
   scenario_file_ = scenario != nullptr ? scenario->FileName : "";
   original_house_id_ = original->UniqueID;
@@ -152,7 +173,7 @@ bool HouseControl::Restore(bool refresh_ui) {
   return true;
 }
 
-HouseControlState HouseControl::MakeState(bool game_active) const {
+HouseControlState HouseControl::MakeState(bool game_active) {
   HouseControlState next;
   if (!game_active || original_house_id_ == 0 ||
       yrpp::HouseClass::Array == nullptr) {
@@ -185,6 +206,11 @@ HouseControlState HouseControl::MakeState(bool game_active) const {
         .is_passive = house->IsNeutral(),
         .is_defeated = house->Defeated,
         .is_observer = house->IsObserver(),
+    });
+  }
+  if (names_.size() > next.houses.size()) {
+    std::erase_if(names_, [&](const auto& entry) {
+      return !std::ranges::contains(next.houses, entry.first, &HouseDescription::unique_id);
     });
   }
   return next;

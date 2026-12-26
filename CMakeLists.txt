@@ -4,7 +4,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-project(MentalOmegaLocalAssist VERSION 7.40.21 LANGUAGES CXX)
+project(MentalOmegaLocalAssist VERSION 7.40.38 LANGUAGES CXX)
 
 if(NOT MSVC)
   message(FATAL_ERROR "The injected backend requires the MSVC x86 toolchain.")
@@ -92,7 +92,10 @@ target_link_libraries(yrtr_base
 
 add_library(yrtr_backend STATIC
   ${YRTR_SOURCE_DIR}/backend/config.cc
+  ${YRTR_SOURCE_DIR}/backend/preferences.cc
   ${YRTR_SOURCE_DIR}/backend/features/aircraft_recall.cc
+  ${YRTR_SOURCE_DIR}/backend/features/local_radar.cc
+  ${YRTR_SOURCE_DIR}/backend/features/radar_map.cc
   ${YRTR_SOURCE_DIR}/backend/features/build_anywhere.cc
   ${YRTR_SOURCE_DIR}/backend/features/force_input.cc
   ${YRTR_SOURCE_DIR}/backend/features/instant_build.cc
@@ -103,6 +106,12 @@ add_library(yrtr_backend STATIC
   ${YRTR_SOURCE_DIR}/backend/features/house_control.cc
   ${YRTR_SOURCE_DIR}/backend/features/retreat_plan.cc
   ${YRTR_SOURCE_DIR}/backend/features/auto_retreat.cc
+  ${YRTR_SOURCE_DIR}/backend/features/battle_warning.cc
+  ${YRTR_SOURCE_DIR}/backend/features/player_funds.cc
+  ${YRTR_SOURCE_DIR}/backend/features/fire_control.cc
+  ${YRTR_SOURCE_DIR}/backend/features/weapon_modes.cc
+  ${YRTR_SOURCE_DIR}/backend/features/weapon_selector.cc
+  ${YRTR_SOURCE_DIR}/backend/features/rejoin.cc
   ${YRTR_SOURCE_DIR}/backend/features/auto_clear.cc
   ${YRTR_SOURCE_DIR}/backend/features/clearing_plan.cc
   ${YRTR_SOURCE_DIR}/backend/features/tank_spin.cc
@@ -178,6 +187,7 @@ add_custom_command(TARGET ra2_trainer_backend POST_BUILD
 if (YRTR_BUILD_TEST)
   add_executable(test_local_hooks
     ${YRTR_SOURCE_DIR}/backend/bin/test_local_hooks.cc
+    ${YRTR_SOURCE_DIR}/backend/features/weapon_selector.cc
     ${YRTR_SOURCE_DIR}/backend/features/air_ground.cc
     ${YRTR_SOURCE_DIR}/backend/features/air_plan.cc
     ${YRTR_SOURCE_DIR}/backend/features/instant_build.cc
@@ -207,6 +217,15 @@ if (YRTR_BUILD_TEST)
     ${YRTR_SOURCE_DIR}/backend/features/retreat_plan.cc)
   target_include_directories(test_retreat PRIVATE ${YRTR_SOURCE_DIR})
 
+  foreach(feature IN ITEMS battle_warning fire_control rejoin player_funds weapon_modes)
+    add_executable(test_${feature} ${YRTR_SOURCE_DIR}/backend/bin/test_${feature}.cc)
+    target_include_directories(test_${feature} PRIVATE ${YRTR_SOURCE_DIR})
+  endforeach()
+
+  target_sources(test_fire_control PRIVATE
+    ${YRTR_SOURCE_DIR}/backend/features/retreat_plan.cc
+    ${YRTR_SOURCE_DIR}/backend/features/clearing_plan.cc)
+
   add_executable(test_support
     ${YRTR_SOURCE_DIR}/backend/bin/test_support.cc
     ${YRTR_SOURCE_DIR}/backend/features/transport_plan.cc
@@ -222,6 +241,9 @@ if (YRTR_BUILD_TEST)
     ${YRTR_SOURCE_DIR}/backend/bin/test_coast.cc
     ${YRTR_SOURCE_DIR}/backend/features/coast_plan.cc)
   target_include_directories(test_coast PRIVATE ${YRTR_SOURCE_DIR})
+
+  add_executable(test_preferences ${YRTR_SOURCE_DIR}/backend/bin/test_preferences.cc)
+  target_link_libraries(test_preferences PRIVATE yrtr_base yrtr_backend)
 
   add_executable(test_json ${YRTR_SOURCE_DIR}/protocol/test_json.cc)
   target_link_libraries(test_json PRIVATE yrtr_base yrtr_backend)

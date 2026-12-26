@@ -86,9 +86,16 @@ $hooks = @(
   @{ Name='ShroudMoveClick'; Address=0x004DE26B; Hex='38 98 8D 0C 00 00' },
   @{ Name='GameOverlay'; Address=0x004F455D; Hex='E8 3E 04 0E 00' },
   @{ Name='InstantBuild'; Address=0x004C9B63; Hex='8D 7E 2C 8B CF' },
+  @{ Name='VehicleSelectWeapon'; Address=0x007F5F54; Hex='D0 6C 74 00' },
+  @{ Name='InfantrySelectWeapon'; Address=0x007EB33C; Hex='E0 18 52 00' },
+  @{ Name='AircraftSelectWeapon'; Address=0x007E2588; Hex='30 33 6F 00' },
+  @{ Name='BuildingSelectWeapon'; Address=0x007E41A0; Hex='30 33 6F 00' },
   @{ Name='HiddenRelease'; Address=0x0069328B; Hex='E8 20 87 E1 FF' },
   @{ Name='HiddenForceKey'; Address=0x00700668; Hex='E8 53 EF E4 FF' },
   @{ Name='HiddenCellAction'; Address=0x004AE927; Hex='FF 95 40 01 00 00' },
+  @{ Name='HiddenCloakDeselect'; Address=0x00703836; Hex='FF 92 50 01 00 00' },
+  @{ Name='HiddenUndetectedDeselect'; Address=0x006F4F34; Hex='FF 92 50 01 00 00' },
+  @{ Name='HiddenShroudDeselect'; Address=0x004D8DF5; Hex='FF 90 50 01 00 00' },
   @{ Name='BuildAnywhereAdjacency'; Address=0x004A8EB0; Hex='A1 4C 3D A8 00' },
   @{ Name='BuildPreviewShroud'; Address=0x0047ED79; Hex='E8 E2 75 10 00 84 C0 74 38' },
   @{ Name='BuildFootprintShroud'; Address=0x004A9161; Hex='E8 FA D1 0D 00 84 C0 75 18' },
@@ -102,6 +109,9 @@ $hooks = @(
   @{ Name='NarrativeCenterMapOnTeam'; Address=0x006E9ACF; Hex='8B 4E 34 8D 54 24 2C' },
   @{ Name='NarrativeCenterMapOnTeamStandalone'; Address=0x006EE100; Hex='83 EC 18 56 8B F1' },
   @{ Name='LocalClearShroud'; Address=0x004801F0; Hex='53 55 56 8B F1' },
+  @{ Name='RadarShroudQuery'; Address=0x00655D4F; Hex='E8 0C 06 F3 FF' },
+  @{ Name='RadarFogQuery'; Address=0x00655D74; Hex='E8 27 07 F3 FF' },
+  @{ Name='RadarEvents'; Address=0x00657537; Hex='E8 C4 8A 00 00' },
   @{ Name='HiddenUnitDisplay'; Address=0x005F4B2C; Hex='8A 44 24 2C 84 C0' },
   @{ Name='InfantryShapeVisual'; Address=0x00705E27; Hex='8B 8C 24 94 00 00 00' },
   @{ Name='HiddenUnitConcreteDraw'; Address=0x0073CF3D; Hex='83 F8 05 0F 84 F9 04 00 00' },
@@ -213,6 +223,9 @@ $functionInvariants = @(
   @{ Name='MouseOverCellTerrain'; Address=0x004DDE8B; Hex='84 C9 74 24 6A 01 56 B9 E8 F7 87 00 E8 C4 A5 09 00' },
   @{ Name='InfantryShapeVisualCall'; Address=0x00705E24; Hex='FF 52 68' },
   @{ Name='HiddenShapeReturn'; Address=0x0070661C; Hex='02 66 70 00' },
+  @{ Name='HiddenCloakContext'; Address=0x00703819; Hex='8B 8E 1C 02 00 00 A1 4C 3D A8 00 3B C8 74 14 8A 86 83 00 00 00 84 C0 74 0A 8B 16 8B CE' },
+  @{ Name='HiddenUndetectedContext'; Address=0x006F4F27; Hex='E8 A4 21 D9 FF 84 C0 75 0A 8B 16 8B CE' },
+  @{ Name='HiddenShroudContext'; Address=0x004D8DE8; Hex='E8 73 D5 0A 00 84 C0 74 0E 8B 06 8B CE' },
   @{ Name='UnitVoxelDrawEpilogue'; Address=0x0073C5DC; Hex='5F 5E 5D 5B 81 C4 B4 01 00 00 C2 20 00' },
   @{ Name='TeamCameraNativeEpilogue'; Address=0x006EE196; Hex='C6 86 80 00 00 00 01 5E 83 C4 18 C2 08 00' },
   @{ Name='GameOverlayContext'; Address=0x004F4558; Hex='B9 60 BC A8 00 E8 3E 04 0E 00' },
@@ -240,6 +253,24 @@ foreach ($hook in ($hooks + $functionInvariants)) {
       $hook.Name, $hook.Address)
   }
 }
+
+$radarChecks = @(
+  @{ Address=0x00656DF0; Hex='53 8B 5C 24 08 56 8B F1 38 9E D8 14 00 00' },
+  @{ Address=0x00508DF0; Hex='C6 81 79 57 00 00 00 A1 4C 3D A8 00' },
+  @{ Address=0x00508F49; Hex='B9 E8 F7 87 00 50 E8 9C DE 14 00' },
+  @{ Address=0x00657CE0; Hex='A1 50 35 B7 00 83 EC 24 85 C0 53 55 56 57 8B F9' },
+  @{ Address=0x00657D77; Hex='E8 D4 DE FF FF' },
+  @{ Address=0x006562D0; Hex='53 8B 5C 24 08 57 8B F9 83 3B 00' },
+  @{ Address=0x00656E90; Hex='8A 91 DA 14 00 00 B8 01 00 00 00 84 D2 88 81 D9 14 00 00' },
+  @{ Address=0x00660000; Hex='A1 B8 4D B0 00 57 33 FF 85 C0 7E 3D' }
+)
+foreach ($site in $radarChecks) {
+  [byte[]] $bytes = Read-PeBytesAtVa $gameExe $site.Address $site.Hex.Split(' ').Count
+  if ([BitConverter]::ToString($bytes).Replace('-', ' ') -ne $site.Hex) {
+    throw ('Local radar instruction mismatch at 0x{0:X8}' -f $site.Address)
+  }
+}
+Write-Output '[OK] Native radar display, terrain refresh, events and player recalculation verified.'
 
 $sidebarChecks = @(
   @{ Address=0x1002C45D; Hex='6B 56 20 34 03 14 C5 8C 1B 0C 10' },

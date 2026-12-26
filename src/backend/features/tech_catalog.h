@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <unordered_set>
 
 #include "protocol/inspection.h"
 
@@ -17,6 +18,7 @@ class TechnologyUnlock;
 
 TechCatalog ReadTechCatalog(const Config& config);
 yrpp::TechnoTypeClass* ResolveTechId(const std::string& id);
+std::unordered_set<uint32_t> ReadCyclingWeapons();
 bool ProductionReady();
 TechStatus ReadTechStatus(const TechnologyUnlock& unlock, const std::string& id);
 

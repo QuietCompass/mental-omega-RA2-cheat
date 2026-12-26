@@ -4,6 +4,7 @@
 #include <chrono>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <thread>
 #include "backend/features/coast_plan.h"
 #include "backend/features/ballistics.h"
@@ -17,6 +18,7 @@
 #include "backend/features/intent_lines.h"
 #include "backend/features/local_movement.h"
 #include "backend/features/overlay_menu.h"
+#include "backend/features/weapon_plan.h"
 
 namespace yrtr {
 namespace {
@@ -42,9 +44,11 @@ class DemoTrainer final : public backend::hook::ITrainer {
   }
   void Update(double) override {}
   void OnCheckboxEvent(FnLabel label, bool enabled) override {
+    label = CanonicalFeature(label);
     if (!state_.ckbox_states.contains(label)) return;
     state_.ckbox_states.at(label).activate = enabled;
     if (label == FnLabel::kAutoClear) state_.clearing_count = enabled ? 3 : 0;
+    if (label == FnLabel::kBuildingSweep) state_.sweep_count = enabled ? 5 : 0;
     if (label == FnLabel::kTankSpin) state_.spinning_count = enabled ? 4 : 0;
     if (on_update_) on_update_(state_);
   }
@@ -53,6 +57,15 @@ class DemoTrainer final : public backend::hook::ITrainer {
   }
   void OnRecallEnemyAircraftEvent() override {
     ++state_.aircraft_recall.request_serial;
+  }
+
+  bool OnWeaponMode(uint32_t epoch, uint32_t uid, int mode) override {
+    if (!epoch || epoch != state_.tech_epoch || uid != 1000145 || mode < 0 || mode > 3)
+      return false;
+    if (ai_owner.empty()) weapon_mode_ = mode;
+    else if (CanSetAIWeapon()) ai_weapon_mode_ = mode;
+    else return false;
+    return true;
   }
 
   int OnClearManualTech(uint32_t epoch) override {
@@ -89,6 +102,8 @@ class DemoTrainer final : public backend::hook::ITrainer {
     return result;
   }
 
+  bool show_gatling = false;
+  std::string ai_owner;
   int inspections = 0;
   InspectionReply Inspect(const InspectionRequest& request) override {
     ++inspections;
@@ -124,7 +139,10 @@ class DemoTrainer final : public backend::hook::ITrainer {
                                                 .x = 82,
                                                 .y = 117,
                                                 .cost = 4000,
-                                                .destination = "(84, 139)"},
+                                                .destination = "(84, 139)",
+                                                .weapon = "模拟火炮 · 对地 / 对空",
+                                                .weapon_mode = weapon_mode_,
+                                                .weapon_options = {"自动", "一档", "二档", "三档"}},
                                                {.uid = 1000146,
                                                 .id = "ABRMSTORYB",
                                                 .name = "艾布拉姆斯坦克",
@@ -138,7 +156,33 @@ class DemoTrainer final : public backend::hook::ITrainer {
                                                 .y = 118,
                                                 .cost = 1500,
                                                 .garrison = 2,
-                                                .garrison_capacity = 4}}};
+                                                .garrison_capacity = 4,
+                                                .weapon = "单一武器 · 自动"}}};
+      if (show_gatling) {
+        using namespace backend::features::weapon;
+        auto& sample = std::get<SelectionSnapshot>(reply.data);
+        auto& unit = sample.units.front();
+        unit.id = "YTNK";
+        unit.name = "盖特坦克";
+        unit.health = 210;
+        unit.max_health = 300;
+        unit.cost = 600;
+        unit.ammo = unit.max_ammo = -1;
+        sample.total_cost = unit.cost + sample.units.back().cost;
+        if (!ai_owner.empty()) {
+          unit.owner = ai_owner;
+          unit.weapon_temporary = CanSetAIWeapon();
+          unit.weapon_mode = ai_weapon_mode_;
+        }
+        const auto stage = std::max(1, unit.weapon_mode);
+        unit.weapon = StageName(stage) + " · AGGattling" + (stage > 1 ? std::to_string(stage) : "") +
+                      " / AAGattling" + (stage > 1 ? std::to_string(stage) : "");
+        unit.weapon_options = {"自动", Option(1,3,15,15), Option(2,3,12,12), Option(3,3,8,8)};
+        if (!ai_owner.empty() && !unit.weapon_temporary) {
+          unit.weapon_options.clear();
+          unit.weapon = "开启 Proxy 后可选 · " + unit.weapon;
+        }
+      }
     } else if (request.view == "catalog") {
       if (catalog_) {
         reply.data = catalog_;
@@ -221,6 +265,11 @@ class DemoTrainer final : public backend::hook::ITrainer {
   }
 
  private:
+  bool CanSetAIWeapon() const {
+    return state_.ckbox_states.at(FnLabel::kProxyUnitControl).activate ||
+           state_.house_control.current_house_id == 2;
+  }
+
   bool HasType(const std::string& id) const {
     return catalog_ &&
            std::ranges::contains(catalog_->entries, id, &TechEntry::id);
@@ -241,6 +290,8 @@ class DemoTrainer final : public backend::hook::ITrainer {
     return status;
   }
 
+  int weapon_mode_ = 0;
+  int ai_weapon_mode_ = 0;
   State state_ = MakeDefaultState();
   std::function<void(State)> on_update_;
   std::shared_ptr<const TechCatalog> catalog_;
@@ -863,7 +914,82 @@ void TestBallistics(bool save) {
   std::cout << "[OK] Arcing, group aim, continued flight, bridge, bounds and RGB565/555.\n";
 }
 
+void TestGunnerAlerts() {
+  using namespace backend::features::intent;
+  using backend::features::disguise::Role;
+  struct Projectile { bool AG = true; } ground, air{false};
+  struct Effect {
+    bool IvanBomb = false, Parasite = false, BombDisarm = false, MakesDisguise = false;
+  } plain, bomb{true}, leech{false, true}, disarm{true, false, true};
+  struct Weapon {
+    const struct Projectile* Projectile;
+    const Effect* Warhead;
+    int Range = 512, Damage = 1;
+    bool NeverUse = false, Camera = false;
+  } normal{&ground, &plain}, repair{&ground, &plain, 512, -1}, placer{&ground, &bomb},
+    parasite{&ground, &leech}, disabled{&ground, &bomb, 512, 1, true},
+    utility{&ground, &disarm}, anti_air{&air, &bomb}, missing{nullptr, nullptr};
+  struct Slot { const Weapon* WeaponType = nullptr; };
+  struct Type {
+    bool Gunner = true, IsGattling = false;
+    int WeaponCount = 56;
+    std::array<Slot, 56> standard{}, elite{};
+  } type;
+  for (auto& slot : type.standard) slot.WeaponType = &normal;
+  type.standard[1] = {&repair};
+  for (int i : {3, 19, 30, 55}) type.standard[i] = {&placer};
+  type.elite = type.standard;
+  type.elite[19] = {&parasite};
+  struct Vehicle {
+    const Type& type;
+    int CurrentWeaponNumber;
+    bool elite = false;
+    mutable int reads = 0;
+    const Slot* GetWeapon(int mode) const {
+      ++reads;
+      return &(elite ? type.elite : type.standard).at(mode);
+    }
+  } a{type, 3}, b{type, 1};
+  auto alert = [&](const Vehicle& car, bool land = true) {
+    const auto current = EquippedRaid(car, type, {true, true}, land, [](const Weapon* w) {
+      return w->Warhead && w->Projectile;
+    });
+    return Raid(true, false, false, false, current.bomb, current.parasite);
+  };
+  for (int mode = 0; mode < type.WeaponCount; ++mode) {
+    b.CurrentWeaponNumber = mode;
+    const bool danger = mode == 3 || mode == 19 || mode == 30 || mode == 55;
+    CHECK(alert(b) == (danger ? Role::Demolition : Role::None));
+    CHECK(alert(a) == Role::Demolition);
+  }
+  for (int mode : {0, 1, 2, 3, 0, 55, -1}) {
+    a.CurrentWeaponNumber = mode;
+    CHECK(alert(a) == (mode == 3 || mode == 55 ? Role::Demolition : Role::None));
+  }
+  a.CurrentWeaponNumber = b.CurrentWeaponNumber = 19;
+  b.elite = true;
+  CHECK(alert(a) == Role::Demolition && alert(b) == Role::Parasite);
+  CHECK(alert(a, false) == Role::None);
+  for (auto* w : {&disabled, &utility, &anti_air, &missing, static_cast<Weapon*>(nullptr)}) {
+    type.standard[19] = {w};
+    CHECK(alert(a) == Role::None);
+  }
+  const int reads = a.reads;
+  for (int mode : {-2, 56, 512}) {
+    a.CurrentWeaponNumber = mode;
+    CHECK(alert(a) == Role::None);
+  }
+  type.Gunner = false;
+  CHECK(alert(a) == Role::Demolition);
+  type.Gunner = type.IsGattling = true;
+  CHECK(alert(a) == Role::Demolition);
+  CHECK_EQ(a.reads, reads);
+  std::cout << "[OK] Gunner alerts: 56 modes, concurrent vehicles, swaps, unload, elite, "
+               "invalid weapons and ordinary units.\n";
+}
+
 void TestThreatAlerts(bool save) {
+  TestGunnerAlerts();
   using namespace backend::features;
   using namespace intent;
   using disguise::Role;
@@ -936,7 +1062,7 @@ void TestThreatAlerts(bool save) {
     {500,216,&disguise::GetLabel(Role::Trap)},
     {470,231,&disguise::GetLabel(Role::Trap)},
     {950,143,&disguise::LandingLabel(16)}};
-  const Point decoys[] = {{340,192}};
+  const DecoyMark decoys[] = {{340,192}};
   const Line lines[] = {{{80,101},{136,140},Kind::Attack},
                         {{340,101},{395,144},Kind::Move}};
   constexpr int w = 600, h = 266;
@@ -1090,7 +1216,7 @@ void TestFakeBuildings(bool save) {
   constexpr View v{8, 4, 96, 64};
   constexpr int stride = 116, height = 76;
   constexpr Point camera{120, 45};
-  constexpr Point roof[] = {{160, 94}};
+  constexpr DecoyMark roof[] = {{160, 94}};
   for (bool rgb565 : {false, true}) {
     std::vector<uint16_t> pixels(stride * height);
     const auto at = [&](int x, int y) { return pixels[(v.y + y) * stride + v.x + x]; };
@@ -1110,14 +1236,24 @@ void TestFakeBuildings(bool save) {
     CHECK_EQ(at(40, 46), 0);
 
     std::ranges::fill(pixels, 0);
-    const Point outside[] = {{119, 54}, {216, 90}, {165, 44}, {150, 109}};
+    const DecoyMark outside[] = {{119, 54}, {216, 90}, {165, 44}, {150, 109}};
     Paint(pixels, stride, v, camera, rgb565, {}, {}, outside);
     Paint(std::span(pixels).first(10), stride, v, camera, rgb565, {}, {}, roof);
     CHECK(std::ranges::all_of(pixels, [](auto p) { return !p; }));
-    const Point edges[] = {{120, 45}, {215, 108}};
+    const DecoyMark edges[] = {{120, 45}, {215, 108}};
     Paint(pixels, stride, v, camera, rgb565, {}, {}, edges);
-    CHECK_NE(at(0, 0), 0);
+    CHECK_EQ(at(8, 4), rgb565 ? 0xFFFD : 0x7FFD);
+    CHECK_EQ(at(75, 35), rgb565 ? 0xFFFD : 0x7FFD);
+    CHECK_NE(at(0, 31), 0);
     CHECK_NE(at(95, 62), 0);
+    std::ranges::fill(pixels, 0);
+    const DecoyMark high[] = {{160, 65, 72}};
+    Paint(pixels, stride, v, camera, rgb565, {}, {}, high);
+    CHECK_EQ(at(34, 4), rgb565 ? 0xFFFD : 0x7FFD);
+    std::ranges::fill(pixels, 0);
+    const DecoyMark hidden[] = {{160, 44, 72}, {160, 181, 72}};
+    Paint(pixels, stride, v, camera, rgb565, {}, {}, hidden);
+    CHECK(std::ranges::all_of(pixels, [](auto p) { return !p; }));
     for (int y = 0; y < height; ++y)
       for (int x = 0; x < stride; ++x)
         if (x < v.x || x >= v.x + v.width || y < v.y || y >= v.y + v.height)
@@ -1130,7 +1266,7 @@ void TestFakeBuildings(bool save) {
       for (int x = 0; x < w; ++x)
         if ((x + 2 * y) % 60 == 0 || (x - 2 * y) % 60 == 0)
           pixels[y * w + x] = 0x2188;
-    const Point roofs[] = {{342, 62}, {342, 245}};
+    const DecoyMark roofs[] = {{342, 62}, {342, 245}};
     for (auto p : roofs) {
       for (int x : {122, p.x}) {
         for (int dx = -80; dx <= 80; ++dx) {
@@ -1267,7 +1403,344 @@ void TestFieldPreview(bool save) {
   std::cout << "[OK] Heart, CJK/Latin text, unique slots, production and low health in RGB565/555.\n";
 }
 
+void TestFunds(bool save) {
+  using namespace backend::features::intent;
+  using backend::features::funds::Row;
+  constexpr int w = 800, h = 480;
+  constexpr uint16_t blank = 0x1926;
+  std::vector<Row> players{
+      {1, L"Moon", 15480, false, true, 0x42EDB6, false, 1250, 960},
+      {2, L"北辰", 9100, false, false, 0x53B6FF, false, 800, 800},
+      {3, L"美利坚", 0, true, false, 0xFF5656, false, 420, 780},
+      {4, L"苏维埃", 1234567, true, false, 0xE6CE4B, false, 1600, 975},
+      {5, L"拉丁同盟", 8540, true, false, 0xDC77F4, false, 920, 740, true},
+      {6, L"拉丁同盟", 250, true, false, 0xFF9144, false, 0, 260},
+      {7, L"太平洋阵线", 67890, true, false, 0x3376E6, false, 2040, 1630},
+      {8, L"欧洲联盟", 120, true, false, 0x9C9CA4, true}};
+  namespace ov = backend::features::overview;
+  for (int i = 0; i < int(players.size()); ++i) players[i].house = i + 1;
+  const ov::Context off{1,1,1,false}, on{1,1,1,true}, controlled{2,1,2,true};
+  CHECK(FundsTable({}, w, h).pixels.empty());
+  CHECK(FundsTable(players, 120, 90).pixels.empty());
+  const auto panel = FundsTable(players, w, h, off);
+  CHECK(panel.width > 0 && panel.width % 2 == 0 && panel.height > 0);
+  CHECK_EQ(panel.pixels.size(), size_t(panel.width * panel.height));
+  CHECK(FundsTable(players, 640, 360, off).pixels == panel.pixels);
+  const auto status = [](const FundsPanel& view, int row) {
+    std::vector<uint16_t> pixels;
+    const int start = FundsPanel::header + row * FundsPanel::row;
+    for (int y = start; y < start + FundsPanel::row; ++y) {
+      const auto last = view.pixels.begin() + (y + 1) * view.width - FundsPanel::action_width - 4;
+      pixels.insert(pixels.end(), last - 42, last - 4);
+    }
+    return pixels;
+  };
+  const auto normal = status(panel, 3);
+  const auto low = status(panel, 2);
+  const auto outage = status(panel, 4);
+  CHECK(normal == status(panel, 1) && normal != low && low != outage && normal != outage);
+  players[2].drain = 420;
+  auto changed = FundsTable(players, w, h, off);
+  CHECK(changed.pixels != panel.pixels && status(changed, 2) != low);
+  players[2].blackout = true;
+  CHECK(status(FundsTable(players, w, h, off), 2) == outage);
+  players[2].drain = 780;
+  CHECK(status(FundsTable(players, w, h, off), 2) == outage);
+  players[2].blackout = false;
+  CHECK(FundsTable(players, w, h, off).pixels == panel.pixels);
+  const auto enabled = FundsTable(players, w, h, on);
+  const auto switched = FundsTable(players, w, h, controlled);
+  CHECK(panel.pixels != enabled.pixels && enabled.pixels != switched.pixels);
+  CHECK(panel.buttons.size() == players.size());
+  CHECK(panel.buttons[0].action == ov::Action::None);
+  CHECK(panel.buttons[1].action == ov::Action::Enable);
+  CHECK(enabled.buttons[1].action == ov::Action::Control);
+  CHECK(enabled.buttons.back().action == ov::Action::None);
+  CHECK(switched.buttons[1].action == ov::Action::Return);
+  CHECK(switched.buttons[0].action == ov::Action::Restore);
+  CHECK(ov::ForPlayer({2,1,2,false}, players[1]).action == ov::Action::Return);
+  const backend::features::OverlayBox test_view{6,8,w-12,h-16};
+  const auto bounds = panel.Bounds(test_view);
+  ov::Pointer mouse;
+  const auto click = [&](const FundsPanel& table, auto box) {
+    const auto rect = table.Bounds(test_view);
+    const int x = rect.x + box.x + box.width / 2, y = rect.y + box.y + box.height / 2;
+    CHECK(mouse.Press(table, test_view, x,y));
+    return mouse.Release(table, test_view, x,y);
+  };
+  DemoTrainer trainer;
+  auto houses = trainer.state().house_control.houses;
+  const auto header = click(panel, panel.Toggle());
+  CHECK(header && header->button.action == ov::Action::Toggle && header->Valid(off, houses));
+  CHECK(!header->Valid(on, houses));
+  const auto first = click(panel, panel.Player(1));
+  CHECK(first && first->button.action == ov::Action::Enable && first->Valid(off, houses));
+  CHECK(!first->Valid(on, houses));
+  const auto second = click(enabled, enabled.Player(1));
+  CHECK(second && second->button.action == ov::Action::Control && second->Valid(on, houses));
+  CHECK(!second->Valid(off, houses) && !second->Valid(controlled, houses));
+  for (int reason = 0; reason < 5; ++reason) {
+    auto copy = houses;
+    auto& target = copy[1];
+    if (reason == 0) target.is_defeated = true;
+    if (reason == 1) target.is_observer = true;
+    if (reason == 2) target.is_passive = true;
+    if (reason == 3) ++target.unique_id;
+    if (reason == 4) ++target.array_index;
+    CHECK(!second->Valid(on, copy));
+  }
+  CHECK(!click(enabled, enabled.Player(0)));
+  CHECK(!click(enabled, enabled.Player(7)));
+  const auto back = click(switched, switched.Player(1));
+  const auto restore = click(switched, switched.Player(0));
+  CHECK(back && restore && back->Valid(controlled, houses) && restore->Valid(controlled, houses));
+  const int px = bounds.x + panel.Player(1).x + 4, py = bounds.y + panel.Player(1).y + 4;
+  CHECK(!mouse.Press(panel, test_view, bounds.x-1, py));
+  CHECK(mouse.Press(panel, test_view, px, py));
+  CHECK(!mouse.Release(enabled, test_view, px, py));
+  CHECK(mouse.Press(panel, test_view, px, py));
+  CHECK(!mouse.Release(panel, test_view, px-60, py));
+  CHECK(mouse.Press(panel, test_view, bounds.x+80, py));
+  CHECK(!mouse.Release(panel, test_view, bounds.x+80, py));
+  auto moved = panel;
+  CHECK(mouse.Press(moved, test_view, bounds.x+22, bounds.y+12));
+  mouse.Move(moved, test_view, -20,-10);
+  CHECK(mouse.position.x == 0 && mouse.position.y == 0);
+  CHECK(!mouse.Release(moved, test_view, w+5,h+5));
+  moved.position = mouse.position;
+  const auto at_edge = moved.Bounds(test_view);
+  CHECK_EQ(at_edge.x + moved.width, test_view.x + test_view.width);
+  CHECK_EQ(at_edge.y + moved.height, test_view.y + test_view.height);
+  CHECK(click(moved, moved.Toggle())->button.action == ov::Action::Toggle);
+  CHECK(click(moved, moved.Player(1))->button.house == players[1].house);
+  std::cout << "[OK] Player overview drag, proxy, takeover, return, identity, stale and cancelled clicks.\n";
+  players[0].money = 2147483647;
+  CHECK(FundsTable(players, w, h, off).pixels != panel.pixels);
+  const auto narrow = FundsTable(players, 224, 360, off);
+  CHECK(narrow.width > 0 && narrow.width <= 224 - 2 * FundsPanel::margin);
+  CHECK(narrow.height == panel.height);
+  CHECK(status(narrow, 2) == low && status(narrow, 4) == outage);
+  players.resize(20);
+  auto multi = FundsTable(players, 640, 360, off);
+  CHECK(multi.width > panel.width && multi.width < 640);
+  CHECK(multi.height + FundsPanel::top <= 360);
+  for (int i = 0; i < int(players.size()); ++i) {
+    const auto cell = multi.Player(i);
+    CHECK(multi.Hit(cell.x+2, cell.y+2) == multi.buttons[i]);
+  }
+  std::vector<uint16_t> pixels(w*h, blank);
+  const View view{6, 8, w-12, h-16};
+  const int left = view.x + view.width - panel.width - FundsPanel::margin;
+  const int top = view.y + FundsPanel::top;
+  auto broken = panel;
+  broken.pixels.pop_back();
+  for (bool rgb565 : {true, false}) {
+    const auto paint = [&](const FundsPanel* table, std::span<const WarningPin> pins = {}) {
+      std::fill(pixels.begin(), pixels.end(), blank);
+      Paint(pixels, w, view, {0,0}, rgb565, {}, {}, {}, {}, {}, {}, pins, table);
+    };
+    for (const FundsPanel* table : {static_cast<FundsPanel*>(nullptr), &broken}) {
+      paint(table);
+      CHECK(std::ranges::all_of(pixels, [](auto p) { return p == blank; }));
+    }
+    paint(&panel);
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < w; ++x) {
+        if (x < left || y < top || x >= left + panel.width || y >= top + panel.height)
+          CHECK_EQ(pixels[y*w+x], blank);
+        else {
+          const auto pixel = panel.pixels[(y-top)*panel.width + x-left];
+          const auto expected = rgb565 ? pixel : uint16_t(((pixel & 0xFFC0) >> 1) | (pixel & 31));
+          CHECK_EQ(pixels[y*w+x], expected);
+        }
+      }
+    paint(&moved);
+    CHECK_EQ(pixels[top*w+left], blank);
+    CHECK_NE(pixels[at_edge.y*w+at_edge.x], blank);
+    const auto ready = WarningBanner(L"敌3 闪电风暴 约9秒", false);
+    const auto landing = WarningBanner(L"伞降中", false);
+    const WarningPin pins[]{{{0,0},0,false,false,{},&ready},
+                            {{211,270},42,false,false,{},&landing}};
+    paint(&panel, pins);
+    CHECK_NE(pixels[(view.y+9)*w+view.x+view.width-7-ready.width], blank);
+    auto dragged = multi;
+    dragged.position = {(view.width - multi.width) / 2, 0};
+    const auto drag_rect = dragged.Bounds(test_view);
+    const auto toggle = dragged.Toggle();
+    paint(&dragged);
+    const auto reference = pixels;
+    const Banner wide{view.width, std::vector<uint16_t>(view.width * Banner::height, 0xffff)};
+    const WarningPin over_button[]{{{0,0},0,false,false,{},&wide},
+        {{dragged.position.x+toggle.x+8, toggle.y+8},42,true,false,{},{}}};
+    paint(&dragged, over_button);
+    for (int y = drag_rect.y; y < drag_rect.y + drag_rect.height; ++y) {
+      const int pos = y*w + drag_rect.x;
+      CHECK(std::equal(pixels.begin()+pos, pixels.begin()+pos+drag_rect.width, reference.begin()+pos));
+    }
+    CHECK_NE(pixels[(drag_rect.y+drag_rect.height+4)*w+view.x+5], blank);
+    if (save && rgb565) {
+      const auto snapshot = [&](const char* filename, const FundsPanel& table) {
+        paint(&table, pins);
+        std::ofstream out(filename, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(pixels.data()), w*h*sizeof(uint16_t));
+        CHECK(out.good());
+      };
+      snapshot("funds-preview.rgb565", panel);
+      snapshot("funds-proxy.rgb565", enabled);
+      snapshot("funds-control.rgb565", switched);
+    }
+  }
+  std::cout << "[OK] Funds display, power balance, shortage, blackout, multiple columns and RGB565/555.\n";
+}
+
+void TestWarningPins(bool save) {
+  TestFunds(save);
+  using namespace backend::features::intent;
+  constexpr int w = 640, h = 360;
+  constexpr uint16_t blank = 0x1926;
+  const auto launch = WarningBanner(L"导弹 约4秒", true);
+  const auto flight = WarningBanner(L"增援空降 约10秒", false);
+  const auto charge = WarningBanner(L"敌方技能 · 增援空降", false);
+  const auto ready = WarningBanner(L"敌2 闪电风暴 约9秒", false);
+  const auto arriving = WarningBanner(L"敌3 增援空降 约10秒", false);
+  CHECK(launch.width > 0 && flight.width > 0 && charge.width > 0);
+  CHECK_EQ(launch.pixels.size(), size_t(launch.width * Banner::height));
+  CHECK_EQ(WarningBanner(L"", false).width, 0);
+  for (const auto* text : {L"敌方技能 · 增援空降", L"预计空降", L"伞降中", L"增援空降 约9秒",
+                           L"增援空降 约10秒", L"敌4 闪电风暴 约100秒", L"敌1 心灵支配 就绪",
+                           L"敌2 WMWMWMWMWMWMWM 约120秒"}) {
+    for (bool danger : {false, true}) {
+      const auto badge = WarningBanner(text, danger);
+      const int width = badge.width;
+      CHECK(width >= 60 && width <= 400);
+      CHECK_EQ(badge.pixels.size(), size_t(width * Banner::height));
+      const auto base = badge.pixels.front(), accent = badge.pixels[width];
+      CHECK_NE(accent, base);
+      int letters = 0;
+      for (int y = 0; y < Banner::height; ++y) {
+        const auto* row = badge.pixels.data() + y * width;
+        for (int x = 0; x < 3; ++x)
+          CHECK_EQ(row[x], (y && y < Banner::height - 1) ? accent : base);
+        CHECK_EQ(row[3], base);
+        CHECK_EQ(row[width-1], base);
+        letters += int(std::count_if(row + 7, row + width - 1, [base](auto p) {
+          return p != base;
+        }));
+      }
+      CHECK(letters > 50);
+    }
+  }
+  const WarningPin pins[]{
+      {{320,180},100,true,false,{},&launch},
+      {{130,245},66,false,true,{54,75},&flight},
+      {{0,0},0,false,false,{},&charge},
+      {{0,1},0,false,false,{},&ready},
+      {{0,2},0,false,false,{},&arriving}};
+  constexpr View view{6,8,w-12,h-16};
+  for (bool rgb565 : {true, false}) {
+    std::vector<uint16_t> pixels(w*h, blank);
+    const auto original = pixels;
+    const auto color = [rgb565](uint16_t c) {
+      return rgb565 ? c : uint16_t(((c & 0xFFC0) >> 1) | (c & 31));
+    };
+    auto paint = [&](std::span<const WarningPin> list) {
+      Paint(pixels, w, view, {6,8}, rgb565, {}, {}, {}, {}, {}, {}, list);
+    };
+    const WarningPin invalid[]{{{45,45},-1}, {{10,20},1361}, {{-300,-300},20}};
+    paint({});
+    paint(invalid);
+    Paint(std::span(pixels).first(16), w, view, {}, rgb565, {}, {}, {}, {}, {}, {}, pins);
+    CHECK(pixels == original);
+    paint(pins);
+    CHECK_EQ(pixels[180*w+320], color(0xFB28));
+    CHECK_EQ(pixels[230*w+320], color(0xFB28));
+    CHECK_EQ(pixels[245*w+130], color(0xFE49));
+    CHECK_EQ(pixels[14*w+w-7-charge.width-6], color(charge.pixels.front()));
+    if (save && rgb565) {
+      std::ofstream out("warning-preview.rgb565", std::ios::binary);
+      out.write(reinterpret_cast<const char*>(pixels.data()), w*h*sizeof(uint16_t));
+      CHECK(out.good());
+    }
+    const WarningPin crossing[]{{{320,180},100,true,false,{},&launch},
+                                {{590,160},15,false,true,{20,160},nullptr}};
+    paint(crossing);
+    for (int y = 0; y < Banner::height; ++y)
+      for (int x = 0; x < launch.width; ++x)
+        CHECK_EQ(pixels[(170 - Banner::height + y)*w + 320 - launch.width/2 + x],
+                 color(launch.pixels[y*launch.width+x]));
+    const WarningPin edges[]{{{-25,5},220,true,true,{40,100},&launch},
+                             {{w+1,h-1},82,false,false,{},&flight}};
+    paint(edges);
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < w; ++x)
+        if (x < 6 || x >= w-6 || y < 8 || y >= h-8) CHECK_EQ(pixels[y*w+x], blank);
+  }
+  std::cout << "[OK] Warning text, row alignment, countdown widths, overlapping routes and RGB565/555.\n";
+}
+
+void TestFieldSettings(DemoTrainer& demo) {
+  using namespace backend::features;
+  struct Store {
+    std::map<std::string, bool> values;
+    int writes = 0;
+    bool writable = true;
+    bool Toggle(std::string_view key, bool fallback) const {
+      const auto found = values.find(std::string(key));
+      return found == values.end() ? fallback : found->second;
+    }
+    bool SetToggle(std::string_view key, bool enabled) {
+      ++writes;
+      if (!writable) return false;
+      values[std::string(key)] = enabled;
+      return true;
+    }
+  };
+  constexpr std::array keys{"Production", "Harvest", "OreValue", "AutoRepair"};
+  constexpr std::array rows{22, 23, 27, 29};
+  const auto now = OverlayMenu::Clock::now();
+  const auto state = demo.state();
+  for (int mask = 0; mask < 16; ++mask) {
+    Store store;
+    for (int i = 0; i < 4; ++i)
+      if (!(mask & (1 << i))) store.values[keys[i]] = false;
+    OverlayMenu menu;
+    menu.LoadFields(store);
+    menu.Reset(state.tech_epoch);
+    menu.Update(demo, state, MenuInput{MenuInput::Tab, 0}, now);
+    auto snapshot = menu.Fields();
+    snapshot.red = !snapshot.red;
+    CHECK(menu.SaveFields(store, snapshot) && !store.writes);
+    for (int i = 0; i < 4; ++i) {
+      const bool old = (mask & (1 << i)) != 0;
+      CHECK_EQ(menu.frame().rows[rows[i]].active, old);
+      const auto before = menu.Fields();
+      CHECK(menu.Update(demo, state, MenuInput{MenuInput::Click, rows[i]}, now));
+      CHECK(menu.SaveFields(store, before));
+      CHECK_EQ(store.writes, i+1);
+      CHECK_EQ(store.values.at(keys[i]), !old);
+    }
+    OverlayMenu next;
+    next.LoadFields(store);
+    next.Reset(state.tech_epoch);
+    next.Update(demo, state, MenuInput{MenuInput::Tab, 0}, now);
+    for (int i = 0; i < 4; ++i)
+      CHECK_EQ(next.frame().rows[rows[i]].active, (mask & (1 << i)) == 0);
+    store.writable = false;
+    const auto before = next.Fields();
+    CHECK(next.Update(demo, state, MenuInput{MenuInput::Click, 22}, now));
+    CHECK(!next.SaveFields(store, before));
+    CHECK(next.Fields().production != before.production &&
+          store.values.at("Production") == before.production);
+  }
+  CHECK(MenuInput::HomeHint(28).contains(L"沿用"));
+  std::cout << "[OK] Four local settings, defaults, restore, save failures and display independence.\n";
+}
+
 void TestMenu(DemoTrainer& demo, bool save) {
+  TestFieldSettings(demo);
+  demo.show_gatling = true;
+  CHECK(demo.OnWeaponMode(demo.state().tech_epoch, 1000145, 3));
+  TestWarningPins(save);
   TestFieldPreview(save);
   TestFakeBuildings(save);
   TestDisguiseAlerts(save);
@@ -1350,6 +1823,14 @@ void TestMenu(DemoTrainer& demo, bool save) {
         CHECK_LE(last.x + last.width, l.Track(tab).x);
         CHECK_GT(l.RowHeight(tab), 20);
       }
+      OverlayFrame picker{.layout = l, .tab = 2, .dropdown = 0, .drop_count = 7};
+      picker.choices.resize(7);
+      CHECK_GE(picker.Choice(0).y, l.ListY(2));
+      CHECK_LE(picker.Choice(6).y + picker.Choice(6).height, l.Action().y);
+      for (int i = 0; i < 7; ++i) {
+        const auto box = picker.Choice(i);
+        CHECK((picker.Pick(box.x+3, box.y+2) == Hit{Control::Choice, i}));
+      }
       const auto end = l.Choice(2, l.DropRows());
       CHECK_LE(end.y + end.height, l.H());
     }
@@ -1359,10 +1840,11 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK_EQ(f.tab, 3);
   update({MenuInput::Cycle, 1});
   CHECK_EQ(f.tab, 0);
-  CHECK_EQ(f.rows.size(), 34u);
+  CHECK_EQ(f.rows.size(), 33u);
   CHECK_EQ(layout.Lines(0), 17);
-  constexpr std::string_view common = "PUFCSRBLGHT";
-  constexpr int rows[] = {0, 1, 2, 3, 4, 5, 7, 21, 22, 26, 27};
+  CHECK_EQ(layout.Capacity(0), 34);
+  constexpr std::string_view common = "PUFCSRBALGHTD";
+  constexpr int rows[] = {0, 1, 2, 3, 4, 5, 7, 9, 20, 21, 24, 25, 30};
   for (int key = 'A'; key <= 'Z'; ++key) {
     const auto event = MenuInput::AltKey(key, true);
     if (key == 'I' || key == 'K' || key == 'Q') {
@@ -1386,10 +1868,25 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK(!f.Scrolls());
   for (int i=0; i<std::ssize(f.rows); ++i)
     if (!std::ranges::contains(rows, i)) CHECK(f.rows[i].shortcut.empty());
-  CHECK(f.rows[23].active && f.rows[24].active && f.rows[25].active);
+  CHECK(f.rows[22].active && f.rows[23].active);
   CHECK(menu.Fields().production && menu.Fields().red && menu.Fields().harvest);
+  CHECK(f.rows[9].label == L"敌机返航 / 投送" && f.rows[9].value == L"执行");
+  CHECK(f.rows[9].shortcut == L"Alt+A" && MenuInput::HomeWord(9) == L"Aircraft");
+  for (const auto text : {L"仅敌机", L"敌方空降运输机", L"就地投送", L"排除中立"})
+    CHECK(MenuInput::HomeHint(9).contains(text));
   CHECK(f.rows[10].label == L"心灵意图线" && f.rows[10].active);
-  CHECK(f.rows[12].label == L"隐身显示与交互" && f.rows[12].active);
+  CHECK(f.rows[11].label == L"辅助显示" && f.rows[11].active);
+  for (const auto text : {L"雷达小地图无迷雾", L"显示隐身单位", L"奖励箱", L"红血标记", L"Ctrl", L"弹道"})
+    CHECK(MenuInput::HomeHint(11).contains(text));
+  CHECK(!MenuInput::HomeHint(11).contains(L"资金") && !MenuInput::HomeHint(11).contains(L"电"));
+  CHECK(f.rows[32].label == L"玩家概览" && f.rows[32].active);
+  for (const auto text : {L"全员资金", L"供电", L"耗电", L"缺电", L"停电", L"Proxy", L"Alt+P"})
+    CHECK(MenuInput::HomeHint(32).contains(text));
+  CHECK(f.rows[22].label == L"工厂生产进度" && f.rows[23].label == L"闲置矿车复工");
+  for (const auto& row : f.rows)
+    CHECK(row.label != L"隐藏迷雾" && row.label != L"隐身显示与交互" &&
+          row.label != L"红血单位标记" && row.label != L"奖励箱显示" &&
+          row.label != L"弹道辅助" && row.label != L"雷达小地图");
   for (int i = 0; i < std::ssize(f.rows); ++i) {
     auto b = layout.Row(0, i, false);
     CHECK((hit(b) == Hit{Control::Row, i}));
@@ -1401,81 +1898,178 @@ void TestMenu(DemoTrainer& demo, bool save) {
                  Control::Larger, Control::Close})
     CHECK(hit(layout.Top(c)).kind == c);
   CHECK(hit(layout.Grip()).kind == Control::Grip);
+  CHECK(hit(layout.Row(0, 33, false)).kind == Control::None);
+  update({MenuInput::Move, 16});
+  update({MenuInput::Navigate, 1});
+  CHECK_EQ(f.cursor, 16);
+  update({MenuInput::Move, -1});
+  update({MenuInput::Navigate, 1});
+  CHECK_EQ(f.cursor, 32);
+  update({MenuInput::Navigate, -1});
+  CHECK_EQ(f.cursor, 15);
+  update({MenuInput::Jump, -1});
   preview("menu-home.rgb565");
+  menu.Hover({Control::Row, 11});
+  preview("menu-radar.rgb565");
+  menu.Hover({Control::Row, 9});
+  preview("menu-aircraft.rgb565");
+  CHECK(f.rows[21].label == L"自动驻军" && f.rows[21].shortcut == L"Alt+G");
+  for (const auto text : {L"空楼", L"工程师", L"空车", L"移动中重试", L"落地后执行"})
+    CHECK(MenuInput::HomeHint(21).contains(text));
+  menu.Hover({Control::Row, 21});
+  preview("menu-garrison.rgb565");
+  CHECK(f.rows[30].label == L"清理敌方建筑" && f.rows[30].shortcut == L"Alt+D");
+  CHECK(MenuInput::HomeWord(30) == L"Destroy" && MenuInput::HomeHint(30).contains(L"Alt+D"));
+  menu.Hover({Control::Row, 30});
+  preview("menu-sweep.rgb565");
+  menu.Hover({});
   auto home = [&](int row) { return click(layout.Row(0, row, false)); };
-  CHECK(f.rows[16].label == L"驻军中立建筑可维修" && f.rows[16].active);
-  home(16);
-  CHECK(!f.rows[16].active);
-  home(16);
-  CHECK(f.rows[16].active);
-  CHECK(f.rows[32].label == L"瞬间建造（单机）" && !f.rows[32].active);
-  CHECK(f.rows[33].label == L"自动维修建筑" && f.rows[33].active && menu.Fields().auto_repair);
-  home(32);
+  CHECK(f.rows[15].label == L"驻军中立建筑可维修" && f.rows[15].active);
+  home(15);
+  CHECK(!f.rows[15].active);
+  home(15);
+  CHECK(f.rows[15].active);
+  CHECK(f.rows[28].label == L"瞬间建造（单机）" && !f.rows[28].active);
+  CHECK(f.rows[8].label == L"战斗辅助");
+  CHECK(!f.rows[30].active && f.rows[31].active);
+  home(30);
+  CHECK(f.rows[30].active && demo.state().sweep_count == 5 && !f.rows[3].active);
+  CHECK(f.rows[30].label.contains(L"5 个单位") && f.notice.contains(L"Alt+D"));
+  const auto sweep = MenuInput::AltKey('D', false);
+  CHECK(sweep && sweep->kind == MenuInput::Shortcut && sweep->value == 30 && !sweep->OpensPanel());
+  update(*sweep);
+  CHECK(!f.rows[30].active && !demo.state().sweep_count && f.notice.contains(L"已停止清理敌方建筑"));
+  update(*sweep);
+  CHECK(f.rows[30].active && f.rows[30].shortcut == L"Alt+D" && !f.rows[3].active);
+  home(31);
+  CHECK(!f.rows[31].active && f.rows[8].active && f.rows[10].active);
+  home(30);
+  home(31);
+  CHECK(!f.rows[30].active && f.rows[31].active && demo.state().sweep_count == 0);
+  CHECK(f.rows[29].label == L"自动维修建筑" && f.rows[29].active && menu.Fields().auto_repair);
+  home(28);
   CHECK(menu.TakeInstantBuildRequest() && !menu.TakeInstantBuildRequest());
-  CHECK(!f.rows[32].active);
+  CHECK(!f.rows[28].active);
   menu.SetInstantBuild(true, demo.state());
-  CHECK(f.rows[32].active);
-  home(32);
+  CHECK(f.rows[28].active);
+  home(28);
   CHECK(menu.TakeInstantBuildRequest());
   menu.SetInstantBuild(false, demo.state());
-  home(33);
-  CHECK(!menu.Fields().auto_repair && !f.rows[33].active && !f.rows[32].active);
-  home(33);
-  CHECK(menu.Fields().auto_repair && f.rows[33].active);
-  CHECK(f.rows[31].label == L"矿区收益" && f.rows[31].active && menu.Fields().ore_value);
-  home(31);
-  CHECK(!f.rows[31].active && !menu.Fields().ore_value);
-  home(31);
-  CHECK(f.rows[31].active && menu.Fields().ore_value);
-  CHECK(f.rows[30].label == L"弹道辅助" && f.rows[30].active && menu.Fields().ballistics);
-  home(30);
-  CHECK(!f.rows[30].active && !menu.Fields().ballistics && f.rows[10].active);
-  home(30);
-  CHECK(f.rows[30].active && menu.Fields().ballistics);
-  CHECK(f.rows[29].label == L"奖励箱显示" && f.rows[29].active);
   home(29);
-  CHECK(!f.rows[29].active && !demo.state().ckbox_states.at(FnLabel::kCrateDisplay).activate);
-  CHECK(f.rows[10].active && f.rows[12].active);
+  CHECK(!menu.Fields().auto_repair && !f.rows[29].active && !f.rows[28].active);
   home(29);
-  CHECK(f.rows[29].active && demo.state().ckbox_states.at(FnLabel::kCrateDisplay).activate);
+  CHECK(menu.Fields().auto_repair && f.rows[29].active);
+  CHECK(f.rows[27].label == L"矿区收益" && f.rows[27].active && menu.Fields().ore_value);
+  home(27);
+  CHECK(!f.rows[27].active && !menu.Fields().ore_value);
+  home(27);
+  CHECK(f.rows[27].active && menu.Fields().ore_value);
+  const auto display = [&](bool on) {
+    CHECK_EQ(menu.Fields().red, on);
+    CHECK_EQ(f.rows[11].active, on);
+    CHECK_EQ(demo.state().ckbox_states.at(FnLabel::kHiddenUnitDisplay).activate, on);
+  };
+  const auto overview = [&](bool on) {
+    CHECK(f.first <= 32 && f.first + std::ssize(f.rows) > 32);
+    CHECK_EQ(f.rows[32 - f.first].active, on);
+    CHECK_EQ(demo.state().ckbox_states.at(FnLabel::kPlayerOverview).activate, on);
+  };
+  display(true);
+  overview(true);
+  home(11);
+  display(false);
+  overview(true);
+  home(32);
+  overview(false);
+  update({MenuInput::Confirm});
+  overview(false);
+  home(0);
+  CHECK(f.rows[0].active && demo.state().ckbox_states.at(FnLabel::kProxyUnitControl).activate);
+  overview(false);
+  home(32);
+  overview(true);
+  CHECK(f.notice.contains(L"Proxy") && f.notice.contains(L"Alt+P"));
+  CHECK(f.rows[0].active && demo.state().ckbox_states.at(FnLabel::kProxyUnitControl).activate);
+  display(false);
+  home(0);
+  CHECK(!f.rows[0].active);
+  home(11);
+  display(true);
+  for (const auto text : {L"雷达小地图同步去雾", L"显示隐身单位", L"按住 Ctrl 预览弹道"})
+    CHECK(f.notice.contains(text));
+  CHECK(!f.notice.contains(L"资金") && !f.notice.contains(L"电"));
+  home(11);
+  display(false);
+  CHECK(f.rows[10].active && f.rows[31].active && f.rows[8].active);
+  CHECK(menu.Fields().production && menu.Fields().ore_value && menu.Fields().harvest);
+  update({MenuInput::Confirm});
+  display(false);
   home(10);
   CHECK(!demo.state().ckbox_states.at(FnLabel::kEnemyIntentLines).activate);
   update({MenuInput::Confirm});
   CHECK(!demo.state().ckbox_states.at(FnLabel::kEnemyIntentLines).activate);
+  home(31);
+  home(22);
+  home(27);
+  home(11);
+  display(true);
+  CHECK(!f.rows[10].active && !f.rows[31].active);
+  CHECK(!menu.Fields().production && !menu.Fields().ore_value);
+  home(22);
+  home(27);
+  home(31);
   home(10);
   CHECK(demo.state().ckbox_states.at(FnLabel::kEnemyIntentLines).activate);
-  home(12);
-  CHECK(!demo.state().ckbox_states.at(FnLabel::kHiddenUnitDisplay).activate);
-  CHECK(!f.rows[12].active);
-  home(12);
-  CHECK(demo.state().ckbox_states.at(FnLabel::kHiddenUnitDisplay).activate);
-  CHECK(f.rows[12].active);
+  demo.OnCheckboxEvent(FnLabel::kPlayerOverview, false);
+  now += std::chrono::milliseconds(151);
+  menu.Update(demo, demo.state(), std::nullopt, now);
+  overview(false);
+  display(true);
+  for (auto alias : {FnLabel::kLocalClearShroud, FnLabel::kSpecialShroudMovement,
+                     FnLabel::kShroudForceAttack, FnLabel::kCrateDisplay}) {
+    CHECK(!demo.state().ckbox_states.contains(alias));
+    for (bool on : {false, true}) {
+      demo.OnCheckboxEvent(alias, on);
+      now += std::chrono::milliseconds(151);
+      menu.Update(demo, demo.state(), std::nullopt, now);
+      display(on);
+      overview(false);
+      CHECK(f.rows[10].active && f.rows[31].active && f.rows[8].active);
+      CHECK(menu.Fields().production && menu.Fields().ore_value);
+    }
+  }
+  home(32);
+  overview(true);
+  home(11);
+  display(false);
+  home(11);
+  display(true);
   update({MenuInput::Navigate, 1});
-  CHECK_EQ(f.cursor, 12 + layout.Lines(0));
+  CHECK_EQ(f.cursor, 11 + layout.Lines(0));
   update({MenuInput::Navigate, -1});
-  CHECK_EQ(f.cursor, 12);
+  CHECK_EQ(f.cursor, 11);
   CHECK(f.rows[7].label == L"沿岸布阵");
-  CHECK(f.rows[28].label == L"出售 AI 建筑" && !menu.TakeSaleRequest());
-  home(28);
+  CHECK(f.rows[26].label == L"出售 AI 建筑" && !menu.TakeSaleRequest());
+  home(26);
   CHECK(menu.TakeSaleRequest() && !menu.TakeSaleRequest());
-  home(28);
+  home(26);
   menu.CancelClick();
   CHECK(!menu.TakeSaleRequest());
-  home(21);
+  home(20);
   CHECK(menu.TakeBoarding() == Boarding::Transport);
   CHECK(!menu.TakeBoarding());
-  home(22);
+  home(21);
   CHECK(menu.TakeBoarding() == Boarding::Garrison);
-  for (int row : {23,24,25}) {
+  for (int row : {22, 23}) {
     const bool before = f.rows[row].active;
     home(row);
     CHECK_EQ(f.rows[row].active, !before);
   }
-  CHECK(!menu.Fields().production && !menu.Fields().red && !menu.Fields().harvest);
-  for (int row : {23,24,25}) home(row);
-  home(26);
+  CHECK(!menu.Fields().production && menu.Fields().red && !menu.Fields().harvest);
+  for (int row : {22, 23}) home(row);
+  home(24);
   CHECK(menu.TakeFormationRequest()==Formation::Heart);
-  home(27);
+  home(25);
   CHECK(menu.Typing());
   update({MenuInput::Type, L'心'});
   update({MenuInput::Type, L'灵'});
@@ -1483,13 +2077,13 @@ void TestMenu(DemoTrainer& demo, bool save) {
   preview("pattern-input.rgb565");
   update({MenuInput::Confirm});
   CHECK(menu.TakeFormationRequest()==Formation::Text && !menu.Typing());
-  home(27);
+  home(25);
   update({MenuInput::Clear});
   update({MenuInput::Confirm});
   CHECK(!menu.TakeFormationRequest());
   update({MenuInput::Type, 'M'});
   update({MenuInput::Type, 'O'});
-  home(27);
+  home(25);
   CHECK(menu.TakeFormationRequest()==Formation::Text && menu.Motto()==L"MO");
   CHECK(menu.Fields().production && menu.Fields().red && menu.Fields().harvest);
   home(7);
@@ -1530,7 +2124,21 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK(menu.frame().notice.find(L"已开启") != std::wstring::npos);
   home(0);
   CHECK(!demo.state().ckbox_states.at(FnLabel::kProxyUnitControl).activate);
-  std::cout << "[OK] Eleven mnemonic actions, three tab keys, 23 click-only rows, instant build off, auto repair on, factory/miners/crates/red markers/ballistics/repair/ore on.\n";
+  std::cout << "[OK] Thirteen mnemonic actions, three tab keys, 20 click-only rows, shared display aliases and independent player overview, proxy, intents, warnings, production and ore.\n";
+  menu.Layout({740, 524});
+  update({MenuInput::Tab, 0});
+  CHECK(f.Scrolls() && layout.Columns(0) == 2);
+  click(layout.Next());
+  CHECK_EQ(f.first + std::ssize(f.rows), 33);
+  CHECK(f.rows.back().label == L"玩家概览");
+  const auto last = layout.Row(0, static_cast<int>(f.rows.size()) - 1, true);
+  click(last);
+  overview(false);
+  CHECK_EQ(f.first + f.cursor, 32);
+  click(last);
+  overview(true);
+  click(layout.Prev());
+  CHECK_EQ(f.first, 0);
   menu.Layout({464, 420});
   update({MenuInput::Tab, 0});
   CHECK(f.Scrolls());
@@ -1540,21 +2148,29 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK_EQ(f.first, 0);
   preview("compact.rgb565");
   update({MenuInput::Jump, 1});
-  CHECK_EQ(f.first + f.cursor, 33);
+  CHECK_EQ(f.first + f.cursor, 32);
+  CHECK(f.rows[f.cursor].label == L"玩家概览" && f.rows[f.cursor].active);
+  click(layout.Row(0, f.cursor, true));
+  overview(false);
+  click(layout.Row(0, f.cursor, true));
+  overview(true);
+  update({MenuInput::Move, -1});
+  CHECK_EQ(f.first + f.cursor, 31);
+  CHECK(f.rows[f.cursor].label == L"战场预警" && f.rows[f.cursor].active);
+  update({MenuInput::Move, -1});
+  CHECK(f.rows[f.cursor].label == L"清理敌方建筑" && !f.rows[f.cursor].active);
+  CHECK(f.rows[f.cursor].shortcut == L"Alt+D");
+  preview("compact-sweep.rgb565");
+  update({MenuInput::Move, -1});
+  CHECK_EQ(f.first + f.cursor, 29);
   CHECK(f.rows[f.cursor].label == L"自动维修建筑" && f.rows[f.cursor].active);
   update({MenuInput::Move, -1});
   CHECK(f.rows[f.cursor].label == L"瞬间建造（单机）" && !f.rows[f.cursor].active);
   update({MenuInput::Move, -1});
-  CHECK_EQ(f.first + f.cursor, 31);
+  CHECK_EQ(f.first + f.cursor, 27);
   CHECK(f.rows[f.cursor].label == L"矿区收益" && f.rows[f.cursor].active);
   update({MenuInput::Move, -1});
-  CHECK_EQ(f.first + f.cursor, 30);
-  CHECK(f.rows[f.cursor].label == L"弹道辅助" && f.rows[f.cursor].active);
-  update({MenuInput::Move, -1});
-  CHECK_EQ(f.first + f.cursor, 29);
-  CHECK(f.rows[f.cursor].label == L"奖励箱显示" && f.rows[f.cursor].active);
-  update({MenuInput::Move, -1});
-  CHECK_EQ(f.first + f.cursor, 28);
+  CHECK_EQ(f.first + f.cursor, 26);
   CHECK(f.rows[f.cursor].label == L"出售 AI 建筑");
   preview("compact-sale.rgb565");
   update({MenuInput::Confirm});
@@ -1568,7 +2184,7 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK(edit && edit->OpensPanel());
   update(*edit);
   CHECK_EQ(f.tab, 0);
-  CHECK_EQ(f.first + f.cursor, 27);
+  CHECK_EQ(f.first + f.cursor, 25);
   CHECK(f.dropdown < 0 && menu.Typing() && f.rows[f.cursor].shortcut == L"Alt+T");
   update({MenuInput::Type, 'M'});
   update({MenuInput::Type, 'O'});
@@ -1603,8 +2219,18 @@ void TestMenu(DemoTrainer& demo, bool save) {
   shortcut('C');
   CHECK(demo.state().ckbox_states.at(FnLabel::kAutoClear).activate);
   CHECK(menu.frame().notice.find(L"Alt+C") != std::wstring::npos);
+  CHECK(!demo.state().ckbox_states.at(FnLabel::kBuildingSweep).activate);
+  shortcut('D');
+  CHECK(demo.state().ckbox_states.at(FnLabel::kBuildingSweep).activate && demo.state().sweep_count == 5);
+  CHECK(demo.state().ckbox_states.at(FnLabel::kAutoClear).activate && demo.state().clearing_count == 3);
+  CHECK(menu.frame().notice.contains(L"Alt+D"));
   shortcut('C');
   CHECK(!demo.state().ckbox_states.at(FnLabel::kAutoClear).activate);
+  CHECK(demo.state().ckbox_states.at(FnLabel::kBuildingSweep).activate);
+  shortcut('D');
+  CHECK(!demo.state().ckbox_states.at(FnLabel::kBuildingSweep).activate && !demo.state().sweep_count);
+  CHECK(menu.frame().notice.contains(L"已停止清理敌方建筑"));
+  std::cout << "[OK] Alt+D toggles building sweep from the panel and in play independently of Alt+C.\n";
   CHECK(demo.state().ckbox_states.at(FnLabel::kForceEnableInput).activate);
   shortcut('R');
   CHECK(demo.state().ckbox_states.at(FnLabel::kTankSpin).activate);
@@ -1628,21 +2254,43 @@ void TestMenu(DemoTrainer& demo, bool save) {
   CHECK(OverlayCanvas::Rasterize({.layout = {465, 420}}).empty());
   shortcut('P');
   CHECK(demo.state().ckbox_states.at(FnLabel::kProxyUnitControl).activate);
+  overview(true);
   shortcut('P');
+  overview(true);
   CHECK_EQ(demo.state().aircraft_recall.request_serial, 0u);
   CHECK_EQ(demo.state().house_control.current_house_id, 1u);
   CHECK(!demo.state().ckbox_states.at(FnLabel::kProxyUnitControl).activate);
-  home(18);
+  home(17);
   now += std::chrono::seconds(6);
-  home(19);
-  CHECK_EQ(demo.state().house_control.current_house_id, 1u);
   home(18);
-  home(19);
-  CHECK_EQ(demo.state().house_control.current_house_id, 2u);
-  home(20);
   CHECK_EQ(demo.state().house_control.current_house_id, 1u);
-  home(9);
+  home(17);
+  home(18);
+  CHECK_EQ(demo.state().house_control.current_house_id, 2u);
+  home(19);
+  CHECK_EQ(demo.state().house_control.current_house_id, 1u);
+  auto unavailable = demo.state();
+  unavailable.aircraft_recall.available = false;
+  const auto aircraft = MenuInput::AltKey('A', false);
+  CHECK(aircraft && aircraft->value == 9 && !aircraft->OpensPanel());
+  menu.Update(demo, unavailable, MenuInput{MenuInput::Refresh}, now);
+  CHECK(f.rows[9].value == L"不可用");
+  menu.Update(demo, unavailable, aircraft, now, false);
+  CHECK(f.notice.contains(L"无法执行敌机"));
+  CHECK_EQ(demo.state().aircraft_recall.request_serial, 0u);
+  const auto button = MenuInput::Mouse(hit(layout.Row(0, 9, false)), f);
+  CHECK(button.has_value());
+  menu.Update(demo, unavailable, button, now);
+  CHECK_EQ(demo.state().aircraft_recall.request_serial, 0u);
+  shortcut('A');
+  CHECK(f.notice.contains(L"没有可下令的敌机"));
   CHECK_EQ(demo.state().aircraft_recall.request_serial, 1u);
+  update({MenuInput::Refresh});
+  CHECK(f.rows[9].value == L"执行" && !f.rows[9].active);
+  CHECK_EQ(demo.state().aircraft_recall.request_serial, 1u);
+  home(9);
+  CHECK_EQ(demo.state().aircraft_recall.request_serial, 2u);
+  std::cout << "[OK] Alt+A and enemy aircraft button fire once per request and respect availability.\n";
   home(2);
   CHECK(
       demo.state().ckbox_states.at(FnLabel::kUnlockPlayerFactionTech).activate);
@@ -1766,39 +2414,131 @@ void TestMenu(DemoTrainer& demo, bool save) {
   preview("compact-tech.rgb565");
   menu.Layout({kPanelWidth, kPanelHeight});
   update({MenuInput::Tab, 2});
-  CHECK_EQ(menu.frame().rows.size(), 9u);
-  CHECK(menu.frame().rows[5].value == L"移动");
+  CHECK_EQ(f.rows.size(), 10u);
+  CHECK(f.rows[6].value == L"移动");
+  CHECK(f.rows[1].label == L"当前武器" && !f.rows[1].value.empty());
+  CHECK(f.action.contains(L"三档") && hit(layout.Action()).kind == Control::Action);
+  CHECK(f.footer.contains(L"同型号"));
   preview("menu-selection.rgb565");
+  click(layout.Action());
+  CHECK(f.dropdown >= 0 && f.drop_selected == 3 && f.choices.size() == 4);
+  for (int i = 0; i < 4; ++i)
+    CHECK((hit(f.Choice(i)) == Hit{Control::Choice, i}));
+  preview("menu-weapons.rgb565");
+  click(layout.Row(2, 0, false));
+  CHECK(f.dropdown < 0 && f.action.contains(L"三档"));
+  click(layout.Action());
+  CHECK(click(f.Choice(0)));
+  CHECK(f.dropdown < 0 && f.action.contains(L"自动"));
+  preview("menu-weapon-auto.rgb565");
+  click(layout.Action());
+  CHECK(click(f.Choice(3)));
+  CHECK(f.dropdown < 0 && f.action.contains(L"三档"));
+  CHECK_EQ(f.position, 0);
+  preview("menu-weapon-selected.rgb565");
+  click(layout.Action());
+  CHECK_EQ(f.drop_selected, 3);
+  click(layout.Next());
+  CHECK(f.dropdown < 0 && f.position == 1 && f.action.empty());
+  CHECK(f.rows[1].value.contains(L"单一武器"));
+  CHECK(hit(layout.Action()).kind == Control::None);
+  CHECK(!update({MenuInput::ActionButton}) && !update({MenuInput::PickFilter, 1}));
+  click(layout.Prev());
+  CHECK(f.action.contains(L"三档"));
+  menu.Layout({464,420});
+  update({MenuInput::Confirm});
+  CHECK(f.dropdown >= 0 && f.drop_selected == 3);
+  preview("compact-weapons.rgb565");
+  update({MenuInput::Move, -1});
+  CHECK_EQ(f.drop_selected, 2);
+  CHECK(update({MenuInput::Confirm}));
+  CHECK(f.action.contains(L"二档"));
+  click(layout.Action());
+  CHECK(demo.OnWeaponMode(demo.state().tech_epoch, 1000145, 1));
+  CHECK(!click(f.Choice(3)));
+  CHECK(f.dropdown < 0 && f.action.contains(L"一档"));
+  click(layout.Action());
+  CHECK(click(f.Choice(0)));
+  CHECK(f.action.contains(L"自动"));
+  menu.Layout({kPanelWidth,kPanelHeight});
+  update({MenuInput::Confirm});
+  CHECK(f.dropdown >= 0);
+  demo.ai_owner = "电脑一";
+  CHECK(!click(f.Choice(2)));
+  CHECK(f.dropdown < 0 && f.action.empty() && f.rows[1].value.contains(L"Proxy"));
+  CHECK(!demo.OnWeaponMode(demo.state().tech_epoch, 1000145, 2));
+  demo.OnCheckboxEvent(FnLabel::kProxyUnitControl, true);
+  update({MenuInput::Tab, 2});
+  CHECK(f.action.contains(L"自动") && f.rows[2].value == L"电脑一");
+  CHECK(f.footer.contains(L"本局仅该 AI 单位") && f.footer.contains(L"关闭 Proxy 后保留") &&
+        f.footer.contains(L"自动") && !f.footer.contains(L"同型号"));
+  click(layout.Action());
+  CHECK(f.dropdown >= 0 && f.drop_selected == 0 && f.choices.size() == 4);
+  CHECK(f.footer.contains(L"本局仅该 AI 单位") && f.notice.empty());
+  preview("menu-weapon-ai.rgb565");
+  CHECK(click(f.Choice(3)));
+  CHECK(f.action.contains(L"三档") && f.notice.contains(L"本局仅该单位"));
+  click(layout.Action());
+  demo.OnCheckboxEvent(FnLabel::kProxyUnitControl, false);
+  CHECK(!click(f.Choice(1)));
+  CHECK(f.dropdown < 0 && f.action.empty() && f.rows[1].value.contains(L"三档"));
+  demo.ai_owner.clear();
+  update({MenuInput::Refresh});
+  CHECK(f.action.contains(L"自动") && f.footer.contains(L"己方同型号"));
+  demo.OnHouseControlEvent(2);
+  demo.ai_owner = "电脑一";
+  update({MenuInput::Refresh});
+  CHECK(f.action.contains(L"三档") && f.footer.contains(L"本局仅该 AI 单位"));
+  click(layout.Action());
+  demo.ai_owner = "玩家一";
+  CHECK(!click(f.Choice(2)));
+  CHECK(f.dropdown < 0 && f.action.contains(L"三档"));
+  click(layout.Action());
+  CHECK(click(f.Choice(0)));
+  CHECK(f.action.contains(L"自动"));
+  click(layout.Action());
+  demo.OnHouseControlEvent(0);
+  demo.ai_owner.clear();
+  CHECK(!click(f.Choice(1)));
+  CHECK(f.dropdown < 0 && f.action.contains(L"自动") && f.footer.contains(L"己方同型号"));
+  std::cout << "[OK] AI weapon scope, Proxy, takeover, independent modes and stale owner changes.\n";
+  update({MenuInput::Confirm});
+  CHECK(f.dropdown >= 0);
   const int original_reads = demo.inspections;
   SelectionSnapshot hidden_view;
   hidden_view.total = 1;
   hidden_view.units.push_back({.uid = 721, .id = "CLOAK_TEST", .name = "隐身步兵",
                                 .owner = "敌军", .health = 83, .max_health = 125,
-                                .rank = 1, .mission = 2, .x = 77, .y = 42});
+                                .rank = 1, .mission = 2, .x = 77, .y = 42,
+                                .weapon = "示例武器", .weapon_options = {"自动", "一档"}});
   menu.PreviewHidden(hidden_view);
   update({MenuInput::Tab, 2});
-  CHECK_EQ(f.rows.size(), 9u);
+  CHECK_EQ(f.rows.size(), 10u);
   CHECK(f.subtitle.contains(L"本机查看") && f.rows[0].label.contains(L"CLOAK_TEST"));
-  CHECK(f.rows[2].value.contains(L"83 / 125"));
+  CHECK(f.rows[3].value.contains(L"83 / 125"));
+  CHECK(f.dropdown < 0 && f.action.empty() && hit(layout.Action()).kind == Control::None);
+  CHECK(!update({MenuInput::Confirm}) && f.dropdown < 0);
+  CHECK(!update({MenuInput::PickFilter, 1}) && f.action.empty());
   preview("hidden-preview.rgb565");
   hidden_view.units[0].health = 37;
   now += std::chrono::milliseconds(101);
   menu.PreviewHidden(std::move(hidden_view));
   menu.Update(demo, demo.state(), std::nullopt, now);
-  CHECK(f.rows[2].value.contains(L"37 / 125"));
+  CHECK(f.rows[3].value.contains(L"37 / 125"));
   CHECK_EQ(demo.inspections, original_reads);
   menu.ClearPreview();
   menu.Update(demo, demo.state(), std::nullopt, now);
   CHECK(!f.subtitle.contains(L"本机查看"));
-  CHECK(f.rows[5].value == L"移动");
+  CHECK(f.rows[6].value == L"移动" && f.action.contains(L"自动"));
+  std::cout << "[OK] Unit weapon selection, applied mode, automatic reset, stale clicks, paging and read-only views.\n";
   std::cout << "[OK] Local hidden preview refresh and return to native selection.\n";
   const int unit_reads = demo.inspections;
   now += std::chrono::milliseconds(101);
   menu.Update(demo, demo.state(), std::nullopt, now);
   CHECK_EQ(demo.inspections, unit_reads + 1);
   click(layout.Next());
-  CHECK(menu.frame().rows[5].value == L"警戒");
-  CHECK(menu.frame().rows[4].value.contains(L"驻军 2 / 4"));
+  CHECK(menu.frame().rows[6].value == L"警戒");
+  CHECK(menu.frame().rows[5].value.contains(L"驻军 2 / 4"));
   click(layout.Prev());
   CHECK_EQ(f.position, 0);
   click(layout.Tab(3));
@@ -1815,16 +2555,17 @@ void TestMenu(DemoTrainer& demo, bool save) {
   preview("menu-production.rgb565");
   CHECK(shortcut('U'));
   CHECK(demo.state().ckbox_states.at(FnLabel::kUnlockSelectedTech).activate);
+  update({MenuInput::Tab, 0});
+  home(22);
+  home(11);
+  home(23);
+  CHECK(!menu.Fields().production && !menu.Fields().harvest && !menu.Fields().red);
   auto another_match = demo.state();
   another_match.tech_epoch++;
-  update({MenuInput::Tab, 0});
-  home(23);
-  home(24);
-  home(25);
-  CHECK(!menu.Fields().production && !menu.Fields().harvest);
   CHECK(!menu.Update(demo, another_match, MenuInput{MenuInput::Confirm}, now));
   CHECK(!menu.Fields().production && !menu.Fields().harvest && !menu.Fields().red);
   CHECK_EQ(menu.tab(), 0);
+  CHECK_EQ(demo.state().aircraft_recall.request_serial, 2u);
 }
 }
 }

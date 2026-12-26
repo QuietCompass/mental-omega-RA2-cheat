@@ -22,9 +22,14 @@ struct UnitInfo {
   std::string target, destination;
   bool spawned = false;
   int garrison = 0, garrison_capacity = 0;
+  std::string weapon;
+  int weapon_mode = 0;
+  std::vector<std::string> weapon_options;
+  bool weapon_temporary = false;
   NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(UnitInfo, uid, id, name, kind, owner, health,
       max_health, rank, ammo, max_ammo, passengers, capacity, mission, x, y,
-      cost, target, destination, spawned, garrison, garrison_capacity);
+      cost, target, destination, spawned, garrison, garrison_capacity,
+      weapon, weapon_mode, weapon_options, weapon_temporary);
 };
 
 struct SelectionSnapshot {

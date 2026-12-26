@@ -3,6 +3,7 @@
 #include <array>
 #include <deque>
 #include <format>
+#include <utility>
 
 #include "base/windows_shit.h"
 #include "base/macro.h"
@@ -10,12 +11,14 @@ __YRTR_BEGIN_THIRD_PARTY_HEADERS
 #include <objbase.h>
 #include "CCFileClass.h"
 #include "MessageListClass.h"
+#include "SessionClass.h"
 #include <imm.h>
 #include "Surface.h"
 #include "Unsorted.h"
 #include "WWMouseClass.h"
 __YRTR_END_THIRD_PARTY_HEADERS
 #include "backend/config.h"
+#include "backend/preferences.h"
 #include "backend/features/instant_build.h"
 #include "backend/features/auto_repair.h"
 #include "backend/features/coast_deployment.h"
@@ -26,12 +29,14 @@ __YRTR_END_THIRD_PARTY_HEADERS
 #include "backend/features/field_assist.h"
 #include "backend/features/hidden_unit_display.h"
 #include "backend/features/intent_lines.h"
+#include "backend/features/battle_warning.h"
 #include "backend/features/live_inspection.h"
 #include "backend/features/overlay_canvas.h"
 #include "backend/features/ore_display.h"
 #include "backend/features/overlay_menu.h"
 #include "backend/features/proxy_input.h"
 #include "backend/hook/memory_api.h"
+#include "backend/hook/trainer.h"
 #include "base/thread.h"
 #include "protocol/model.h"
 
@@ -40,6 +45,7 @@ namespace yrtr::backend::features {
 struct GameOverlay::Impl {
   hook::MemoryAPI& memory;
   const Config& config;
+  Preferences& preferences;
   HWND window = nullptr;
   PanelPlacement placement;
   Control drag = Control::None;
@@ -48,18 +54,22 @@ struct GameOverlay::Impl {
   uint32_t epoch = 0;
   bool open = false, prepared = false, drawn = false, failed = false;
   bool mouse_down = false, right_down = false, ignore_pick = false;
-  bool hinted = false, toggle_down = false;
+  bool hinted = false, toggle_down = false, unsaved_notified = false;
   OverlayMenu::Clock::time_point check_draw_at{}, toast_until_{};
   proxy::KeyRoutes keys;
   std::deque<MenuInput> inputs;
   OverlayMenu menu;
   OverlayCanvas canvas;
   IntentLines intents;
+  overview::Pointer overview_pointer;
+  std::optional<overview::Request> overview_request;
   FakeBuildings fake_buildings;
   CrateDisplay crates;
   arc::Display ballistics;
   ore::Hover ore_hover;
   instant::InstantBuild instant_build;
+  bool instant_wanted = false;
+  OverlayMenu::Clock::time_point instant_retry{};
   repair::AutoRepair auto_repair;
   disguise::Badges disguises;
   std::vector<disguise::Badge> alerts;
@@ -72,8 +82,11 @@ struct GameOverlay::Impl {
   static inline Impl* active = nullptr;
   static constexpr UINT_PTR kSubclass = 0x4D4F;
 
-  Impl(hook::MemoryAPI& api, const Config& cfg, HiddenUnitDisplay& units)
-      : memory(api), config(cfg), instant_build(api), hidden_units(units) {}
+  Impl(hook::MemoryAPI& api, const Config& cfg, HiddenUnitDisplay& units, Preferences& prefs)
+      : memory(api), config(cfg), preferences(prefs), instant_build(api),
+        instant_wanted(prefs.Toggle("InstantBuild", false)), hidden_units(units) {
+    menu.LoadFields(preferences);
+  }
 
   ~Impl() {
     if (active == this) {
@@ -141,6 +154,25 @@ struct GameOverlay::Impl {
     check_draw_at = now + std::chrono::seconds(2);
   }
 
+  void CheckPreferences(bool visible) {
+    if (!preferences.Unsaved()) {
+      unsaved_notified = false;
+      return;
+    }
+    if (unsaved_notified || !visible || !epoch || deployment.Active() || sale.Active()) return;
+    const auto now = OverlayMenu::Clock::now();
+    std::wstring notice = L"更改仅本次生效，偏好未能写入";
+    if (open) {
+      if (!menu.frame().notice.empty()) notice += L"  ·  " + menu.frame().notice;
+      menu.Notice(std::move(notice), now);
+      canvas.Prepare(menu.frame());
+      prepared = true;
+    } else {
+      Toast(std::move(notice), now);
+    }
+    unsaved_notified = true;
+  }
+
   void ClearPreview() {
     preview.reset();
     hidden_units.Previewing(false);
@@ -157,6 +189,8 @@ struct GameOverlay::Impl {
     wheel_delta = 0;
     check_draw_at = toast_until_ = {};
     inputs.clear();
+    overview_pointer.held.reset();
+    overview_request.reset();
     menu.CancelClick();
   }
 
@@ -219,7 +253,9 @@ struct GameOverlay::Impl {
     }
     if (!open) return false;
     if (key == VK_ESCAPE) {
-      Close();
+      if (menu.tab() == 2 && menu.frame().dropdown >= 0) {
+        if (!repeat) Queue(MenuInput::Dismiss);
+      } else Close();
       return true;
     }
     if (!drawn) return false;
@@ -321,12 +357,66 @@ struct GameOverlay::Impl {
     }
   }
 
+  static overview::Context OverviewState(const State& state) {
+    const auto& houses = state.house_control;
+    return {state.tech_epoch, houses.available ? houses.original_house_id : 0,
+            houses.available ? houses.current_house_id : 0,
+            state.ckbox_states.at(FnLabel::kProxyUnitControl).activate};
+  }
+
+  static OverlayBox Viewport() {
+    const yrpp::RectangleStruct& v = yrpp::DSurface::ViewBounds;
+    return {v.X, v.Y, v.Width, v.Height};
+  }
+
+  bool OverMenu(int x, int y) const {
+    if ((!open && !docked) || !drawn) return false;
+    const auto& l = menu.frame().layout;
+    return OverlayBox{placement.x, placement.y, docked ? 72 : l.width,
+                      docked ? kToastHeight : l.height}.Contains(x, y);
+  }
+
+  bool OverviewMouse(UINT msg, int x, int y) {
+    const auto* panel = intents.Overview();
+    if (overview_pointer.held) {
+      if (msg == WM_LBUTTONUP) {
+        if (panel && !OverMenu(x,y))
+          overview_request = overview_pointer.Release(*panel, Viewport(), x, y);
+        overview_pointer.held.reset();
+        mouse_down = false;
+        pointer_dirty = ignore_pick = true;
+        return true;
+      }
+      if (panel && msg == WM_MOUSEMOVE) {
+        overview_pointer.Move(*panel, Viewport(), x, y);
+        pointer_dirty = true;
+      }
+      return false;
+    }
+    if (!panel || mouse_down || OverMenu(x,y) || !panel->Bounds(Viewport()).Contains(x,y))
+      return false;
+    if (msg == WM_RBUTTONDOWN || msg == WM_RBUTTONDBLCLK) {
+      right_down = true;
+      return true;
+    }
+    if (msg != WM_LBUTTONDOWN && msg != WM_LBUTTONDBLCLK) return false;
+    if (msg == WM_LBUTTONDOWN && !overview_request)
+      overview_pointer.Press(*panel, Viewport(), x, y);
+    mouse_down = ignore_pick = true;
+    return true;
+  }
+
   bool Mouse(UINT msg, WPARAM wp) {
     if (msg == WM_RBUTTONUP && right_down) {
       right_down = false;
       return true;
     }
     auto* mouse = yrpp::WWMouseClass::Instance.get();
+    if (mouse && open && menu.tab() == 2 && menu.frame().dropdown >= 0 &&
+        (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN) &&
+        !OverMenu(mouse->GetX(), mouse->GetY())) Queue(MenuInput::Dismiss);
+    if (mouse && !sale.Active() && !deployment.Active() &&
+        OverviewMouse(msg, mouse->GetX(), mouse->GetY())) return true;
     if (sale.Active()) {
       if (msg == WM_RBUTTONDOWN || msg == WM_RBUTTONDBLCLK) {
         right_down = true;
@@ -399,9 +489,7 @@ struct GameOverlay::Impl {
     const int x = mouse->GetX(), y = mouse->GetY();
     const auto& f = menu.frame();
     const auto& l = f.layout;
-    const OverlayBox panel{placement.x, placement.y, docked ? 72 : l.width,
-                           docked ? kToastHeight : l.height};
-    if (!panel.Contains(x, y)) return false;
+    if (!OverMenu(x, y)) return false;
     if (msg == WM_MOUSEWHEEL) {
       if (!open) return true;
       wheel_delta += GET_WHEEL_DELTA_WPARAM(wp);
@@ -558,15 +646,61 @@ struct GameOverlay::Impl {
     next_preview = now + std::chrono::milliseconds(100);
   }
 
-  bool Tick(hook::ITrainer& trainer, State& state) {
+  void SyncEpoch(const State& state) {
     if (epoch != state.tech_epoch) {
       Close();
       sale.Reset();
       keys = {};
       epoch = state.tech_epoch;
       menu.Reset(epoch);
+      instant_retry = {};
     }
-    menu.SetInstantBuild(instant_build.Sync(epoch, state.house_control.original_house_id), state);
+    const auto& house = state.house_control;
+    const auto owner = house.original_house_id;
+    const bool own = epoch && yrpp::Game::IsActive && house.available && owner &&
+                     house.current_house_id == owner;
+    if (!instant_build.Sync(own ? epoch : 0, owner) && instant_wanted && own &&
+        yrpp::SessionClass::IsSingleplayer() && OverlayMenu::Clock::now() >= instant_retry) {
+      const auto result = instant_build.Toggle(epoch, owner);
+      if (result == instant::Result::Incompatible) {
+        instant_retry = OverlayMenu::Clock::time_point::max();
+        LOG_F(WARNING, "Instant build preference unavailable for this session");
+      } else if (result != instant::Result::On) {
+        instant_retry = OverlayMenu::Clock::now() + std::chrono::seconds(1);
+      }
+    }
+    menu.SetInstantBuild(instant_build.enabled(), state);
+  }
+
+  void OverviewInput(hook::ITrainer& trainer, const State& state, OverlayMenu::Clock::time_point now) {
+    if (overview_pointer.held) {
+      const auto* layout = intents.Overview();
+      auto* mouse = yrpp::WWMouseClass::Instance.get();
+      if (layout && mouse) overview_pointer.Move(*layout, Viewport(), mouse->GetX(), mouse->GetY());
+      else overview_pointer.held.reset();
+    }
+    const auto request = std::exchange(overview_request, {});
+    if (!request || !inputs.empty() || sale.Active() || deployment.Active() ||
+        !state.ckbox_states.at(FnLabel::kPlayerOverview).activate ||
+        !request->Valid(OverviewState(state), state.house_control.houses)) return;
+    const auto action = request->button.action;
+    if (action == overview::Action::Toggle || action == overview::Action::Enable) {
+      if (auto proxy = MenuInput::AltKey('P', config.selection_shortcut()))
+        Queue(proxy->kind, proxy->value);
+      return;
+    }
+    const bool control = action == overview::Action::Control;
+    const uint32_t target = control ? request->button.house : request->state.original;
+    trainer.OnHouseControlEvent(control ? target : 0);
+    SyncEpoch(state);
+    const auto message = state.house_control.current_house_id != target ? L"阵营切换失败" :
+        control ? L"已接管阵营 · 点击「归还」或「恢复」返回" : L"已恢复原阵营";
+    if (open) menu.Notice(message, now);
+    else Toast(message, now);
+  }
+
+  bool Tick(hook::ITrainer& trainer, State& state) {
+    SyncEpoch(state);
     sale.Poll(epoch, state.house_control.original_house_id);
     const auto toggle = config.overlay_key() == "Home" ? VK_HOME : VK_INSERT;
     if (!epoch || GetForegroundWindow() != window ||
@@ -576,11 +710,13 @@ struct GameOverlay::Impl {
       return false;
     }
     const auto now = OverlayMenu::Clock::now();
-    if (open || docked || !hinted || !inputs.empty() || hidden_units.Pending()) FitSurface();
+    if (open || docked || !hinted || !inputs.empty() || hidden_units.Pending() || overview_request)
+      FitSurface();
+    OverviewInput(trainer, state, now);
     if (deployment.Active()) {
       if (auto outcome = deployment.Tick(epoch, now); !outcome.empty()) Toast(outcome, now);
     }
-    const bool reveal = state.ckbox_states.at(FnLabel::kLocalClearShroud).activate;
+    const bool reveal = state.ckbox_states.at(FnLabel::kHiddenUnitDisplay).activate;
     if (auto notice = sale.Tick(epoch, state.house_control.original_house_id, reveal, now);
         !notice.empty()) {
       Toast(std::move(notice), now);
@@ -641,16 +777,26 @@ struct GameOverlay::Impl {
         input = inputs.front();
         inputs.pop_front();
       }
-      changed |= menu.Update(trainer, state, input, now, open);
+      const auto previous = menu.Fields();
+      if (menu.Update(trainer, state, input, now, open)) {
+        changed = true;
+        menu.SaveFields(preferences, previous);
+      }
       if (menu.TakeInstantBuildRequest()) {
         const auto result = instant_build.Toggle(epoch, state.house_control.original_house_id);
         menu.SetInstantBuild(instant_build.enabled(), state);
         using enum instant::Result;
-        menu.Notice(result == On ? L"瞬间建造已开启  ·  正常扣费" :
-                    result == Off ? L"瞬间建造已关闭" :
-                    result == NotSolo ? L"瞬间建造仅限单机战役和遭遇战" :
-                    result == NotOriginal ? L"需要使用本局原始己方阵营" :
-                    L"工厂指令校验失败，瞬间建造未启用", now);
+        std::wstring message = result == On ? L"瞬间建造已开启  ·  正常扣费" :
+                               result == Off ? L"瞬间建造已关闭" :
+                               result == NotSolo ? L"瞬间建造仅限单机战役和遭遇战" :
+                               result == NotOriginal ? L"需要使用本局原始己方阵营" :
+                               L"工厂指令校验失败，瞬间建造未启用";
+        if (result == On || result == Off) {
+          instant_wanted = result == On;
+          instant_retry = {};
+          preferences.SetToggle("InstantBuild", instant_wanted);
+        }
+        menu.Notice(std::move(message), now);
       }
       if (menu.TakeSaleRequest()) {
         Close();
@@ -658,7 +804,7 @@ struct GameOverlay::Impl {
         return changed;
       }
       if (auto request = menu.TakeBoarding())
-        menu.Notice(BoardSelected(*request, state.house_control.original_house_id), now);
+        menu.Notice(field.BoardSelected(*request, epoch, state.house_control.original_house_id), now);
       if (auto request = menu.TakeFormationRequest()) {
         Close();
         Toast(deployment.Begin(*request, epoch, state.house_control.original_house_id, menu.Motto()), now);
@@ -666,11 +812,7 @@ struct GameOverlay::Impl {
       }
       if (epoch != state.tech_epoch) {
         const auto notice = menu.frame().notice;
-        Close();
-        sale.Reset();
-        epoch = state.tech_epoch;
-        menu.Reset(epoch);
-        instant_build.Sync(epoch, state.house_control.original_house_id);
+        SyncEpoch(state);
         if (epoch) Toast(notice, now);
         return changed;
       }
@@ -691,11 +833,12 @@ struct GameOverlay::Impl {
 };
 
 GameOverlay::GameOverlay(hook::MemoryAPI& memory, const Config& config,
-                         HiddenUnitDisplay& units)
-    : impl_(std::make_unique<Impl>(memory, config, units)) {}
+                         HiddenUnitDisplay& units, Preferences& preferences)
+    : impl_(std::make_unique<Impl>(memory, config, units, preferences)) {}
 GameOverlay::~GameOverlay() = default;
 
-bool GameOverlay::Update(hook::ITrainer& trainer, State& state) {
+bool GameOverlay::Update(hook::ITrainer& trainer, State& state,
+                         const warning::Monitor& warnings) {
   if (!impl_->Install()) return false;
   state.game_overlay = !impl_->config.overlay_key().empty();
   state.overlay_key = impl_->config.overlay_key();
@@ -708,26 +851,27 @@ bool GameOverlay::Update(hook::ITrainer& trainer, State& state) {
                          GetForegroundWindow() == impl_->window &&
                          !yrpp::MessageListClass::Instance->IsEdit;
     const bool enabled = state.ckbox_states.at(FnLabel::kEnemyIntentLines).activate;
+    const bool display = state.ckbox_states.at(FnLabel::kHiddenUnitDisplay).activate;
     impl_->intents.Update(visible && enabled, state.tech_epoch);
-    impl_->disguises.Update(visible && impl_->hidden_units.enabled(), state.tech_epoch,
-                            state.ckbox_states.at(FnLabel::kLocalClearShroud).activate);
+    const bool overview_enabled = state.ckbox_states.at(FnLabel::kPlayerOverview).activate;
+    impl_->intents.UpdateFunds(visible && overview_enabled, Impl::OverviewState(state),
+                               impl_->overview_pointer.position);
+    impl_->intents.UpdateWarnings(
+        visible && state.ckbox_states.at(FnLabel::kBattleWarning).activate, warnings);
+    impl_->disguises.Update(visible && impl_->hidden_units.enabled(), state.tech_epoch, display);
     impl_->fake_buildings.Update(visible && impl_->hidden_units.enabled(),
-                                 state.tech_epoch,
-                                 state.ckbox_states.at(FnLabel::kLocalClearShroud).activate);
-    impl_->crates.Update(visible && state.ckbox_states.at(FnLabel::kCrateDisplay).activate,
-                         state.tech_epoch,
-                         state.ckbox_states.at(FnLabel::kLocalClearShroud).activate);
+                                 state.tech_epoch, display);
+    impl_->crates.Update(visible && display, state.tech_epoch, display);
     const bool aim = !impl_->open && !impl_->sale.Active() && !impl_->deployment.Active() &&
                      (GetAsyncKeyState(VK_CONTROL) & 0x8000);
-    impl_->ballistics.Update(visible && impl_->menu.Fields().ballistics, state.tech_epoch,
-                             state.ckbox_states.at(FnLabel::kLocalClearShroud).activate, aim);
+    impl_->ballistics.Update(visible && display, state.tech_epoch, display, aim);
     const OverlayBox panel = impl_->open || impl_->docked
         ? OverlayBox{impl_->placement.x, impl_->placement.y,
                      impl_->docked ? 72 : impl_->placement.size.width,
                      impl_->docked ? kToastHeight : impl_->placement.size.height}
         : OverlayBox{};
     impl_->ore_hover.Update(visible && impl_->menu.Fields().ore_value, state.tech_epoch,
-                           state.ckbox_states.at(FnLabel::kLocalClearShroud).activate, panel);
+                           display, panel);
     auto& alerts = impl_->alerts;
     alerts.clear();
     for (auto group : {impl_->disguises.Items(), impl_->intents.Forecast(),
@@ -737,18 +881,23 @@ bool GameOverlay::Update(hook::ITrainer& trainer, State& state) {
     impl_->auto_repair.Update(state.tech_epoch, state.house_control.original_house_id,
         impl_->menu.Fields().auto_repair,
         state.ckbox_states.at(FnLabel::kRepairGarrisonedBuildings).activate);
+    auto fields = impl_->menu.Fields();
+    fields.red = display;
     auto notice = impl_->field.Update(state.tech_epoch, state.house_control.original_house_id,
-        impl_->menu.Fields(), visible, state.ckbox_states.at(FnLabel::kLocalClearShroud).activate);
+        fields, visible, display);
     if (!notice.empty()) {
       const auto now = OverlayMenu::Clock::now();
       if (impl_->open) impl_->menu.Notice(std::move(notice), now);
       else if (!impl_->deployment.Active() && !impl_->sale.Active()) impl_->Toast(std::move(notice), now);
     }
+    impl_->CheckPreferences(visible);
     return changed;
   } catch (const std::exception& error) {
     impl_->sale.Reset();
     impl_->field.Clear();
     impl_->intents.Clear();
+    impl_->intents.UpdateWarnings(false, warnings);
+    impl_->intents.UpdateFunds(false, {});
     impl_->fake_buildings.Clear();
     impl_->crates.Clear();
     impl_->ballistics.Clear();
@@ -762,12 +911,12 @@ bool GameOverlay::Update(hook::ITrainer& trainer, State& state) {
 }
 
 bool GameOverlay::HasInput() const {
-  return !impl_->inputs.empty() || impl_->hidden_units.Pending() ||
+  return !impl_->inputs.empty() || impl_->overview_request || impl_->hidden_units.Pending() ||
          impl_->deployment.Pending() || impl_->sale.Pending();
 }
 
 bool GameOverlay::WantsFrame() const {
-  return HasInput() || impl_->pointer_dirty ||
+  return HasInput() || impl_->pointer_dirty || impl_->overview_pointer.held ||
          (impl_->open && !impl_->prepared) || impl_->drag != Control::None;
 }
 

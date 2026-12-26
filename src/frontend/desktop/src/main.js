@@ -37,10 +37,10 @@ function setStatus(state) {
     detail.textContent = '本机游戏会话已连接';
   } else if (state === 'connecting') {
     title.textContent = '正在检测 Mental Omega';
-    detail.textContent = '游戏未启动时也可以预先选择本次会话的功能';
+    detail.textContent = '连接后读取已保存的设置，也可提前调整开关';
   } else {
     title.textContent = '尚未检测到游戏';
-    detail.textContent = '已选择的项目会在本次游戏启动后应用';
+    detail.textContent = '离线调整的开关会在连接游戏后应用';
   }
 }
 
@@ -131,13 +131,13 @@ function updateAircraftRecall(state) {
     const matched = Number(state.matched) || 0;
     const queued = Number(state.queued) || 0;
     if (matched === 0) {
-      status.textContent = '当前没有可下令的敌机或活动空降运输机';
+      status.textContent = '当前没有可下令的敌机';
     } else if (queued === matched) {
       status.textContent =
-        `已向 ${queued} 架飞机发送返航 / 就地投送命令`;
+        `已向 ${queued} 架敌机发送返航 / 就地投送命令`;
     } else {
       status.textContent =
-        `已发送 ${queued}/${matched} 架；原生命令队列容量不足`;
+        `已向 ${queued}/${matched} 架敌机发令，部分指令未排入队列`;
     }
     return;
   }
@@ -146,7 +146,7 @@ function updateAircraftRecall(state) {
     recallRequestPending = false;
     status.textContent = '进入有效对局后可用';
   } else if (!recallRequestPending && serial === 0) {
-    status.textContent = '等待执行批量返航 / 部署';
+    status.textContent = '点击按钮或在游戏中按 Alt+A 执行一次';
   }
 }
 
@@ -278,7 +278,12 @@ function setupInspection(session, submitTech) {
   }
   const panels = createInspectionPanels(body,
     (id) => monitor.select(id), (id) => open('catalog', id),
-    (id, enabled, epoch) => submitTech('catalog', id, enabled, epoch));
+    (id, enabled, epoch) => submitTech('catalog', id, enabled, epoch),
+    async (epoch, uid, mode) => {
+      const result = await session.setWeaponMode(epoch, uid, mode);
+      if (monitor.view === 'selection' && monitor.epoch === epoch) monitor.refresh();
+      return result;
+    });
   const monitor = new InspectionSession(
     (request) => session.inspect(request), panels, display);
   function open(view, focusId = '', capture = false) {
@@ -411,7 +416,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       }
       recallRequestPending = true;
       document.getElementById('recall-enemy-aircraft').disabled = true;
-      status.textContent = '正在发送原生部署命令…';
+      status.textContent = '正在向敌机发送返航 / 就地投送命令…';
     },
   );
 

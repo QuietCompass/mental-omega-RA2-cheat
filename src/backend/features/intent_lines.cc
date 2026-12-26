@@ -1,4 +1,7 @@
 #include "backend/features/intent_lines.h"
+#include "backend/features/battle_warning.h"
+#include <cmath>
+#include <format>
 
 #include <algorithm>
 #include "backend/features/cell_index.h"
@@ -62,8 +65,8 @@ absl::flat_hash_set<const T*> LiveSet() {
 }
 
 struct GroundRole {
+  intent::RaidWeapons raid;
   bool siege = false;
-  bool bomb = false, parasite = false;
   intent::AttackSlots slots;
 };
 
@@ -72,7 +75,16 @@ class GroundRoles {
   explicit GroundRoles(const absl::flat_hash_set<const yrpp::TechnoTypeClass*>& types)
       : types_(types) {}
 
-  GroundRole Inspect(const yrpp::TechnoTypeClass& type, bool elite) {
+  GroundRole Inspect(const yrpp::TechnoClass& object, const yrpp::TechnoTypeClass& type) {
+    auto role = ByType(type, object.Veterancy.IsElite());
+    role.raid = intent::EquippedRaid(object, type, role.raid,
+        type.LandTargeting != yrpp::LandTargetingType::Land_Not_OK,
+        [&](const auto* weapon) { return ValidWeapon(weapon); });
+    return role;
+  }
+
+ private:
+  GroundRole ByType(const yrpp::TechnoTypeClass& type, bool elite) {
     auto& by_rank = results_[elite ? 1 : 0];
     if (auto it = by_rank.find(&type); it != by_rank.end()) return it->second;
     auto role = Scan(type, elite, false);
@@ -84,7 +96,12 @@ class GroundRoles {
     return role;
   }
 
- private:
+  bool ValidWeapon(const yrpp::WeaponTypeClass* weapon) const {
+    return weapon && weapons_.contains(weapon) &&
+           weapon->Projectile && shots_.contains(weapon->Projectile) &&
+           weapon->Warhead && effects_.contains(weapon->Warhead);
+  }
+
   bool StructureFocus(const yrpp::WarheadTypeClass* effect) {
     if (const auto it = focus_.find(effect); it != focus_.end()) return it->second;
     if (!yrpp::RulesClass::Instance.get()) return false;
@@ -101,9 +118,7 @@ class GroundRoles {
   }
 
   bool Damaging(const yrpp::WeaponTypeClass* w) const {
-    return w && weapons_.contains(w) && w->Damage > 0 && !w->NeverUse && !w->Camera &&
-           w->Projectile && shots_.contains(w->Projectile) &&
-           w->Warhead && effects_.contains(w->Warhead) &&
+    return ValidWeapon(w) && w->Damage > 0 && !w->NeverUse && !w->Camera &&
            !w->Warhead->BombDisarm && !w->Warhead->MakesDisguise;
   }
 
@@ -126,10 +141,9 @@ class GroundRoles {
     for (int i = 0; i < count; ++i) {
       const auto* item = type.GetWeapon(i, elite).WeaponType;
       if (elite && !item) item = type.GetWeapon(i, false).WeaponType;
-      if (!item || !weapons_.contains(item)) continue;
+      if (!ValidWeapon(item)) continue;
       const auto* shot = item->Projectile;
       const auto* effect = item->Warhead;
-      if (!shot || !shots_.contains(shot) || !effect || !effects_.contains(effect)) continue;
       const auto* spawn = item->Spawner && type.Spawns && types_.contains(type.Spawns) &&
           type.Spawns->WhatAmI() == yrpp::AbstractType::AircraftType ? type.Spawns : nullptr;
       const bool missile = spawn && spawn->MissileSpawn;
@@ -146,8 +160,8 @@ class GroundRoles {
                   effect->Parasite || effect->IvanBomb || effect->Psychedelic ||
                   effect->EMEffect || effect->Paralyzes > 0})) continue;
 
-      role.bomb |= ground && effect->IvanBomb;
-      role.parasite |= ground && effect->Parasite;
+      role.raid.bomb |= ground && effect->IvanBomb;
+      role.raid.parasite |= ground && effect->Parasite;
       if (type.Category == yrpp::Category::LRFS) role.siege = true;
       if (!ground || role.siege || (!deployed && role.slots.range > intent::kLongRange))
         continue;
@@ -205,9 +219,9 @@ bool Matches(const yrpp::TechnoClass& object, const yrpp::TechnoTypeClass& type,
   const bool cargo = naval && LandingCraft(type) && object.Passengers.NumPassengers > 0;
   if (cargo) alert = disguise::Role::Landing;
   if ((air || naval) && !object.Target) return true;
-  const auto role = roles.Inspect(type, object.Veterancy.IsElite());
+  const auto role = roles.Inspect(object, type);
   slots = role.slots;
-  alert = intent::Raid(mobile, air, naval, cargo, role.bomb, role.parasite);
+  alert = intent::Raid(mobile, air, naval, cargo, role.raid.bomb, role.raid.parasite);
   return tunnel || alert != disguise::Role::None ||
          intent::Eligible({true, air, naval, role.siege, slots.range});
 }
@@ -461,14 +475,79 @@ void IntentLines::Update(bool enabled, uint64_t epoch) {
   Sample(lines_, alerts_, due ? &forecast_ : nullptr, fps_);
 }
 
+void IntentLines::UpdateFunds(bool enabled, overview::Context context, overview::Position position) {
+  const yrpp::RectangleStruct& view = yrpp::DSurface::ViewBounds;
+  if (!enabled || !context.epoch || view.Width <= 0 || view.Height <= 0) {
+    funds_drawn_ = false;
+    accounts_.clear();
+    funds_ = {};
+    return;
+  }
+  const auto now = std::chrono::steady_clock::now();
+  funds_.position = position;
+  const bool reset = funds_.context != context || funds_width_ != view.Width ||
+                     funds_height_ != view.Height;
+  if (!reset && now < next_funds_) return;
+  next_funds_ = now + std::chrono::milliseconds(300);
+  auto accounts = funds::Sample();
+  if (!reset && accounts_ == accounts && !funds_.pixels.empty()) return;
+  auto panel = intent::FundsTable(accounts, view.Width, view.Height, context);
+  panel.position = position;
+  if (reset || panel.buttons != funds_.buttons || panel.width != funds_.width ||
+      panel.height != funds_.height) funds_drawn_ = false;
+  funds_ = std::move(panel);
+  accounts_ = std::move(accounts);
+  funds_width_ = view.Width;
+  funds_height_ = view.Height;
+}
+
+void IntentLines::UpdateWarnings(bool enabled, const warning::Monitor& source) {
+  warnings_.clear();
+  if (!enabled || banners_.size() > 128) banners_.clear();
+  if (!enabled) return;
+  const auto* view = yrpp::TacticalClass::Instance.get();
+  if (!view) return;
+  const int fps = static_cast<int>(yrpp::FPSCounter::CurrentFrameRate.get());
+  auto label = [&](const std::wstring& text, bool danger) {
+    auto [it, fresh] = banners_.try_emplace((danger ? L"!" : L" ") + text);
+    if (fresh) it->second = intent::WarningBanner(text, danger);
+    return &it->second;
+  };
+  for (const auto& t : source.Items()) {
+    if (warnings_.size() >= 32) break;
+    auto* cell = movement::Lookup({t.x, t.y});
+    if (!cell || !std::isfinite(t.radius) || t.radius <= 0 || t.radius > 32) continue;
+    auto text = t.label;
+    if (t.frames > 0) {
+      if (fps > 0 && fps <= 1000)
+        text += std::format(L" {}{}秒", t.approximate ? L"约" : L"", (t.frames + fps - 1) / fps);
+      else text += std::format(L" {}帧", t.frames);
+    } else if (!t.frames) text += L" 生效中";
+    intent::WarningPin pin{Project(*view, cell->GetCoordsWithBridge()),
+                           int(std::round(t.radius * 42.4264)), t.evacuate};
+    if (auto* origin = movement::Lookup({t.from_x, t.from_y})) {
+      pin.from = Project(*view, origin->GetCoordsWithBridge());
+      pin.route = true;
+    }
+    pin.label = label(text, t.evacuate);
+    warnings_.push_back(pin);
+  }
+  int line = 0;
+  for (const auto& charge : source.Charges()) {
+    if (line >= 3) break;
+    warnings_.push_back({{0, line++}, 0, false, false, {}, label(charge, false)});
+  }
+}
+
 void IntentLines::Draw(yrpp::DSurface* surface,
                        std::span<const intent::Marker> markers,
-                       std::span<const intent::Point> badges,
+                       std::span<const intent::DecoyMark> badges,
                        std::span<const intent::Bar> bars,
                        std::span<const disguise::Badge> alerts,
                        std::span<const arc::Mark> shells) const noexcept {
+  funds_drawn_ = false;
   if ((lines_.empty() && markers.empty() && badges.empty() && bars.empty() &&
-       alerts.empty() && shells.empty()) ||
+       alerts.empty() && shells.empty() && warnings_.empty() && funds_.pixels.empty()) ||
       !surface || !surface->IsDSurface() ||
       !surface->VideoSurfacePtr || !surface->VideoSurfaceDescription) return;
   const auto* camera = yrpp::TacticalClass::Instance.get();
@@ -492,7 +571,8 @@ void IntentLines::Draw(yrpp::DSurface* surface,
     intent::Paint({pixels, static_cast<size_t>(stride) * h}, stride,
                   {v.X, v.Y, v.Width, v.Height},
                   {camera->TacticalPos.X, camera->TacticalPos.Y},
-                  rgb565, lines_, markers, badges, bars, alerts, shells);
+                  rgb565, lines_, markers, badges, bars, alerts, shells, warnings_, &funds_);
+    funds_drawn_ = !funds_.pixels.empty() && funds_.width <= v.Width && funds_.height <= v.Height;
   }
   surface->Unlock();
 }

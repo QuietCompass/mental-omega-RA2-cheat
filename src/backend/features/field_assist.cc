@@ -118,16 +118,63 @@ int Distance(Cell a, Cell b) {
   return d.x*d.x + d.y*d.y;
 }
 
+bool InTransit(const FootClass& unit) {
+  auto* loco = unit.Locomotor.GetInterfacePtr();
+  return support::TransportMoving(unit.CurrentMission, unit.QueuedMission,
+                                  loco && loco->Is_Moving_Now(), unit.InAir);
 }
 
-std::wstring BoardSelected(Boarding mode, uint32_t original_house) {
+using Loading = support::TransportWait;
+using Orders = std::unordered_set<int>;
+using Occupation = support::GarrisonWait;
+
+struct GarrisonBatch {
+  Occupation& state;
+  std::unordered_map<uint32_t, Occupation::Identity> ready;
+  std::unordered_map<uint32_t, int> reserved;
+  int sent = 0;
+};
+
+bool Airborne(const FootClass& unit) {
+  return unit.IsFallingDown || unit.HasParachute || unit.InAir;
+}
+
+template<size_t N>
+bool PendingOrders(const EventList<N>& queue, int house, Orders& busy) {
+  if (queue.Count < 0 || queue.Count > int(N) || queue.Head < 0 || queue.Head >= int(N))
+    return false;
+  for (int i = 0; i < queue.Count; ++i) {
+    const auto& e = queue.List[(queue.Head+i) % N];
+    if (e.IsExecuted || e.HouseIndex != house) continue;
+    if (int id = support::TransportOrder(e)) busy.insert(id);
+  }
+  return true;
+}
+
+std::wstring Board(Boarding mode, uint32_t original_house, Loading& waiting,
+                   Loading::Tickets& receipts, const Loading& history = {},
+                   bool retry = false, const Orders& busy = {}, GarrisonBatch* group = nullptr) {
   const bool civil = mode == Boarding::Garrison;
+  const int frame = Unsorted::CurrentFrame;
+  waiting.frame = frame;
+  waiting.started = retry ? history.started : frame;
+  waiting.owner = original_house;
   auto* player = Player(original_house);
   if (!player || !CommandsAllowed()) return L"请使用原阵营并退出当前指令模式";
-  const auto selected = Live(ObjectClass::CurrentObjects.get());
-  const absl::flat_hash_set<const ObjectClass*> wanted(selected.begin(), selected.end());
-  if (wanted.empty()) return civil ? L"请先选中可驻军的步兵或工程师" : L"请混选运输工具和乘员";
-  struct Person { FootClass* unit; Cell pos; int size; uint32_t kind; bool driver; };
+  absl::flat_hash_set<const ObjectClass*> wanted;
+  if (!retry) {
+    const auto selected = Live(ObjectClass::CurrentObjects.get());
+    wanted.insert(selected.begin(), selected.end());
+    if (wanted.empty()) return civil ? L"请先选中可驻军的步兵或工程师" : L"请混选运输工具和乘员";
+  }
+  struct Person {
+    FootClass* unit;
+    Cell pos;
+    int size;
+    uint32_t kind;
+    bool driver;
+    bool reserved = false, reservation_only = false;
+  };
   struct Target { TechnoClass* unit; Cell pos; double limit; bool vehicle = false; };
   size_t engineers = 0;
   std::vector<Person> people;
@@ -200,35 +247,61 @@ std::wstring BoardSelected(Boarding mode, uint32_t original_house) {
       seats.push_back({t->MaxNumberOccupants - b->Occupants.Count, !b->Occupants.Count});
       continue;
     }
-    if (u->Owner != player || !u->IsSelected || !wanted.contains(u) ||
-        (u->AbstractFlags & AbstractFlags::Foot) == AbstractFlags::None) continue;
+    if (u->Owner != player || (u->AbstractFlags & AbstractFlags::Foot) == AbstractFlags::None)
+      continue;
+    const auto id = u->UniqueID;
+    bool reservation_only = false;
+    if (civil) {
+      if (!group || !group->ready.contains(id) || (!retry && (!u->IsSelected || !wanted.contains(u))))
+        continue;
+    } else if (retry) {
+      if (!history.riders.contains(id) && !history.carriers.contains(id)) continue;
+    } else if (!u->IsSelected || !wanted.contains(u)) {
+      const auto old = history.riders.find(id);
+      if (old == history.riders.end() || !old->second.vehicle) continue;
+      reservation_only = true;
+    }
     auto* foot = static_cast<FootClass*>(u);
     const auto* t = foot->GetTechnoType();
     if (!t || !types.contains(t) || foot->IsFallingDown || foot->IsImmobilized) continue;
     bool driver = false;
     if (civil) {
-      if (u->WhatAmI() != AbstractType::Infantry) continue;
+      if (u->WhatAmI() != AbstractType::Infantry || Airborne(*foot)) continue;
       const auto job = role(foot);
       if (job == support::GarrisonRole::Skip) continue;
       driver = job == support::GarrisonRole::Driver;
       if (driver) ++engineers;
-    } else if (t->Passengers > 0 && u->WhatAmI() != AbstractType::Infantry) {
-      if (u->InAir || t->IsTrain || t->SizeLimit <= 0 || !std::isfinite(t->SizeLimit) ||
+    } else if (!reservation_only && t->Passengers > 0 && u->WhatAmI() != AbstractType::Infantry &&
+               (!retry || history.carriers.contains(id))) {
+      if (t->IsTrain || t->SizeLimit <= 0 || !std::isfinite(t->SizeLimit) ||
           u->Passengers.NumPassengers < 0 || u->Passengers.NumPassengers >= t->Passengers ||
           (u->Passengers.NumPassengers > 0) != (u->Passengers.FirstPassenger != nullptr)) continue;
       support::Seat seat{0, !u->Passengers.NumPassengers};
       if (!read_cargo(*u, seat)) continue;
       const int used = u->Passengers.GetTotalSize();
       if (used < 0 || used >= t->Passengers) continue;
+      if (history.carriers.contains(id) || InTransit(*foot)) {
+        if (u->WarpingOut || foot->IsDeploying || foot->CurrentMission == Mission::Unload) continue;
+        const auto& pos = u->Location;
+        const int event = TargetClass(u).m_ID;
+        Loading::Carrier carrier{event, pos.X, pos.Y, pos.Z, frame};
+        if (retry) carrier = history.carriers.at(id);
+        if (!event || event != carrier.event || !carrier.Observe(frame, pos.X, pos.Y, pos.Z))
+          continue;
+        waiting.carriers.emplace(id, carrier);
+      }
       targets.push_back({u, Position(*u), t->SizeLimit});
       seat.space = t->Passengers - used;
       seat.used = used;
       seats.push_back(std::move(seat));
     }
+    if (!civil && retry && !history.riders.contains(id)) continue;
     if (!civil && (u->InAir || u->WhatAmI() == AbstractType::Aircraft ||
         !std::isfinite(t->Size) || t->Size <= 0 || t->Size > 65535)) continue;
+    if (!civil && retry && (u->WarpingOut || foot->IsDeploying ||
+        history.riders.at(id).event != TargetClass(u).m_ID)) continue;
     people.push_back({foot, Position(*foot), civil ? 1 : int(std::ceil(t->Size)),
-                      civil ? 0u : kind(t), driver});
+                      civil ? 0u : kind(t), driver, reservation_only, reservation_only});
   }
   const size_t soldiers = people.size() - engineers;
   if (civil) {
@@ -248,16 +321,56 @@ std::wstring BoardSelected(Boarding mode, uint32_t original_house) {
     }
     if (targets.empty() && !engineers) return L"本局没有可用且有空位的民房";
     approaches.reserve(targets.size());
-    for (const auto& target : targets)
-      approaches.push_back(target.vehicle ? VehicleApproaches(target.pos) :
+    for (size_t i = 0; i < targets.size(); ++i) {
+      const auto& target = targets[i];
+      const auto taken = group->reserved.find(target.unit->UniqueID);
+      if (taken != group->reserved.end()) Occupation::Reserve(seats[i], taken->second);
+      if (!seats[i].space) approaches.emplace_back();
+      else approaches.push_back(target.vehicle ? VehicleApproaches(target.pos) :
           ApproachesTo(*static_cast<BuildingClass*>(target.unit), target.pos));
+    }
   } else if (people.empty() || targets.empty()) {
-    return L"请混选乘员和有空位的运输工具，空运需先降落";
+    return retry ? L"" : L"请混选乘员和有空位的运输工具";
+  }
+  absl::flat_hash_set<const TechnoClass*> serving;
+  if (!history.riders.empty()) {
+    for (auto& p : people) {
+      const auto id = p.unit->UniqueID;
+      const auto old = history.riders.find(id);
+      if (old == history.riders.end()) continue;
+      auto rider = old->second;
+      if (!rider.vehicle) {
+        if (retry && busy.contains(rider.event)) {
+          waiting.riders.emplace(id, rider);
+          p.reserved = true;
+        }
+        continue;
+      }
+      if (!retry) rider.reservation_only = p.reservation_only;
+      p.reserved = rider.reservation_only || retry;
+      const auto it = std::ranges::find_if(targets, [&](const auto& target) {
+        return target.unit->UniqueID == rider.vehicle;
+      });
+      if (it == targets.end() || p.size > it->limit) continue;
+      const bool entering = p.unit->CurrentMission == Mission::Enter ||
+          p.unit->QueuedMission == Mission::Enter || p.unit->Destination == it->unit ||
+          p.unit->Target == it->unit;
+      if (!rider.EnRoute(frame, entering, busy.contains(rider.event))) {
+        p.reserved = rider.reservation_only;
+        continue;
+      }
+      p.reserved = true;
+      serving.insert(it->unit);
+      if (Loading::Reserve(seats[it - targets.begin()], p.size, p.kind) &&
+          waiting.carriers.contains(rider.vehicle))
+        waiting.riders.emplace(id, rider);
+    }
   }
   size_t reachable = 0, drive_reachable = 0, drive_eligible = 0;
-  std::vector<support::Choice> pairs;
+  std::vector<support::Choice> pairs, standby;
   for (int i = 0; i < std::ssize(people); ++i) {
     const auto& p = people[i];
+    if (p.reserved) continue;
     const auto* mover = civil ? p.unit->GetTechnoType() : nullptr;
     if (civil && (!mover || !types.contains(mover))) continue;
     for (int j = 0; j < std::ssize(targets); ++j) {
@@ -275,17 +388,48 @@ std::wstring BoardSelected(Boarding mode, uint32_t original_house) {
           ++reachable;
           if (!support::GarrisonCursor(p.unit->MouseOverObject(t.unit, true))) continue;
         }
-      } else if (p.unit->MouseOverObject(t.unit, true) != Action::Enter) continue;
+      } else {
+        const auto carrier = waiting.carriers.find(t.unit->UniqueID);
+        if (carrier != waiting.carriers.end()) {
+          standby.push_back({i, j, p.size, distance, p.kind});
+          if (t.unit->InAir || busy.contains(carrier->second.event)) continue;
+        }
+        if (p.unit->MouseOverObject(t.unit, true) != Action::Enter) continue;
+      }
       pairs.push_back({i, j, p.size, distance, p.kind});
     }
   }
   if (!civil) {
-    absl::flat_hash_set<const TechnoClass*> serving;
-    for (auto c : pairs) serving.insert(targets[c.seat].unit);
-    std::erase_if(pairs, [&](auto c) { return serving.contains(people[c.unit].unit); });
+    absl::flat_hash_set<const TechnoClass*> possible, boardable;
+    for (const auto& c : pairs) {
+      serving.insert(targets[c.seat].unit);
+      boardable.insert(people[c.unit].unit);
+    }
+    for (const auto& c : standby) possible.insert(targets[c.seat].unit);
+    const auto carrier = [&](const auto& c) {
+      const auto* unit = people[c.unit].unit;
+      return !Loading::Passenger(serving.contains(unit), possible.contains(unit),
+                                 boardable.contains(unit));
+    };
+    std::erase_if(pairs, carrier);
+    std::erase_if(standby, carrier);
+    for (const auto& c : pairs) waiting.carriers.erase(people[c.unit].unit->UniqueID);
+    for (const auto& c : standby) {
+      auto* source = people[c.unit].unit;
+      const auto id = source->UniqueID;
+      waiting.carriers.erase(id);
+      if (!waiting.riders.contains(id)) {
+        const int event = TargetClass(source).m_ID;
+        if (event) waiting.riders.emplace(id, Loading::Rider{event});
+      }
+    }
+    std::erase_if(standby, [&](const auto& c) {
+      return !waiting.carriers.contains(targets[c.seat].unit->UniqueID);
+    });
   }
   const int budget = civil ? 0 : (Room() ? 128 - EventClass::OutList->Count : 0);
   const size_t eligible = pairs.size();
+  auto free_seats = standby.empty() ? std::vector<support::Seat>{} : seats;
   const auto plan = support::Assign(static_cast<int>(people.size()), std::move(seats),
                                     std::move(pairs), civil, budget);
   int sent = 0, driven = 0;
@@ -295,12 +439,13 @@ std::wstring BoardSelected(Boarding mode, uint32_t original_house) {
     auto* source = people[item.unit].unit;
     auto* target = targets[item.seat].unit;
     if (!Room()) { full = true; break; }
-    if (!Present(source) || !Present(target) || !source->IsSelected || source->Owner != player)
-      continue;
+    if (!Present(source) || !Present(target) || (!retry && !source->IsSelected) ||
+        source->Owner != player) continue;
     bool accepted = false;
     if (civil) {
       const bool vehicle = targets[item.seat].vehicle;
-      if (source->Deactivated || source->IsImmobilized || source->IsFallingDown) continue;
+      if (source->Deactivated || source->IsImmobilized || Airborne(*source) ||
+          source->WarpingOut || source->IsDeploying) continue;
       if (vehicle) {
         const auto* mover = source->GetTechnoType();
         if (!mover || !types.contains(mover) ||
@@ -311,10 +456,26 @@ std::wstring BoardSelected(Boarding mode, uint32_t original_house) {
       const auto action = source->MouseOverObject(target, true);
       if (vehicle ? !support::DriveCursor(action) : !support::GarrisonCursor(action)) continue;
       accepted = source->ObjectClickedAction(action, target, true);
+      if (accepted) {
+        group->state.Sent(source->UniqueID, group->ready.at(source->UniqueID),
+                          target->UniqueID, TargetClass(target).m_ID, frame);
+        ++group->sent;
+      }
     } else {
-      if (target->Owner != player || source->MouseOverObject(target, true) != Action::Enter)
-        continue;
+      if (target->Owner != player || target->InAir || (!retry && !target->IsSelected) ||
+          source->MouseOverObject(target, true) != Action::Enter) continue;
       accepted = source->ObjectClickedAction(Action::Enter, target, false);
+      if (accepted) {
+        if (!free_seats.empty())
+          Loading::Reserve(free_seats[item.seat], item.size, item.kind);
+        receipts[source->UniqueID] = {TargetClass(source).m_ID, target->UniqueID, frame};
+        const auto ticket = waiting.riders.find(source->UniqueID);
+        if (ticket != waiting.riders.end()) {
+          if (waiting.carriers.contains(target->UniqueID))
+            ticket->second.Sent(target->UniqueID, frame);
+          else waiting.riders.erase(ticket);
+        }
+      }
     }
     if (accepted) {
       ++sent;
@@ -323,6 +484,7 @@ std::wstring BoardSelected(Boarding mode, uint32_t original_house) {
     }
   }
   if (civil) {
+    if (retry && !sent) return {};
     const size_t cars = std::ranges::count_if(targets, &Target::vehicle);
     const size_t drive_plan = std::ranges::count_if(plan, [&](const auto& c) {
       return targets[c.seat].vehicle;
@@ -351,6 +513,23 @@ std::wstring BoardSelected(Boarding mode, uint32_t original_house) {
     return std::format(L"驻军  ·  已下令 {}/{} 人，分配到 {} 栋{}",
                        sent, people.size(), used.size(), full ? L"  ·  队列已满" : L"");
   }
+  std::erase_if(standby, [&](const auto& c) {
+    const auto it = waiting.riders.find(people[c.unit].unit->UniqueID);
+    return it == waiting.riders.end() || it->second.vehicle || c.size > free_seats[c.seat].space;
+  });
+  absl::flat_hash_set<uint32_t> candidates;
+  for (const auto& c : standby) candidates.insert(people[c.unit].unit->UniqueID);
+  std::erase_if(waiting.riders, [&](const auto& entry) {
+    return !entry.second.vehicle && !busy.contains(entry.second.event) &&
+           !candidates.contains(entry.first);
+  });
+  if (retry && !sent) return {};
+  const auto pending = support::PlanTransport(static_cast<int>(people.size()),
+      std::move(free_seats), std::move(standby), 128).size();
+  if (pending)
+    return std::format(L"装载  ·  已下令 {}  ·  待装载 {}  ·  保留载具路线", sent, pending);
+  if (!sent && std::ranges::any_of(people, &Person::reserved))
+    return L"装载  ·  已有乘员正在登车";
   if (!sent) return L"无兼容空位或指令未受理，请检查载具体积和乘员限制";
   std::wstring names;
   for (int j = 0; j < std::ssize(targets); ++j) {
@@ -365,6 +544,197 @@ std::wstring BoardSelected(Boarding mode, uint32_t original_house) {
     }
   }
   return std::format(L"装载  ·  已下令 {} 个单位  ·  {} 个载具  {}", sent, used.size(), names);
+}
+
+}
+
+std::wstring FieldAssist::BoardSelected(Boarding mode, uint32_t epoch, uint32_t owner) {
+  if (epoch_ != epoch) { Clear(); epoch_ = epoch; }
+  if (mode == Boarding::Garrison)
+    return epoch ? Garrison(owner, yrpp::Unsorted::CurrentFrame, true, true) : L"请先进入对局";
+  RetryBoarding(owner, yrpp::Unsorted::CurrentFrame, false);
+  auto history = std::exchange(boarding_, {});
+  history.riders = boarding_receipts_;
+  Orders busy;
+  if (const auto* player = Player(owner); player && !history.riders.empty() &&
+      (!PendingOrders(yrpp::EventClass::OutList.get(), player->ArrayIndex, busy) ||
+       !PendingOrders(yrpp::EventClass::DoList.get(), player->ArrayIndex, busy)))
+    return L"指令队列暂不可用，请稍后再试";
+  auto notice = Board(mode, owner, boarding_, boarding_receipts_, history, false, busy);
+  if (!garrison_.Empty()) {
+    for (const auto& [id, rider] : boarding_.riders)
+      if (!rider.reservation_only) garrison_.Cancel(id);
+    for (const auto& [id, ticket] : boarding_receipts_)
+      if (ticket.issued == boarding_.frame) garrison_.Cancel(id);
+  }
+  const auto& out = yrpp::EventClass::OutList.get();
+  boarding_commands_.Read(out.Tail, out.Timings, true, [](int) {});
+  if (!boarding_.Active()) boarding_ = {};
+  return notice;
+}
+
+std::wstring FieldAssist::Garrison(uint32_t owner, int frame, bool visible, bool request) {
+  using namespace yrpp;
+  auto& state = garrison_;
+  if (!request && state.Empty()) return {};
+  const auto* player = Player(owner);
+  const auto& out = EventClass::OutList.get();
+  if (!player || owner != state.owner || frame < state.frame || out.Tail < 0 || out.Tail >= 128) {
+    state = {};
+    garrison_commands_ = {};
+    if (!request) return {};
+  }
+  if (!player) return L"请使用原阵营并退出当前指令模式";
+  if (out.Tail < 0 || out.Tail >= 128 || frame < 0)
+    return request ? L"指令队列暂不可用，请稍后再试" : L"";
+  state.owner = owner;
+  Orders orders;
+  garrison_commands_.Read(out.Tail, out.Timings, state.Empty(), [&](int i) {
+    const auto& e = out.List[i];
+    if (e.HouseIndex != player->ArrayIndex) return;
+    if (int id = support::TransportOrder(e)) orders.insert(id);
+  });
+  state.Prune(frame, orders);
+  if (!request && (!visible || state.pending.empty() || frame - state.frame < Loading::interval))
+    return {};
+  if (!CommandsAllowed()) return request ? L"请使用原阵营并退出当前指令模式" : L"";
+  orders.clear();
+  if (!PendingOrders(out, player->ArrayIndex, orders) ||
+      !PendingOrders(EventClass::DoList.get(), player->ArrayIndex, orders))
+    return request ? L"指令队列暂不可用，请稍后再试" : L"";
+  state.frame = frame;
+  GarrisonBatch batch{state};
+  const auto types = Current<TechnoTypeClass>();
+  const auto infantry = Current<InfantryClass>();
+  const auto live = Live(*TechnoClass::Array);
+  absl::flat_hash_map<uint32_t, TechnoClass*> objects;
+  if (!state.receipts.empty()) {
+    objects.reserve(live.size());
+    for (auto* u : live)
+      if (Present(u)) objects.emplace(u->UniqueID, u);
+  }
+  const auto identity = [&](TechnoClass* unit) -> Occupation::Identity {
+    const Occupation::Identity invalid{0, 0, support::GarrisonRole::Skip};
+    if (unit->Owner != player || unit->WhatAmI() != AbstractType::Infantry ||
+        (unit->AbstractFlags & AbstractFlags::Foot) == AbstractFlags::None ||
+        unit->WarpingOut) return invalid;
+    const auto* u = static_cast<InfantryClass*>(unit);
+    if (!infantry.contains(u) || u->IsDeploying) return invalid;
+    const auto* t = u->Type;
+    if (!t || !types.contains(t)) return invalid;
+    return {TargetClass(unit).m_ID, t->UniqueID,
+            support::Role(t->Occupier, t->Engineer, t->VehicleThief)};
+  };
+  std::erase_if(state.receipts, [&](const auto& row) {
+    const auto& r = row.second;
+    const auto source = objects.find(row.first), dest = objects.find(r.target);
+    if (source == objects.end() || dest == objects.end() || identity(source->second) != r.source)
+      return true;
+    const auto* u = static_cast<InfantryClass*>(source->second);
+    auto* target = dest->second;
+    if (TargetClass(target).m_ID != r.target_event) return true;
+    if (target->WhatAmI() == AbstractType::Building &&
+        std::ranges::contains(Live(static_cast<BuildingClass*>(target)->Occupants), u)) return true;
+    const auto entering = [](Mission m) { return m == Mission::Enter || m == Mission::Capture; };
+    if (!r.Holds(frame, entering(u->CurrentMission) || entering(u->QueuedMission) ||
+        u->Destination == target || u->Target == target, orders.contains(r.source.event))) return true;
+    ++batch.reserved[r.target];
+    return false;
+  });
+
+  const auto selected = Live(ObjectClass::CurrentObjects.get());
+  if (request && selected.empty()) return L"请先选中可驻军的步兵或工程师";
+  std::unordered_set<uint32_t> requested;
+  size_t en_route = 0;
+  const auto prepare = [&](TechnoClass* unit, const Occupation::Request* prior) {
+    const auto source = identity(unit);
+    if (!source.event || source.role == support::GarrisonRole::Skip ||
+        (prior && prior->source != source)) return;
+    auto* u = static_cast<InfantryClass*>(unit);
+    const auto id = u->UniqueID;
+    if (state.receipts.contains(id)) {
+      ++en_route;
+      return;
+    }
+    const bool air = Airborne(*u);
+    if (air && !u->HasParachute && !u->IsFallingDown &&
+        (u->Type->JumpJet || u->Type->BalloonHover)) return;
+    const bool moving = air || InTransit(*u);
+    const bool busy = orders.contains(source.event);
+    if (prior || moving || busy) {
+      auto ticket = prior ? *prior : Occupation::Request{source, frame, frame};
+      if (!ticket.Observe(frame, moving)) return;
+      state.pending.insert_or_assign(id, ticket);
+    }
+    if (request) requested.insert(id);
+    if (air || u->IsImmobilized || u->Deactivated || (prior && busy)) return;
+    batch.ready.emplace(id, source);
+  };
+  if (request) {
+    for (auto* u : live)
+      if (u && u->IsSelected && Present(u) && std::ranges::contains(selected, u))
+        prepare(u, nullptr);
+  } else {
+    const auto previous = std::exchange(state.pending, {});
+    for (auto* u : live) {
+      if (!u) continue;
+      const auto it = previous.find(u->UniqueID);
+      if (it != previous.end() && Present(u)) prepare(u, &it->second);
+    }
+  }
+
+  std::wstring notice;
+  if (!batch.ready.empty()) {
+    Loading unused;
+    notice = Board(Boarding::Garrison, owner, unused, boarding_receipts_, {}, !request, {}, &batch);
+    garrison_commands_.Read(out.Tail, out.Timings, true, [](int) {});
+  }
+  if (!request) return batch.sent ? notice : L"";
+  size_t waiting = 0;
+  for (const auto id : requested) {
+    if (state.pending.contains(id)) ++waiting;
+    else if (!state.receipts.contains(id)) continue;
+    boarding_.riders.erase(id);
+    boarding_receipts_.erase(id);
+  }
+  if (!boarding_.Active()) boarding_ = {};
+  if (waiting)
+    return std::format(L"驻军  ·  已下令 {}  ·  待执行 {}（移动中重试，落地后执行）", batch.sent, waiting);
+  if (en_route && !batch.sent) return L"驻军  ·  已有单位正在前往目标";
+  return notice.empty() ? L"请选中能驻军的己方步兵或工程师" : notice;
+}
+
+std::wstring FieldAssist::RetryBoarding(uint32_t owner, int frame, bool visible) {
+  using namespace yrpp;
+  if (!boarding_.Active() && boarding_receipts_.empty()) return {};
+  const auto* player = Player(owner);
+  const auto& out = EventClass::OutList.get();
+  if (!player || out.Tail < 0 || out.Tail >= 128) {
+    boarding_ = {};
+    boarding_receipts_.clear();
+    return {};
+  }
+  if (!boarding_.Valid(owner, frame) && boarding_.Active()) boarding_ = {};
+  Orders orders;
+  boarding_commands_.Read(out.Tail, out.Timings, false, [&](int i) {
+    const auto& e = out.List[i];
+    if (e.HouseIndex != player->ArrayIndex) return;
+    if (int id = support::TransportOrder(e)) orders.insert(id);
+  });
+  if (!orders.empty() || !visible || frame % Loading::after_stop == 0)
+    Loading::Forget(boarding_receipts_, frame, orders);
+  if (!boarding_.Active()) return {};
+  boarding_.TakeOver(orders);
+  if (!boarding_.Active()) { boarding_ = {}; return {}; }
+  if (!visible || !CommandsAllowed() || frame - boarding_.frame < Loading::interval) return {};
+  orders.clear();
+  if (!PendingOrders(out, player->ArrayIndex, orders) ||
+      !PendingOrders(EventClass::DoList.get(), player->ArrayIndex, orders)) return {};
+  const auto previous = std::exchange(boarding_, {});
+  auto notice = Board(Boarding::Transport, owner, boarding_, boarding_receipts_, previous, true, orders);
+  if (!boarding_.Active()) boarding_ = {};
+  boarding_commands_.Read(out.Tail, out.Timings, true, [](int) {});
+  return notice;
 }
 
 void FieldAssist::Sample(FieldOptions settings, bool reveal) {
@@ -611,6 +981,11 @@ std::wstring FieldAssist::Update(uint32_t epoch, uint32_t owner, FieldOptions se
     last_scan_ = -1;
   }
   options_ = settings;
-  return settings.harvest ? Miners(owner, yrpp::Unsorted::CurrentFrame, visible) : L"";
+  const int frame = yrpp::Unsorted::CurrentFrame;
+  auto load = RetryBoarding(owner, frame, visible);
+  auto garrison = Garrison(owner, frame, visible, false);
+  auto miners = settings.harvest ? Miners(owner, frame, visible) : L"";
+  if (!garrison.empty()) return garrison;
+  return load.empty() ? miners : load;
 }
 }

@@ -106,7 +106,7 @@ function unitFacts(unit) {
   )];
 }
 
-function selectionPanel(root, onOpenTech) {
+function selectionPanel(root, onOpenTech, onWeapon, access, epoch) {
   let latest;
   let latestFrame;
   let snapshot;
@@ -121,21 +121,84 @@ function selectionPanel(root, onOpenTech) {
     freeze.textContent = fixed ? '恢复实时' : '固定快照';
     frozen.hidden = !fixed;
     frozen.textContent = fixed ? '已固定第 ' + latestFrame + ' 帧 · 选择变化不会覆盖此快照' : '';
-    if (!fixed) update(latest, latestFrame);
+    if (fixed) syncWeapon();
+    else update(latest, latestFrame);
   });
   freeze.setAttribute('aria-pressed', 'false');
   const note = el('div', 'ip-tags');
   const head = el('div', 'ip-line');
   const body = el('div');
   const actions = el('div', 'ip-buttons');
+  const description = el('span');
+  const choices = el('div', 'ip-buttons');
+  choices.setAttribute('role', 'group');
+  choices.setAttribute('aria-label', '武器模式');
+  const feedback = el('span', 'ip-muted');
+  feedback.setAttribute('role', 'status');
+  const weapon = el('div', 'ip-weapon',
+    el('div', 'ip-tags', badge('武器'), description), choices, feedback);
   const layout = el('div', 'ip-panel', summary, el('div', 'ip-controls', unitPick, freeze),
-    frozen, note, el('section', 'ip-card', head, body, actions));
+    frozen, note, el('section', 'ip-card', head, weapon, body, actions));
   const noUnits = empty('尚未选中单位', '在游戏中点选或框选单位，即可查看实时详情。');
+
+  let pending = false;
+  let error = '';
+
+  function syncWeapon() {
+    if (!shown) return;
+    const options = shown.weapon_options || [];
+    weapon.hidden = !shown.weapon && !options.length;
+    description.textContent = shown.weapon || '武器模式';
+    choices.hidden = feedback.hidden = !options.length;
+    const live = access.ready && access.epoch === epoch && frozen.hidden;
+    for (const [mode, item] of Array.from(choices.children).entries()) {
+      const active = mode === shown.weapon_mode;
+      item.disabled = !live || pending;
+      item.setAttribute('aria-pressed', String(active));
+    }
+    feedback.className = error && live ? 'ip-warn' : 'ip-muted';
+    const scope = shown.weapon_temporary
+      ? '仅本局对该 AI 单位生效。取消选择或关闭 Proxy 后仍保留，选「自动」恢复。'
+      : '己方同型号单位同步切换，后续对局沿用此选择。';
+    const text = !frozen.hidden ? '快照只读，恢复实时后可切换'
+      : !live ? '等待实时数据' : pending ? '正在切换武器…'
+      : error || scope;
+    if (feedback.textContent !== text) feedback.textContent = text;
+  }
+
+  async function changeWeapon(source, mode) {
+    if (pending || !access.ready || !frozen.hidden || access.epoch !== epoch ||
+        root.firstChild !== layout || !shown?.uid || choices.children[mode] !== source ||
+        mode === shown.weapon_mode) return;
+    error = '';
+    pending = true;
+    syncWeapon();
+    const result = await onWeapon(epoch, shown.uid, mode);
+    pending = false;
+    if (shown && choices.children[mode] === source && !result.ok) {
+      error = ({
+        timeout: '游戏暂未响应，请确认当前模式后再操作。',
+        expired: '操作已过期，请返回游戏后重试。',
+        stale: '对局或阵营已变化，请重新选择。',
+        offline: '游戏连接已断开。',
+      })[result.reason] || '未能切换，请检查单位和当前选择。';
+    }
+    syncWeapon();
+  }
 
   function showUnit() {
     const unit = snapshot.units[unitPick.selectedIndex];
     if (!unit) return;
-    if (unit.uid !== shown?.uid || unit.id !== shown?.id) {
+    const changed = !shown || unit.uid !== shown.uid || unit.id !== shown.id;
+    const options = unit.weapon_options || [];
+    if (changed || unit.owner !== shown.owner || unit.weapon_temporary !== shown.weapon_temporary ||
+        unit.weapon_mode !== shown.weapon_mode || options.length !== choices.children.length ||
+        options.some((label, i) => label !== choices.children[i].textContent)) {
+      error = '';
+      choices.replaceChildren(...options.map((label, mode) =>
+        button(label, event => changeWeapon(event.currentTarget, mode))));
+    }
+    if (changed) {
       const labels = el('div', 'ip-tags', badge(kindName(unit.kind)));
       if (unit.spawned) labels.append(badge('衍生单位', 'ip-muted'));
       head.replaceChildren(identity(unit), labels);
@@ -144,6 +207,7 @@ function selectionPanel(root, onOpenTech) {
     }
     body.replaceChildren(...unitFacts(unit));
     shown = unit;
+    syncWeapon();
   }
   unitPick.addEventListener('change', showUnit);
 
@@ -189,6 +253,7 @@ function selectionPanel(root, onOpenTech) {
   }
   return {
     update,
+    syncWeapon,
     isFrozen: () => !frozen.hidden,
     resume() {
       root.replaceChildren(layout);
@@ -594,7 +659,7 @@ function catalogPanel(root, onTechSelect, onUnlock, access) {
   };
 }
 
-export function createInspectionPanels(root, onTechSelect, onOpenTech, onUnlock) {
+export function createInspectionPanels(root, onTechSelect, onOpenTech, onUnlock, onWeapon) {
   let selection;
   let catalog;
   let production;
@@ -602,6 +667,7 @@ export function createInspectionPanels(root, onTechSelect, onOpenTech, onUnlock)
   return {
     setTechState(epoch, ids, pending) {
       Object.assign(access, { epoch, ids: new Set(ids), pending });
+      selection?.syncWeapon();
       catalog?.sync();
     },
     setPending(pending) {
@@ -611,6 +677,7 @@ export function createInspectionPanels(root, onTechSelect, onOpenTech, onUnlock)
     setReady(ready) {
       if (access.ready === ready) return;
       access.ready = ready;
+      selection?.syncWeapon();
       catalog?.sync();
     },
     reset(keepSession) {
@@ -623,8 +690,8 @@ export function createInspectionPanels(root, onTechSelect, onOpenTech, onUnlock)
       selection.resume();
       return true;
     },
-    selection(snapshot, frame, capture) {
-      selection ??= selectionPanel(root, onOpenTech);
+    selection(snapshot, frame, capture, epoch) {
+      selection ??= selectionPanel(root, onOpenTech, onWeapon, access, epoch);
       selection.update(snapshot, frame, capture);
     },
     production(snapshot) {

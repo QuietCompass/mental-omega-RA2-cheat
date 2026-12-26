@@ -1,6 +1,6 @@
 #pragma once
 
-#include "protocol/inspection.h"
+#include "backend/features/live_inspection.h"
 
 namespace yrtr::backend {
 class Config;
@@ -14,7 +14,7 @@ class Inspection {
   uint32_t epoch() const { return identity_.scenario ? epoch_ : 0; }
   bool HasCatalogId(const std::string& id) const;
   InspectionReply Read(const InspectionRequest& request,
-                       const TechnologyUnlock& unlock);
+                       const TechnologyUnlock& unlock, SelectionRefs& refs);
 
  private:
   struct Identity {

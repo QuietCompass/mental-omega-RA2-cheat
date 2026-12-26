@@ -81,6 +81,19 @@ class OverlayMenu {
   void PreviewHidden(SelectionSnapshot snapshot);
   void ClearPreview();
   const FieldOptions& Fields() const { return fields_; }
+  template<class Store>
+  void LoadFields(const Store& store) {
+    for (auto [key, field] : kFieldSettings)
+      fields_.*field = store.Toggle(key, FieldOptions{}.*field);
+  }
+  template<class Store>
+  bool SaveFields(Store& store, const FieldOptions& previous) const {
+    bool saved = true;
+    for (auto [key, field] : kFieldSettings)
+      if (previous.*field != fields_.*field)
+        saved &= store.SetToggle(key, fields_.*field);
+    return saved;
+  }
   bool Typing() const { return typing_; }
   const std::wstring& Motto() const { return motto_; }
   bool TakeInstantBuildRequest() {
@@ -121,6 +134,7 @@ class OverlayMenu {
   void ComposeCatalog(const State& state);
   void IndexCatalog();
   int ViewStart();
+  const UnitInfo* WeaponUnit() const;
   void ComposeDropdown();
   void Choose(int index);
   bool RunOption(hook::ITrainer& trainer, const State& state, int index,
@@ -154,6 +168,13 @@ class OverlayMenu {
   std::optional<Boarding> boarding_;
   bool sale_requested_ = false;
   bool instant_requested_ = false, instant_build_ = false;
+  struct FieldSetting {
+    std::string_view key;
+    bool FieldOptions::*field;
+  };
+  static constexpr FieldSetting kFieldSettings[] = {
+      {"Production", &FieldOptions::production}, {"Harvest", &FieldOptions::harvest},
+      {"OreValue", &FieldOptions::ore_value}, {"AutoRepair", &FieldOptions::auto_repair}};
   FieldOptions fields_;
   bool typing_ = false, overwrite_ = false;
   std::wstring motto_ = L"MO";

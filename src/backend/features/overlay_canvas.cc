@@ -1,4 +1,5 @@
 #include "backend/features/overlay_canvas.h"
+#include "backend/features/intent_lines.h"
 #include "backend/features/overlay_menu.h"
 #include "backend/features/disguise_badges.h"
 #include "backend/features/crate_display.h"
@@ -178,7 +179,7 @@ struct Panel {
     Box(12, 9, 44, 27, kTeal);
     Text(L"MO", 12, 9, 44, 27, title, kInk, DT_CENTER);
     Text(L"战术面板", 67, 0, 88, 45, title, kText);
-    if (w >= 525) Text(L"7.40.21", 155, 1, 68, 44, small_font, kMuted);
+    if (w >= 525) Text(L"7.40.38", 155, 1, 68, 44, small_font, kMuted);
     if (w >= 670) {
       for (int i = -1; i <= 1; ++i)
         Box(w / 2 - 48, 22 + i * 4, 38, 1,
@@ -338,7 +339,12 @@ struct Panel {
              can_next && hot == Control::Next, can_next ? kLine : kBase,
              can_next ? kText : kMuted);
     }
-    if (f.tab != 1) {
+    if (units && !f.action.empty()) {
+      const auto b = l.Action();
+      Button(b, f.action, hot == Control::Action, kTeal, kInk, body);
+      Text(f.dropdown < 0 ? L"▲" : L"▼", b.x + b.width - 26, b.y, 20,
+           b.height, small_font, kInk, DT_CENTER);
+    } else if (f.tab != 1) {
       auto b = l.Action();
       std::wstring center;
       if (units)
@@ -386,18 +392,18 @@ struct Panel {
             hot == Control::Grip ? kGold : kTeal);
     if (f.dropdown < 0) return;
     int n = static_cast<int>(f.choices.size());
-    auto top = l.Choice(f.dropdown, 0);
+    auto top = f.Choice(0);
     Box(top.x - 2, top.y - 2, top.width + 4, (n + (f.drop_count > n)) * 28 + 4,
         kTeal);
     for (int i = 0; i < n; ++i) {
       int index = f.drop_first + i;
-      auto b = l.Choice(f.dropdown, i);
+      auto b = f.Choice(i);
       Button(b, f.choices[i], f.hover == Hit{Control::Choice, index},
              f.drop_selected == index ? RGB(24, 83, 79) : kBase,
              f.drop_selected == index ? kTeal : kText);
     }
     if (f.drop_count > n) {
-      auto b = l.Choice(f.dropdown, n);
+      auto b = f.Choice(n);
       int half = b.width / 2;
       Button({b.x, b.y, half, 28}, L"▲ 上一组",
              f.hover == Hit{Control::DropPage, -1});
@@ -437,6 +443,156 @@ disguise::Label MakeAlert(std::wstring_view text, COLORREF face, bool crate = fa
   return label;
 }
 
+}
+
+intent::FundsPanel intent::FundsTable(std::span<const funds::Row> players,
+                                      int view_width, int view_height,
+                                      overview::Context context) {
+  if (players.empty() || players.size() > 64 || view_width < 224 || view_height < 150)
+    return {};
+  using enum overview::Action;
+  constexpr int title = FundsPanel::title, header = FundsPanel::header, row = FundsPanel::row;
+  const int limit = (view_height - FundsPanel::top - FundsPanel::margin - header - 1) / row;
+  if (limit <= 0) return {};
+  const int count = int(players.size());
+  const int columns = (count + limit - 1) / limit;
+  const int rows = (count + columns - 1) / columns;
+  Panel panel;
+  if (!panel.dc || !panel.small_font || !SelectObject(panel.dc, panel.small_font)) return {};
+  int power_width = 86;
+  std::vector<std::wstring> power;
+  power.reserve(count);
+  for (const auto& p : players) {
+    const auto& text = power.emplace_back(std::format(L"{}/{}", p.output, p.drain));
+    SIZE extent{};
+    if (!GetTextExtentPoint32W(panel.dc, text.data(), int(text.size()), &extent)) return {};
+    power_width = std::max(power_width, int(extent.cx) + 4);
+  }
+  const int column = std::min(328 + power_width, (view_width - 2 * FundsPanel::margin) / columns) & ~1;
+  if (column < 192) return {};
+  const int width = columns * column, height = header + rows * row + 1;
+  const auto* bits = static_cast<const uint16_t*>(panel.Begin(kRgb565, width, height));
+  if (!bits) return {};
+  FundsPanel result;
+  result.width = width;
+  result.height = height;
+  result.column = column;
+  result.rows = rows;
+  result.context = context;
+  result.buttons.reserve(players.size());
+  panel.Box(0, 0, width, height, kLine);
+  panel.Box(1, 1, width - 2, title - 1, RGB(25, 45, 60));
+  for (int dy : {9, 14, 19})
+    for (int dx : {8, 13}) panel.Box(dx, dy, 2, 2, kMuted);
+  panel.Text(L"玩家概览", 22, 0, 68, title, panel.body, kText);
+  const auto proxy = result.Toggle();
+  if (width >= 330)
+    panel.Text(L"拖动表头移动  ·  Alt+P", 100, 0, proxy.x - 108, title, panel.small_font, kMuted, DT_RIGHT);
+  panel.Box(proxy.x, proxy.y, proxy.width, proxy.height, context.proxy ? RGB(22, 90, 82) : kLine);
+  panel.Box(proxy.x, proxy.y, 3, proxy.height, context.proxy ? kTeal : kMuted);
+  panel.Text(context.proxy ? L"Proxy  开" : L"Proxy  关", proxy.x, proxy.y, proxy.width, proxy.height,
+             panel.body, context.proxy ? kTeal : kText, DT_CENTER);
+  for (int c = 0; c < columns; ++c) {
+    const int x = c * column;
+    panel.Box(x + 1, title, column - 2, header - title - 1, kInk);
+    const int status = x + column - 42 - FundsPanel::action_width - 4;
+    const int power_left = status - 6 - power_width;
+    const bool totals = power_left - x >= 154;
+    const int money_right = totals ? power_left - 10 : status - 6;
+    const bool compact = money_right - x < 144;
+    const int label_width = compact ? 30 : 70;
+    constexpr int labels = header - title;
+    panel.Text(compact ? L"号" : L"参战方", x + 8, title, label_width - 8, labels, panel.small_font, kMuted);
+    panel.Text(compact ? L"资金" : L"可用资金", x + label_width, title,
+               money_right - x - label_width, labels, panel.small_font, kGold, DT_RIGHT);
+    if (totals)
+      panel.Text(L"供电 / 耗电", power_left, title, power_width, labels, panel.small_font, kMuted, DT_RIGHT);
+    panel.Text(totals ? L"状态" : L"电力", status, title, 38, labels, panel.small_font, kMuted, DT_CENTER);
+    const auto button = result.Player(c * rows);
+    panel.Text(L"操作", button.x, title, button.width, labels, panel.small_font, kMuted, DT_CENTER);
+    for (int r = 0; r < rows; ++r) {
+      const int y = header + row * r, index = c * rows + r;
+      panel.Box(x + 1, y, column - 2, row, r % 2 ? kBase : RGB(23, 38, 51));
+      if (index >= count) continue;
+      const auto& p = players[index];
+      const auto color = RGB(p.rgb >> 16, p.rgb >> 8, p.rgb);
+      const bool original = context.original ? p.house == context.original : p.self;
+      const bool current = context.current ? p.house == context.current : p.self;
+      const auto action = result.buttons.emplace_back(overview::ForPlayer(context, p)).action;
+      const auto box = result.Player(index);
+      const bool back = action == Return || action == Restore;
+      const auto* caption = action == Control ? L"接管" : action == Enable ? L"Proxy" :
+                            action == Return ? L"归还" : action == Restore ? L"恢复" :
+                            original ? L"己方" : L"—";
+      if (current) panel.Box(x + 1, y, column - 2, row, RGB(20, 63, 68));
+      panel.Box(x + 4, y + 3, 5, row - 6, color);
+      panel.Text(std::to_wstring(p.slot), x + 10, y, 22, row, panel.small_font, kMuted, DT_CENTER);
+      if (action != None)
+        panel.Box(box.x, box.y, box.width, box.height, back ? RGB(93, 65, 30) :
+                  action == Control ? RGB(25, 77, 78) : RGB(43, 65, 83));
+      panel.Text(caption, box.x, box.y, box.width, box.height, panel.small_font,
+                 back ? kGold : action == Control || original ? kTeal : action == None ? kMuted : kText,
+                 DT_CENTER);
+      const auto* tag = p.defeated ? L"败" : original ? L"我" : p.ai ? L"AI" : L"玩家";
+      const bool urgent = !p.defeated && (p.blackout || p.LowPower());
+      const auto accent = p.blackout ? RGB(255, 205, 112) : RGB(255, 129, 112);
+      if (urgent)
+        panel.Box(status, y + 2, 38, row - 4, p.blackout ? RGB(85, 58, 28) : RGB(99, 38, 39));
+      const auto* state = p.defeated ? L"—" : p.blackout ? L"停电" : p.LowPower() ? L"缺电" : L"正常";
+      panel.Text(state, status, y, 38, row, panel.small_font,
+                 urgent ? accent : p.defeated ? kMuted : kTeal, DT_CENTER);
+      if (totals)
+        panel.Text(power[index], power_left, y, power_width, row, panel.small_font,
+                   urgent ? accent : p.defeated ? kMuted : kText, DT_RIGHT);
+      std::wstring money = std::to_wstring(p.money);
+      for (int i = int(money.size()) - 3; i > (p.money < 0 ? 1 : 0); i -= 3)
+        money.insert(i, 1, L',');
+      const auto font = money.size() > 9 ? panel.small_font : panel.body;
+      SIZE extent{};
+      if (!SelectObject(panel.dc, font) ||
+          !GetTextExtentPoint32W(panel.dc, money.data(), int(money.size()), &extent)) return {};
+      const int space = std::min(int(extent.cx) + 2, money_right - x - 32);
+      const int name_width = money_right - x - 77 - space;
+      if (money_right - space >= x + 65)
+        panel.Text(tag, x + 32, y, 32, row, panel.small_font, original ? kTeal : kMuted, DT_CENTER);
+      if (name_width >= 16)
+        panel.Text(p.name, x + 69, y, name_width, row, panel.body,
+                   p.defeated ? kMuted : current ? kTeal : kText);
+      panel.Text(money, money_right - space, y, space, row, font,
+                 p.defeated ? kMuted : kGold, DT_RIGHT);
+    }
+  }
+  if (!GdiFlush() || !panel.ok) return {};
+  result.pixels.assign(bits, bits + width * height);
+  return result;
+}
+
+intent::Banner intent::WarningBanner(std::wstring_view text, bool danger) {
+  Banner result;
+  if (text.empty()) return result;
+  Panel panel;
+  constexpr int height = Banner::height;
+  SIZE extent{};
+  text = text.substr(0, 256);
+  if (!panel.dc || !panel.body || !SelectObject(panel.dc, panel.body) ||
+      !GetTextExtentPoint32W(panel.dc, text.data(), int(text.size()), &extent)) return {};
+  const int width = std::clamp(int(extent.cx) + 16, 60, 400);
+  if (const auto* bits = panel.Begin(kRgb565, width, height)) {
+    const auto accent = danger ? RGB(255, 117, 92) : kGold;
+    panel.Box(0, 0, width, height, kInk);
+    panel.Box(0, 1, 3, height - 2, accent);
+    panel.Text(text, 8, 0, width - 12, height, panel.body, accent);
+    BITMAP bitmap{};
+    if (GdiFlush() && panel.ok && GetObjectW(panel.bitmap, sizeof(bitmap), &bitmap) &&
+        bitmap.bmWidthBytes >= width * 2) {
+      result.width = width;
+      result.pixels.resize(width * height);
+      const auto* row = static_cast<const uint8_t*>(bits);
+      for (int y = 0; y < height; ++y, row += bitmap.bmWidthBytes)
+        std::memcpy(result.pixels.data() + y * width, row, width * sizeof(uint16_t));
+    }
+  }
+  return result;
 }
 
 const disguise::Label& disguise::GetLabel(Role role) {

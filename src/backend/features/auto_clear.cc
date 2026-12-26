@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <type_traits>
 
-#include "backend/features/native_move.h"
+#include "backend/features/combat_orders.h"
 #include "backend/features/unit_activity.h"
 #include "base/macro.h"
 __YRTR_BEGIN_THIRD_PARTY_HEADERS
@@ -37,9 +37,7 @@ using yrpp::HouseClass;
 using yrpp::ObjectClass;
 using yrpp::TechnoClass;
 using yrpp::EventClass;
-using yrpp::EventType;
 using yrpp::TargetClass;
-using yrpp::Mission;
 
 template <size_t N>
 std::string_view Text(const char (&value)[N]) {
@@ -376,31 +374,14 @@ struct Abilities {
   }
 };
 
-bool Room() {
-  const auto& q = EventClass::OutList.get();
-  return q.Count >= 0 && q.Count < 128 && q.Tail >= 0 && q.Tail < 128;
-}
-
 bool Send(FootClass* u, HouseClass* p, const Entry* target) {
-  if (!Room() || !LiveSource(u, p) || p != HouseClass::CurrentPlayer.get())
-    return false;
+  if (!LiveSource(u, p) || p != HouseClass::CurrentPlayer.get()) return false;
   const TargetClass source(u);
-  if (!target) {
-    const volatile int rtti = source.m_RTTI;
-    const EventClass stop(p->ArrayIndex, EventType::IDLE, source.m_ID, rtti);
-    return EventClass::AddEvent(stop);
-  }
+  if (!target) return orders::Post(p->ArrayIndex, source, nullptr);
   const TargetClass to(target->Target());
   const bool cell = to.m_RTTI == static_cast<int>(yrpp::AbstractType::Cell);
   if (!to.m_ID || cell != (target->cell != nullptr)) return false;
-  EventClass event(p->ArrayIndex, source, Mission::Attack, to,
-                   TargetClass{}, TargetClass{});
-  event.IsExecuted = false;
-  event.Data.MegaMission._gap_ = 0;
-  return event.Type == EventType::MEGAMISSION &&
-      event.Data.MegaMission.Target.m_ID == to.m_ID &&
-      event.Data.MegaMission.Target.m_RTTI == to.m_RTTI &&
-      EventClass::AddEvent(event);
+  return orders::Post(p->ArrayIndex, source, &to);
 }
 
 }
@@ -413,24 +394,34 @@ void AutoClear::Reset() {
   stopping_ = false;
 }
 
+bool AutoClear::Owns(uint32_t uid, int event_id, const yrpp::AbstractClass* target,
+                     uint32_t techno_id) const {
+  if (!target || !event_id || stopping_) return false;
+  const auto it = group_.units.find(uid);
+  if (it == group_.units.end() || it->second.event_id != event_id) return false;
+  const auto key = it->second.target;
+  if (!key) return false;
+  if (techno_id) {
+    if (key != techno_id) return false;
+  } else if (clearing::IsCellWall(key)) {
+    const int index = clearing::WallCell(key);
+    const auto* cell = Lookup({index % 512, index / 512});
+    if (!cell || cell != target || cell->OverlayTypeIndex != clearing::WallOverlay(key))
+      return false;
+  } else {
+    const auto terrain = Live(*yrpp::TerrainClass::Array);
+    const auto found = std::ranges::find(terrain, target);
+    if (found == terrain.end() || (*found)->UniqueID != key || !Present(**found) ||
+        (*found)->TimeToDie) return false;
+  }
+  return orders::Unchanged(outgoing_, event_id);
+}
+
 void AutoClear::ObserveOrders(bool baseline) {
   const auto& q = EventClass::OutList.get();
   if (q.Tail < 0 || q.Tail >= 128) { Reset(); return; }
   outgoing_.Read(q.Tail, q.Timings, baseline, [&](int i) {
-    const auto& e = q.List[i];
-    switch (e.Type) {
-      case EventType::MEGAMISSION:
-        group_.TakeOver(e.Data.MegaMission.Whom.m_ID);
-        break;
-      case EventType::MEGAMISSION_F:
-        group_.TakeOver(e.Data.MegaMission_F.Whom.m_ID);
-        break;
-      case EventType::IDLE: case EventType::SCATTER: case EventType::DEPLOY:
-      case EventType::DETONATE:
-        group_.TakeOver(e.Data.Target.Whom.m_ID);
-        break;
-      default: break;
-    }
+    if (const auto* who = orders::OrderSource(q.List[i])) group_.TakeOver(who->m_ID);
   });
 }
 
@@ -548,7 +539,7 @@ void AutoClear::Tick(uint32_t epoch, uint32_t owner, bool stop) {
       if (!pending) job.Release(now, true);
       continue;
     }
-    if (!search || now < job.next_scan || !Idle(*u) || !Room()) continue;
+    if (!search || now < job.next_scan || !Idle(*u) || !orders::Room()) continue;
     if (!abilities) abilities.emplace();
     bool can_breach = false;
     const int range = abilities->Range(*u, &can_breach);

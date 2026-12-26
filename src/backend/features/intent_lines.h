@@ -4,9 +4,12 @@
 #include <chrono>
 #include <cstdint>
 #include <span>
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "backend/features/production_icon.h"
+#include "backend/features/player_overview.h"
 #include "backend/features/ballistic_display.h"
 #include "backend/features/disguise_badges.h"
 
@@ -16,11 +19,39 @@ class DSurface;
 
 namespace yrtr::backend::features {
 
+namespace warning { class Monitor; }
+
 namespace intent {
 
 struct Point {
   int x, y;
   bool operator==(const Point&) const = default;
+};
+
+struct DecoyMark {
+  int x, y, lift = 0;
+  bool operator==(const DecoyMark&) const = default;
+};
+
+struct Banner {
+  static constexpr int height = 24;
+  int width = 0;
+  std::vector<uint16_t> pixels;
+};
+Banner WarningBanner(std::wstring_view text, bool danger);
+
+struct FundsPanel : overview::Layout {
+  std::vector<uint16_t> pixels;
+};
+FundsPanel FundsTable(std::span<const funds::Row> players, int view_width, int view_height,
+                      overview::Context context = {});
+
+struct WarningPin {
+  Point at;
+  int radius = 0;
+  bool danger = false, route = false;
+  Point from{};
+  const Banner* label = nullptr;
 };
 
 enum class Gauge { Critical, Making, Paused, Done };
@@ -145,6 +176,28 @@ constexpr int LandingSeconds(int frame, int start, int duration, int fps) noexce
   return 1 + (left - 1) / fps;
 }
 
+struct RaidWeapons {
+  bool bomb = false, parasite = false;
+};
+
+template <class Unit, class Type, class Valid>
+RaidWeapons EquippedRaid(const Unit& unit, const Type& type, RaidWeapons configured,
+                         bool can_target_land, Valid valid) {
+  if (!type.Gunner || type.IsGattling) return configured;
+  const int mode = unit.CurrentWeaponNumber == -1 ? 0 : unit.CurrentWeaponNumber;
+  if (!can_target_land || mode < 0 || mode >= type.WeaponCount) return {};
+  const auto* slot = unit.GetWeapon(mode);
+  const auto* weapon = slot ? slot->WeaponType : nullptr;
+  if (!weapon || !valid(weapon) || !weapon->Projectile->AG) return {};
+  const auto* effect = weapon->Warhead;
+  if (!Offensive({.range = weapon->Range, .damage = weapon->Damage,
+                  .disabled = weapon->NeverUse, .camera = weapon->Camera,
+                  .utility = effect->BombDisarm || effect->MakesDisguise,
+                  .aimed = true, .hostile_effect = effect->IvanBomb || effect->Parasite}))
+    return {};
+  return {effect->IvanBomb, effect->Parasite};
+}
+
 constexpr disguise::Role Raid(bool mobile, bool air, bool naval, bool cargo,
                               bool bomb, bool parasite) noexcept {
   if (mobile && naval && cargo) return disguise::Role::Landing;
@@ -160,22 +213,29 @@ void Append(std::vector<Line>& lines, Point from, const Point* attack,
 void Paint(std::span<uint16_t> surface, int stride, View bounds, Point camera,
            bool rgb565, std::span<const Line> lines,
            std::span<const Marker> markers = {},
-           std::span<const Point> badges = {},
+           std::span<const DecoyMark> badges = {},
            std::span<const Bar> bars = {},
            std::span<const disguise::Badge> alerts = {},
-           std::span<const arc::Mark> shells = {}) noexcept;
+           std::span<const arc::Mark> shells = {},
+           std::span<const WarningPin> warnings = {},
+           const FundsPanel* table = nullptr) noexcept;
 
 }
 
 class IntentLines {
  public:
   void Update(bool enabled, uint64_t epoch);
+  void UpdateFunds(bool enabled, overview::Context context, overview::Position position = {});
+  const overview::Layout* Overview() const noexcept {
+    return funds_drawn_ && !funds_.pixels.empty() ? &funds_ : nullptr;
+  }
+  void UpdateWarnings(bool enabled, const warning::Monitor& source);
   void Clear() noexcept;
   std::span<const disguise::Badge> Alerts() const noexcept { return alerts_; }
   std::span<const disguise::Badge> Forecast() const noexcept { return forecast_; }
   void Draw(yrpp::DSurface* surface,
             std::span<const intent::Marker> markers = {},
-            std::span<const intent::Point> badges = {},
+            std::span<const intent::DecoyMark> badges = {},
             std::span<const intent::Bar> bars = {},
             std::span<const disguise::Badge> alerts = {},
             std::span<const arc::Mark> shells = {}) const noexcept;
@@ -184,6 +244,13 @@ class IntentLines {
   uint64_t epoch_ = 0;
   std::chrono::steady_clock::time_point next_{};
   std::vector<intent::Line> lines_;
+  std::vector<intent::WarningPin> warnings_;
+  intent::FundsPanel funds_;
+  std::vector<funds::Row> accounts_;
+  mutable bool funds_drawn_ = false;
+  int funds_width_ = 0, funds_height_ = 0;
+  std::chrono::steady_clock::time_point next_funds_{};
+  std::unordered_map<std::wstring, intent::Banner> banners_;
   std::vector<disguise::Badge> alerts_, forecast_;
   std::chrono::steady_clock::time_point next_forecast_{}, measured_{};
   int last_frame_ = -1, fps_ = 0;

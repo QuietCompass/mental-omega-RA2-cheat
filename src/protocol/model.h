@@ -33,19 +33,34 @@ enum class FnLabel : int {
   kTankSpin = 45,
   kAutoClear = 46,
   kCrateDisplay = 47,
+  kBuildingSweep = 48,
+  kBattleWarning = 49,
+  kPlayerOverview = 50,
 };
+
+constexpr FnLabel CanonicalFeature(FnLabel label) {
+  switch (label) {
+    case FnLabel::kLocalClearShroud:
+    case FnLabel::kSpecialShroudMovement:
+    case FnLabel::kShroudForceAttack:
+    case FnLabel::kCrateDisplay:
+      return FnLabel::kHiddenUnitDisplay;
+    default:
+      return label;
+  }
+}
 
 struct FeatureDefinition {
   FnLabel label;
   bool default_active;
 };
 
-inline constexpr std::array<FeatureDefinition, 15> kFeatureDefinitions = {{
+inline constexpr std::array<FeatureDefinition, 16> kFeatureDefinitions = {{
     {FnLabel::kBuildEveryWhere, true},
     {FnLabel::kForceEnableInput, true},
-    {FnLabel::kLocalClearShroud, true},
     {FnLabel::kSelectAllUnits, true},
     {FnLabel::kHiddenUnitDisplay, true},
+    {FnLabel::kPlayerOverview, true},
     {FnLabel::kLocalMapBoundary, false},
     {FnLabel::kUnlockPlayerFactionTech, false},
     {FnLabel::kUnlockSelectedTech, false},
@@ -55,7 +70,8 @@ inline constexpr std::array<FeatureDefinition, 15> kFeatureDefinitions = {{
     {FnLabel::kAutoRetreat, true},
     {FnLabel::kTankSpin, false},
     {FnLabel::kAutoClear, false},
-    {FnLabel::kCrateDisplay, true},
+    {FnLabel::kBuildingSweep, false},
+    {FnLabel::kBattleWarning, true},
 }};
 
 constexpr std::string_view StrFnLabel(FnLabel label) {
@@ -65,6 +81,7 @@ constexpr std::string_view StrFnLabel(FnLabel label) {
     case FnLabel::kForceEnableInput: return "ForceEnableInput";
     case FnLabel::kLocalClearShroud: return "LocalClearShroud";
     case FnLabel::kHiddenUnitDisplay: return "HiddenUnitDisplay";
+    case FnLabel::kPlayerOverview: return "PlayerOverview";
     case FnLabel::kUnlockPlayerFactionTech:
       return "UnlockPlayerFactionTech";
     case FnLabel::kUnlockSelectedTech: return "UnlockSelectedTech";
@@ -76,6 +93,8 @@ constexpr std::string_view StrFnLabel(FnLabel label) {
     case FnLabel::kAutoRetreat: return "AutoRetreat";
     case FnLabel::kAutoClear: return "AutoClear";
     case FnLabel::kCrateDisplay: return "CrateDisplay";
+    case FnLabel::kBuildingSweep: return "BuildingSweep";
+    case FnLabel::kBattleWarning: return "BattleWarning";
     case FnLabel::kTankSpin: return "TankSpin";
     case FnLabel::kEnemyIntentLines: return "EnemyIntentLines";
     case FnLabel::kSpecialShroudMovement:
@@ -92,6 +111,7 @@ inline FnLabel StrToFnLabel(std::string_view str) {
   if (str == "ForceEnableInput") return FnLabel::kForceEnableInput;
   if (str == "LocalClearShroud") return FnLabel::kLocalClearShroud;
   if (str == "HiddenUnitDisplay") return FnLabel::kHiddenUnitDisplay;
+  if (str == "PlayerOverview") return FnLabel::kPlayerOverview;
   if (str == "UnlockPlayerFactionTech")
     return FnLabel::kUnlockPlayerFactionTech;
   if (str == "UnlockSelectedTech") return FnLabel::kUnlockSelectedTech;
@@ -103,6 +123,8 @@ inline FnLabel StrToFnLabel(std::string_view str) {
   if (str == "AutoRetreat") return FnLabel::kAutoRetreat;
   if (str == "AutoClear") return FnLabel::kAutoClear;
   if (str == "CrateDisplay") return FnLabel::kCrateDisplay;
+  if (str == "BuildingSweep") return FnLabel::kBuildingSweep;
+  if (str == "BattleWarning") return FnLabel::kBattleWarning;
   if (str == "TankSpin") return FnLabel::kTankSpin;
   if (str == "EnemyIntentLines") return FnLabel::kEnemyIntentLines;
   if (str == "SpecialShroudMovement")
@@ -168,10 +190,11 @@ struct State {
   bool selection_shortcut = false;
   uint32_t clearing_count = 0;
   uint32_t spinning_count = 0;
+  uint32_t sweep_count = 0;
   NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(
       State, ckbox_states, local_shroud_target, house_control,
       aircraft_recall, inspection_version, tech_epoch, catalog_unlocks,
-      game_overlay, overlay_key, selection_shortcut, clearing_count, spinning_count);
+      game_overlay, overlay_key, selection_shortcut, clearing_count, spinning_count, sweep_count);
 };
 
 inline State MakeDefaultState() {

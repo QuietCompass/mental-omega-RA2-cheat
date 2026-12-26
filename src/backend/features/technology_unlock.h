@@ -37,6 +37,7 @@ class TechnologyUnlock {
   void ApplyAction(TechActionResult& result);
   int ClearManualUnlocks();
   bool SetFactionEnabled(bool enabled, bool game_active);
+  static bool ReadyForFaction();
   bool SetSelectedEnabled(bool enabled, bool game_active);
 
   static bool IsConfigured(const Config& config, int side, std::string_view id);

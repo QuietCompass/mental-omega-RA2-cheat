@@ -1,4 +1,5 @@
 #include "backend/features/fake_buildings.h"
+#include "backend/features/hidden_unit_display.h"
 
 #include <algorithm>
 #include <cctype>
@@ -120,8 +121,8 @@ void FakeBuildings::Update(bool enabled, uint64_t epoch, bool reveal) {
     return intent::Point{p.X + view->TacticalPos.X, p.Y + view->TacticalPos.Y};
   };
   const auto mark = [&](intent::Point p, int lift) {
-    p.y -= lift;
-    if (!std::ranges::contains(badges_, p)) badges_.push_back(p);
+    const intent::DecoyMark marker{p.x, p.y, lift};
+    if (!std::ranges::contains(badges_, marker)) badges_.push_back(marker);
   };
   const auto warn = [&](intent::Point p, disguise::Role role) {
     alerts_.push_back({p.x, p.y, &disguise::GetLabel(role)});
@@ -154,13 +155,19 @@ void FakeBuildings::Update(bool enabled, uint64_t epoch, bool reveal) {
     const bool fake = fakes.contains(b->Type);
     const bool trap = traps.contains(b->Type) && hazards.contains(b->Owner);
     const bool pillbox = pillboxes.contains(b->Type) && enemies.contains(b->Owner);
-    if ((!fake && !trap && !pillbox) || b->Type->InvisibleInGame || !visible(b)) continue;
+    const bool deployed = enemies.contains(b->Owner) && hidden::IsHiddenDeployment(b);
+    if ((!fake && !trap && !pillbox && !deployed) ||
+        b->Type->InvisibleInGame || !visible(b)) continue;
     auto center = b->GetCenterCoords();
     center.Z = b->Location.Z;
     const auto p = project(center);
     if (fake) mark(p, 12 + 15 * std::clamp(b->Type->Height, 1, 20));
     if (trap) warn(p, disguise::Role::Trap);
     if (pillbox && !fake) warn(p, disguise::Role::Pillbox);
+    if (deployed && !fake && !trap && !pillbox) {
+      static constexpr disguise::Label marker{.accent = 0x07FF, .compact = true};
+      alerts_.push_back({p.x, p.y, &marker});
+    }
   }
 
   const auto unit_types = Live(*yrpp::UnitTypeClass::Array);

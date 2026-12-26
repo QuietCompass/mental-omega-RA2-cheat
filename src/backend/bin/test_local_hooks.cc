@@ -10,6 +10,7 @@
 #include "backend/features/instant_build.h"
 #include "backend/features/auto_repair.h"
 #include "backend/features/build_anywhere.h"
+#include "backend/features/display_assist.h"
 #include "backend/features/garrisoned_building_repair.h"
 #include "backend/features/hidden_click.h"
 #include "backend/features/hidden_unit_display.h"
@@ -20,6 +21,7 @@
 #include "backend/features/unit_proxy_control.h"
 #include "backend/features/sidebar_cameos.h"
 #include "backend/features/unit_activity.h"
+#include "backend/features/weapon_selector.h"
 #include "backend/hook/memory_api.h"
 
 namespace yrtr::backend::hook {
@@ -33,9 +35,34 @@ uint8_t* TestImageBytes(uint32_t address, size_t size) {
 }
 }
 
+namespace yrtr::backend::features::weapon::test {
+bool solo = true;
+int native = 0, calls = 0;
+Kind seen{};
+const yrpp::TechnoClass* unit = nullptr;
+yrpp::AbstractClass* aim = nullptr;
+
+bool Solo() noexcept { return solo; }
+
+int Original(Kind kind, const yrpp::TechnoClass* source, yrpp::AbstractClass* target) noexcept {
+  ++calls;
+  seen = kind;
+  unit = source;
+  aim = target;
+  return native;
+}
+}
+
 namespace {
 using namespace yrtr::backend;
 using namespace yrtr::backend::hook;
+
+constexpr std::array kHiddenSites{
+    kHpHiddenUnitDisplay, kHpHiddenUnitConcreteDraw,
+    kHpInfantryShapeVisual, kHpUndergroundUnitRenderPass,
+    kHpDisguisedUnitAresContinuation, kHpDisguisedUnitTypeSelection,
+    kHpHiddenForceKey, kHpHiddenCellAction, kHpHiddenCloakDeselect,
+    kHpHiddenUndetectedDeselect, kHpHiddenShroudDeselect, kHpHiddenRelease};
 
 class Fixture {
  public:
@@ -71,6 +98,113 @@ class Fixture {
 
   MemoryAPI memory;
 };
+
+void VerifyWeaponSelector(Fixture& fixture) {
+  using namespace features::weapon;
+  using Query = int(__thiscall*)(const yrpp::TechnoClass*, yrpp::AbstractClass*);
+  struct Choice {
+    const yrpp::TechnoClass* selected;
+    int preferred = 1, calls = 0;
+    Query nested = nullptr;
+  };
+  int a = 0, b = 0, c = 0;
+  const auto* source = reinterpret_cast<const yrpp::TechnoClass*>(&a);
+  const auto* other = reinterpret_cast<const yrpp::TechnoClass*>(&b);
+  auto* target = reinterpret_cast<yrpp::AbstractClass*>(&c);
+  Choice choice{source};
+  const Callback prefer = [](void* context, const yrpp::TechnoClass* unit,
+                             yrpp::AbstractClass* aim, int native) noexcept {
+    auto& state = *static_cast<Choice*>(context);
+    ++state.calls;
+    CHECK(test::unit == unit && test::aim == aim && test::native == native);
+    if (state.nested) {
+      auto nested = state.nested;
+      state.nested = nullptr;
+      CHECK_EQ(nested(unit, aim), native);
+    }
+    return unit == state.selected ? state.preferred : native;
+  };
+  const auto query = [](const HookPoint& site) {
+    Query fn;
+    std::memcpy(&fn, TestImageBytes(site.address, sizeof(fn)), sizeof(fn));
+    return fn;
+  };
+  constexpr std::array kinds{Kind::Vehicle, Kind::Infantry, Kind::Aircraft, Kind::Building};
+  for (const auto& slot : kWeaponSelectors) fixture.Seed(slot.address, slot.ExpectedBytes());
+  {
+    Selector selector(fixture.memory);
+    CHECK(!selector.Enable(static_cast<Kind>(-1), &choice, prefer));
+    CHECK(!selector.Enable(Kind::Vehicle, nullptr, prefer));
+    CHECK(!selector.Enable(Kind::Vehicle, &choice, nullptr));
+    test::solo = false;
+    CHECK(!selector.Enable(Kind::Vehicle, &choice, prefer));
+    test::solo = true;
+    for (size_t i = 0; i < kinds.size(); ++i) {
+      const auto site = kWeaponSelectors[i];
+      CHECK(!fixture.memory.HasHook(site));
+      fixture.Verify(std::array{site}, [&](bool on) {
+        if (on) return selector.Enable(kinds[i], &choice, prefer);
+        selector.Disable(kinds[i]);
+        return fixture.memory.HasHook(site);
+      });
+      auto* bytes = TestImageBytes(site.address, site.size);
+      for (size_t j = 1; j < site.size; ++j) {
+        bytes[j] ^= 1;
+        CHECK(!selector.Enable(kinds[i], &choice, prefer));
+        CHECK_EQ(bytes[j], site.expected[j] ^ 1);
+        bytes[j] ^= 1;
+      }
+      CHECK(selector.Enable(kinds[i], &choice, prefer));
+      CHECK(!selector.Enable(kinds[i], &b, prefer));
+      {
+        Selector second(fixture.memory);
+        CHECK(!second.Enable(kinds[i], &choice, prefer));
+        second.Disable(kinds[i]);
+      }
+      CHECK(fixture.memory.HasHook(site));
+      const auto select_weapon = query(site);
+      choice.calls = test::calls = test::native = 0;
+      choice.preferred = 1;
+      CHECK_EQ(select_weapon(source, target), 1);
+      CHECK(test::seen == kinds[i] && test::unit == source && test::aim == target);
+      CHECK_EQ(select_weapon(other, target), 0);
+      choice.nested = query(kWeaponSelectors[0]);
+      CHECK_EQ(select_weapon(source, target), 1);
+      CHECK_EQ(choice.calls, 3);
+      CHECK_EQ(test::calls, 4);
+      test::native = 1;
+      choice.preferred = 0;
+      CHECK_EQ(select_weapon(source, target), 0);
+      choice.preferred = 3;
+      CHECK_EQ(select_weapon(source, target), 1);
+      choice.preferred = 0;
+      CHECK_EQ(select_weapon(source, nullptr), 1);
+      test::solo = false;
+      CHECK_EQ(select_weapon(source, target), 1);
+      test::solo = true;
+      test::native = 3;
+      CHECK_EQ(select_weapon(source, target), 3);
+      test::native = -1;
+      CHECK_EQ(select_weapon(source, target), -1);
+      CHECK_EQ(choice.calls, 5);
+      CHECK_EQ(test::calls, 10);
+      for (size_t j = 0; j < kinds.size(); ++j)
+        CHECK_EQ(fixture.memory.HasHook(kWeaponSelectors[j]), j <= i);
+    }
+    selector.Disable(Kind::Infantry);
+    selector.Disable(Kind::Infantry);
+    CHECK(!fixture.memory.HasHook(kWeaponSelectors[1]));
+    CHECK(fixture.memory.HasHook(kWeaponSelectors[0]));
+    CHECK(fixture.memory.HasHook(kWeaponSelectors[2]));
+    CHECK(fixture.memory.HasHook(kWeaponSelectors[3]));
+  }
+  for (const auto& site : kWeaponSelectors) {
+    CHECK(!fixture.memory.HasHook(site));
+    CHECK_EQ(std::memcmp(TestImageBytes(site.address, site.size), site.expected, site.size), 0);
+  }
+  std::cout << "[OK] Weapon selector: solo, lazy per-class activation, native fallback, "
+               "instance selection, reentry, x86 dispatch, mismatches and restoration.\n";
+}
 
 void VerifyAutoRepair() {
   using namespace features::repair;
@@ -516,8 +650,123 @@ void VerifyPlanningState() {
   std::cout << "[OK] Empty guard token, active nodes, ownership, stale tokens and orders.\n";
 }
 
-void VerifyHiddenFeature(Fixture& fixture) {
+void VerifyHiddenBox() {
   using namespace features::hidden;
+  struct Entry {
+    int* Techno;
+    int X, Y;
+    bool operator==(const Entry&) const = default;
+  };
+  int native{}, first{}, second{}, outside{};
+  for (const auto box : {DragBox{10, 20, 80, 90}, DragBox{80, 90, 10, 20},
+                         DragBox{10, 90, 80, 20}, DragBox{80, 20, 10, 90}}) {
+    Entry entries[3]{{&native, 350, 412}, {nullptr, 42, 33}, {nullptr, 77, 66}};
+    const auto original = std::to_array(entries);
+    int count = 1;
+    {
+      BoxCandidates candidates(entries, count, box, 320, 384);
+      CHECK(!candidates.Add(&outside, 9, 20));
+      CHECK(!candidates.Add(&outside, 81, 20));
+      CHECK(!candidates.Add(&outside, 10, 19));
+      CHECK(!candidates.Add(&outside, 10, 91));
+      CHECK(!candidates.Add(&native, 30, 28));
+      CHECK(candidates.Add(&first, 10, 20));
+      CHECK(!candidates.Add(&first, 50, 50));
+      CHECK(candidates.Add(&second, 80, 90));
+      CHECK(candidates.Full());
+      CHECK(!candidates.Add(&outside, 50, 50));
+      CHECK_EQ(count, 3);
+      CHECK(entries[0] == original[0]);
+      CHECK(entries[1].Techno == &first && entries[1].X == 330 && entries[1].Y == 404);
+      CHECK(entries[2].Techno == &second && entries[2].X == 400 && entries[2].Y == 474);
+    }
+    CHECK_EQ(count, 1);
+    CHECK(std::ranges::equal(entries, original));
+  }
+  Entry empty[2]{};
+  int count = 0;
+  {
+    BoxCandidates candidates(empty, count, {90, 60, 5, 5}, -10, 100);
+    CHECK(candidates.Add(&first, 5, 5));
+    CHECK_EQ(count, 1);
+    CHECK_EQ(empty[0].X, -5);
+  }
+  CHECK_EQ(count, 0);
+  CHECK(!empty[0].Techno);
+  for (int bad : {-1, 2, 3}) {
+    BoxCandidates candidates(empty, bad, {1, 1, 100, 100}, 0, 0);
+    CHECK(candidates.Full());
+    CHECK(!candidates.Add(&first, 10, 10));
+  }
+  const DragBox inactive{0, 0, 100, 100};
+  CHECK(!inactive.Contains(50, 50));
+  {
+    BoxCandidates candidates(empty, count, {1, 1, 100, 100}, INT_MAX, 0);
+    CHECK(!candidates.Add(&first, 10, 10));
+  }
+  CHECK_EQ(count, 0);
+  std::cout << "[OK] Hidden rectangle: directions, inclusive edges, camera, "
+               "duplicates, capacity and restoration.\n";
+}
+
+void VerifyHiddenSelection() {
+  using namespace features::hidden;
+  enum class State { Uncloaked, Cloaking, Cloaked, Uncloaking };
+  struct Unit {
+    State CloakState;
+    bool IsSelected, Transporter, BeingWarpedOut, WarpingOut, IsSinking, IsCrashing;
+  };
+  for (const auto state : {State::Uncloaked, State::Cloaking,
+                           State::Cloaked, State::Uncloaking}) {
+    for (unsigned flags = 0; flags < 1024; ++flags) {
+      const Unit unit{state, bool(flags & 1), bool(flags & 2), bool(flags & 4),
+                      bool(flags & 8), bool(flags & 16), bool(flags & 32)};
+      const bool proxy = flags & 64;
+      const unsigned epoch = flags & 128 ? 17 : 0;
+      const auto current = [&](const Unit* u, uint32_t id) {
+        return u == &unit && id == (flags & 256 ? 17u : 18u) && (flags & 512);
+      };
+      const bool eligible = state == State::Cloaking || state == State::Cloaked;
+      CHECK_EQ(KeepSelection(&unit, proxy, epoch, current), eligible && flags == 961);
+    }
+  }
+  Unit a{State::Cloaking, true}, b{State::Cloaked, true};
+  auto member = [&](const Unit* unit, uint32_t epoch) {
+    return epoch == 17 && (unit == &a || unit == &b);
+  };
+  CHECK(KeepSelection(&a, true, 17, member));
+  a.CloakState = State::Cloaked;
+  for (int tick = 0; tick < 100; ++tick) {
+    if (tick == 40) a.IsSelected = false;
+    CHECK_EQ(KeepSelection(&a, true, 17, member), tick < 40);
+    CHECK(KeepSelection(&b, true, 17, member));
+  }
+  CHECK(!KeepSelection(&b, false, 17, member));
+  CHECK(!KeepSelection(&b, true, 18, member));
+  std::cout << "[OK] Hidden proxy selection: cloak transition, detection loss, shroud, "
+               "manual deselection, transport and session changes.\n";
+}
+
+void VerifyHiddenFeature(Fixture& fixture) {
+  VerifyHiddenBox();
+  VerifyHiddenSelection();
+  using namespace features::hidden;
+  struct Building;
+  struct Vehicle { Building* DeploysInto; };
+  struct Building { Vehicle* UndeploysInto; bool InvisibleInGame; };
+  Building deployed{}, other{};
+  Vehicle vehicle{&deployed};
+  for (unsigned bits = 0; bits < 32; ++bits) {
+    deployed.UndeploysInto = bits & 1 ? &vehicle : nullptr;
+    vehicle.DeploysInto = bits & 2 ? &deployed : &other;
+    deployed.InvisibleInGame = bits & 4;
+    const auto current = [&](const void* t) {
+      return (t == &deployed && (bits & 8)) || (t == &vehicle && (bits & 16));
+    };
+    CHECK_EQ(LinkedDeployment(&deployed, current), bits == 27);
+    CHECK(!LinkedDeployment(static_cast<Building*>(nullptr), current));
+  }
+  std::cout << "[OK] Hidden deployments: reciprocal types, lifetime and visibility.\n";
   for (int flags = 0; flags < 16; ++flags) {
     int reads = 0;
     const auto draw = SupplementUnitShape(flags & 1, flags & 2, flags & 4, [&] {
@@ -529,10 +778,7 @@ void VerifyHiddenFeature(Fixture& fixture) {
   }
   std::cout << "[OK] Hidden SHP units: 16 art, carrier, warp and visibility combinations.\n";
   fixture.Seed(kUnitVoxelDrawEpilogue, kBytesUnitVoxelDrawEpilogue);
-  const std::array points{kHpHiddenUnitDisplay, kHpHiddenUnitConcreteDraw,
-                          kHpInfantryShapeVisual, kHpUndergroundUnitRenderPass,
-                          kHpDisguisedUnitAresContinuation, kHpDisguisedUnitTypeSelection,
-                          kHpHiddenForceKey, kHpHiddenCellAction, kHpHiddenRelease};
+  const auto& points = kHiddenSites;
   features::HiddenUnitDisplay clicks(&fixture.memory);
   fixture.Verify(points, [&](bool enabled) { return clicks.SetEnabled(enabled); }, true);
   CHECK(!clicks.enabled());
@@ -609,18 +855,25 @@ void VerifyHiddenFeature(Fixture& fixture) {
   CHECK(!clicks.Pending());
   CHECK(!clicks.SetEnabled(false));
   for (const auto& point : points) CHECK(!fixture.memory.HasHook(point));
-  std::cout << "[OK] Single hidden-unit transaction: all nine sites, rollback at each, "
+  std::cout << "[OK] Single hidden-unit transaction: all " << points.size()
+            << " sites, rollback at each, "
                "disable and clean re-enable.\n";
-  for (unsigned bits = 0; bits < 16; ++bits) {
+  for (unsigned bits = 0; bits < 32; ++bits) {
     const bool own = bits & 1, other = bits & 2, enemy = bits & 4, ground = bits & 8;
-    const auto route = Route({own, other}, enemy, ground);
-    CHECK_EQ(route == Result::Inspect, !own);
+    const bool proxy = bits & 16;
+    const auto route = Route({own, other}, enemy, ground, proxy);
+    CHECK_EQ(route == Result::Select, !own && proxy && enemy);
+    CHECK_EQ(route == Result::Inspect, !own && !(proxy && enemy));
+    CHECK_EQ(route == Result::Native, own && (other || !enemy));
     CHECK_EQ(route == Result::Ground, own && !other && enemy && ground);
     CHECK_EQ(route == Result::Rejected, own && !other && enemy && !ground);
     const bool allow = AllowDispatch({42, 39}, {42, ground ? 39 : 40},
                                      own, other, enemy);
-    CHECK_EQ(allow, bits == 15);
+    CHECK_EQ(allow, (bits & 15) == 15);
   }
+  CHECK(SelectionAction(yrpp::Action::None) == yrpp::Action::Select);
+  CHECK(SelectionAction(yrpp::Action::Select) == yrpp::Action::Select);
+  CHECK(SelectionAction(yrpp::Action::ToggleSelect) == yrpp::Action::ToggleSelect);
   CHECK(HitScore(0, 0, true) >= 0);
   CHECK(HitScore(0, -10, true) == 0);
   CHECK(HitScore(11, -10, true) < 0);
@@ -642,9 +895,25 @@ void VerifyPlacementAndMove(Fixture& fixture) {
   for (const auto& site : context) fixture.Seed(site.address, site.ExpectedBytes());
   const std::array shroud_sites{kHpLocalClearShroud, kHpLocalShroudInteraction,
                                 kHpShroudForceAttackAction, kHpShroudSpecialMove,
-                                kHpShroudMoveClick, ui[1], ui[0]};
+                                kHpShroudMoveClick, kHpRadarShroudQuery,
+                                kHpRadarFogQuery, kHpRadarEvents, ui[1], ui[0]};
   features::BuildAnywhere placement(&fixture.memory);
   features::LocalShroud shroud(&fixture.memory);
+  {
+    features::HiddenUnitDisplay hidden(&fixture.memory);
+    fixture.Seed(kUnitVoxelDrawEpilogue, kBytesUnitVoxelDrawEpilogue);
+    std::array<HookPoint, shroud_sites.size() + kHiddenSites.size()> combined{};
+    auto rest = std::copy(shroud_sites.begin(), shroud_sites.end(), combined.begin());
+    std::copy(kHiddenSites.begin(), kHiddenSites.end(), rest);
+    fixture.Verify(combined, [&](bool enabled) {
+      const bool actual = features::SetDisplayAssist(shroud, hidden, enabled, false);
+      CHECK_EQ(shroud.enabled(), actual);
+      CHECK_EQ(hidden.enabled(), actual);
+      return actual;
+    }, true);
+    std::cout << "[OK] Display assist: shroud, radar and hidden units toggle and roll back at all "
+              << combined.size() << " sites.\n";
+  }
   fixture.Verify(building, [&](bool enabled) { return placement.SetEnabled(enabled); });
   fixture.Verify(shroud_sites, [&](bool enabled) {
     return shroud.SetEnabled(enabled, false);
@@ -657,7 +926,11 @@ void VerifyPlacementAndMove(Fixture& fixture) {
     *first ^= 1;
   }
   CHECK(shroud.SetEnabled(true, false));
-  CHECK_EQ(*TestImageBytes(ui[0].address, ui[0].size), 0xE8);
+  for (const auto& site : {ui[0], kHpRadarShroudQuery, kHpRadarFogQuery, kHpRadarEvents}) {
+    const auto* bytes = TestImageBytes(site.address, site.size);
+    CHECK_EQ(*bytes, 0xE8);
+    CHECK_NE(std::memcmp(bytes, site.expected, site.size), 0);
+  }
   CHECK_EQ(std::memcmp(TestImageBytes(ui[1].address, ui[1].size),
                        kAresSupportCursorVisible.data(), ui[1].size), 0);
   for (const auto& site : context)
@@ -681,7 +954,7 @@ void VerifyPlacementAndMove(Fixture& fixture) {
     CHECK_EQ(support::CellIndex(256, invalid, count), -1);
   }
   std::cout << "[OK] Support targeting: 32 shroud cases, bounds, cursor, "
-               "four context guards and seven-site rollback.\n";
+               "four context guards and " << shroud_sites.size() << "-site rollback.\n";
   for (bool reveal : {false, true}) {
     CHECK_EQ(shroud.SetEnabled(reveal, false), reveal);
     CHECK(placement.SetEnabled(true));
@@ -834,6 +1107,7 @@ int main() {
   VerifyPlanningState();
   VerifyHiddenFeature(fixture);
   VerifyInstantBuild(fixture);
+  VerifyWeaponSelector(fixture);
   VerifyAutoRepair();
   VerifyGroundFire(fixture);
   VerifyGarrisonRepair(fixture);

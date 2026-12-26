@@ -14,17 +14,17 @@ export const FEATURES = Object.freeze([
     defaultValue: true,
   },
   {
-    id: 32,
-    protocolLabel: 'LocalClearShroud',
-    name: '本地隐藏迷雾',
-    description: '隐藏迷雾，开放黑幕交互及对地强制攻击',
+    id: 38,
+    protocolLabel: 'HiddenUnitDisplay',
+    name: '辅助显示',
+    description: '雷达小地图同步去除迷雾、显示隐身单位。支持隐身交互、奖励箱显示和红血标记，按住 Ctrl 预览弹道。',
     defaultValue: true,
   },
   {
-    id: 38,
-    protocolLabel: 'HiddenUnitDisplay',
-    name: '隐身显示与交互',
-    description: '显示隐身、钻地和伪装单位，在假建筑上方标「假」。点击隐身敌军查看详情，选中己方单位后点击强攻所在格',
+    id: 50,
+    protocolLabel: 'PlayerOverview',
+    name: '玩家概览',
+    description: '显示所有玩家（含 AI）的资金、供电和耗电，标出缺电与停电。拖动表头移动窗口。表头 Proxy 与 Alt+P 同步，开启后点玩家行的「接管」切换阵营，点「归还」返回',
     defaultValue: true,
   },
   {
@@ -79,8 +79,8 @@ export const FEATURES = Object.freeze([
   {
     id: 44,
     protocolLabel: 'AutoRetreat',
-    name: '残血自动回撤',
-    description: '己方步兵、地面载具和舰船进入红血时优先寻找安全的维修点，其次返回出发点或较安全的位置。回撤指令受理后离队',
+    name: '战斗辅助',
+    description: '自由交战时尝试分配火力、保持射程、轮换和紧急疏散。普通、老兵、精英分别比本局红血线提前 5、7、10 个百分点回撤，最高不超过黄血线。维修至 90% 后尝试安全归队',
     defaultValue: true,
   },
   {
@@ -98,10 +98,17 @@ export const FEATURES = Object.freeze([
     defaultValue: false,
   },
   {
-    id: 47,
-    protocolLabel: 'CrateDisplay',
-    name: '奖励箱显示',
-    description: '显示已指定的奖励类别，拾取时抽取的箱子标「随」',
+    id: 48,
+    protocolLabel: 'BuildingSweep',
+    name: '清理敌方建筑',
+    description: '选中己方对地部队，在游戏中按 Alt+D，自动分配火力拆除附近敌方建筑。单独下令可接管该单位，再按 Alt+D 停止清理',
+    defaultValue: false,
+  },
+  {
+    id: 49,
+    protocolLabel: 'BattleWarning',
+    name: '战场预警',
+    description: '标出可识别的超武、空降、空袭和危险落区。充能完成不代表已经发射。自动疏散由战斗辅助控制',
     defaultValue: true,
   },
 ]);
@@ -110,6 +117,10 @@ export const FEATURE_BY_ID = new Map(
   FEATURES.map((feature) => [feature.id, feature]),
 );
 
-export const FEATURE_ID_BY_PROTOCOL_LABEL = new Map(
-  FEATURES.map((feature) => [feature.protocolLabel, feature.id]),
-);
+export const FEATURE_ID_BY_PROTOCOL_LABEL = new Map([
+  ...FEATURES.map((feature) => [feature.protocolLabel, feature.id]),
+  ['LocalClearShroud', 38],
+  ['SpecialShroudMovement', 38],
+  ['ShroudForceAttack', 38],
+  ['CrateDisplay', 38],
+]);

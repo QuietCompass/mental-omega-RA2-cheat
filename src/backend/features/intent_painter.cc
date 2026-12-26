@@ -228,15 +228,106 @@ void PaintAlerts(const Painter& painter, Point camera, bool rgb565,
   flush();
 }
 
+void PaintFunds(const Painter& screen, bool rgb565, const FundsPanel& table,
+                OverlayBox bounds) noexcept {
+  for (int j = 0; j < bounds.height; ++j) {
+    const auto* row = table.pixels.data() + j * bounds.width;
+    auto* dest = screen.bits + (bounds.y + j) * screen.stride + bounds.x;
+    if (rgb565) std::copy_n(row, bounds.width, dest);
+    else for (int i = 0; i < bounds.width; ++i) dest[i] = AlertColor(row[i], false);
+  }
+}
+
+void PaintWarnings(const Painter& screen, Point camera, bool rgb565,
+                   std::span<const WarningPin> warnings, OverlayBox funds) noexcept {
+  if (warnings.empty()) return;
+  struct Plate { int x, y; const Banner* label; };
+  std::array<Plate, 36> occupied{};
+  int used = 0;
+  constexpr int h = Banner::height;
+  for (const auto& pin : warnings) {
+    const bool status = pin.radius == 0;
+    const uint16_t color = AlertColor(pin.danger ? 0xFB28 : 0xFE49, rgb565);
+    int x = screen.right, y = screen.top;
+    if (!status) {
+      if (pin.radius < 0 || pin.radius > 1360) continue;
+      const auto cx = int64_t(pin.at.x) - camera.x + screen.left;
+      const auto cy = int64_t(pin.at.y) - camera.y + screen.top;
+      if (std::abs(cx) > 65536 || std::abs(cy) > 65536) continue;
+      const bool outside = cx < screen.left || cx > screen.right ||
+                           cy < screen.top || cy > screen.bottom;
+      if (outside && !pin.route && pin.radius < 120 &&
+          (cx + pin.radius < screen.left || cx - pin.radius > screen.right ||
+           cy + pin.radius/2 < screen.top || cy - pin.radius/2 > screen.bottom)) continue;
+      const int sx = int(cx), sy = int(cy);
+      x = std::clamp(sx, screen.left, screen.right);
+      y = std::clamp(sy, screen.top, screen.bottom);
+      if (pin.route) screen.Draw({pin.from, pin.at, Kind::Move}, camera);
+      for (int i = -pin.radius; i <= pin.radius; ++i) {
+        const int dy = int(std::round(0.5 * std::sqrt(double(pin.radius*pin.radius - i*i))));
+        for (int side : {-1, 1}) {
+          if (!pin.danger && ((i + pin.radius) / 7) % 2) continue;
+          const int py = sy + side * dy;
+          screen.Dot(sx+i, py+1, screen.shadow);
+          screen.Dot(sx+i, py, color);
+        }
+      }
+      for (int i = -7; i <= 7; ++i) {
+        screen.Dot(x+i, y, color);
+        screen.Dot(x, y+i, color);
+      }
+    }
+    if (!pin.label || used == int(occupied.size())) continue;
+    const auto& label = *pin.label;
+    const int w = label.width;
+    if (w <= 0 || w > screen.right - screen.left + 1 ||
+        label.pixels.size() != size_t(w)*h) continue;
+    int left = std::clamp(status ? screen.right - w - 6 : x - w/2,
+                          screen.left, screen.right - w + 1);
+    const int base = status ? screen.top + 6 + pin.at.y*(h+2) :
+        y - h - 10 < screen.top ? y + 10 : y - h - 10;
+    const auto overlaps = [&](int top) {
+      return funds.width && left + w > funds.x && left < funds.x + funds.width &&
+             top + h > funds.y && top < funds.y + funds.height;
+    };
+    int start = base;
+    if (overlaps(base)) {
+      const int above = funds.y - h - 4, below = funds.y + funds.height + 4;
+      if (funds.x - w - 4 >= screen.left) left = funds.x - w - 4;
+      else if (funds.x + funds.width + 4 + w <= screen.right + 1) left = funds.x + funds.width + 4;
+      else if (above >= screen.top && (below + h > screen.bottom + 1 || base - above < below - base))
+        start = above;
+      else start = below;
+    }
+    for (int offset : {0, 1, -1, 2, -2, 3, -3}) {
+      const int top = start + offset*(h+2);
+      if (top < screen.top || top + h > screen.bottom + 1 || overlaps(top)) continue;
+      if (std::any_of(occupied.begin(), occupied.begin() + used, [&](const Plate& b) {
+            return b.x < left + w && b.x + b.label->width > left && std::abs(b.y - top) < h;
+          })) continue;
+      occupied[used++] = {left, top, &label};
+      break;
+    }
+  }
+  for (int n = 0; n < used; ++n) {
+    const auto& plate = occupied[n];
+    const int w = plate.label->width;
+    for (int j = 0; j < h; ++j)
+      for (int i = 0; i < w; ++i)
+        screen.Dot(plate.x+i, plate.y+j, AlertColor(plate.label->pixels[j*w+i], rgb565));
+  }
+}
+
 }
 
 void Paint(std::span<uint16_t> surface, int stride, View v, Point camera,
            bool rgb565, std::span<const Line> lines,
            std::span<const Marker> markers,
-           std::span<const Point> badges,
+           std::span<const DecoyMark> badges,
            std::span<const Bar> bars,
            std::span<const disguise::Badge> alerts,
-           std::span<const arc::Mark> shells) noexcept {
+           std::span<const arc::Mark> shells,
+           std::span<const WarningPin> warnings, const FundsPanel* table) noexcept {
   if (v.x < 0 || v.y < 0 || v.width <= 0 || v.height <= 0 ||
       stride <= 0 || stride > 32768 || v.width > stride - v.x ||
       v.height > 16384 - v.y ||
@@ -425,10 +516,11 @@ void Paint(std::span<uint16_t> surface, int stride, View v, Point camera,
   for (const auto& roof : badges) {
     const int64_t cx = int64_t(roof.x) - camera.x + v.x;
     const int64_t cy = int64_t(roof.y) - camera.y + v.y;
-    if (cx < v.x || cx > painter.right || cy < v.y || cy > painter.bottom)
-      continue;
-    const int x = static_cast<int>(cx);
-    const int top = std::max(v.y, static_cast<int>(cy) - 32);
+    const auto anchor = cy - roof.lift;
+    if (cx < v.x || cx > painter.right || cy < v.y || anchor > painter.bottom ||
+        v.width < 29 || v.height < 32) continue;
+    const int x = std::clamp(int(cx), v.x + 14, painter.right - 14);
+    const int top = int(std::max<int64_t>(v.y, anchor - 32));
     for (int row = 0; row < 26; ++row) {
       const int edge = std::min(row, 25 - row);
       const int half = 14 - std::max(0, 3 - edge);
@@ -444,10 +536,16 @@ void Paint(std::span<uint16_t> surface, int stride, View v, Point camera,
           painter.Dot(x - 9 + col, top + 4 + row, ink);
     for (int i = 0; i <= 6; ++i)
       for (int dx = i - 6; dx <= 6 - i; ++dx)
-        painter.Dot(x + dx, top + 25 + i,
+        painter.Dot(x + (int(cx) - x) * i / 6 + dx, top + 25 + i,
                     std::abs(dx) == 6 - i ? painter.shadow : rim);
   }
   PaintAlerts(painter, camera, rgb565, alerts);
+  OverlayBox funds{};
+  if (table && table->width > 0 && table->height > 0 &&
+      table->pixels.size() == size_t(table->width) * table->height)
+    funds = table->Bounds({v.x, v.y, v.width, v.height});
+  PaintWarnings(painter, camera, rgb565, warnings, funds);
+  if (funds.width) PaintFunds(painter, rgb565, *table, funds);
 }
 
 }

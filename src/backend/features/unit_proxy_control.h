@@ -2,6 +2,10 @@
 
 #include <cstdint>
 
+namespace yrpp {
+class TechnoClass;
+}
+
 namespace yrtr::backend::hook {
 class MemoryAPI;
 }
@@ -14,6 +18,7 @@ class UnitProxyControl {
   ~UnitProxyControl();
 
   void ObserveSession(uint32_t epoch, uint32_t original_house);
+  static bool IsSelectedEnemy(const yrpp::TechnoClass* unit, uint32_t epoch);
   bool SetEnabled(bool enabled);
   bool enabled() const { return enabled_; }
 

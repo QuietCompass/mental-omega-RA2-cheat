@@ -13,7 +13,7 @@
         <span id="status-dot" class="status-dot"></span>
         <div class="connection">
           <h1 id="status-title">正在检测 Mental Omega</h1>
-          <p id="status-detail">游戏未启动时也可以预先选择本次会话的功能</p>
+          <p id="status-detail">连接后读取已保存的设置，也可提前调整开关</p>
         </div>
         <div class="window-tools" hidden>
           <button id="compact" type="button" aria-pressed="false" title="切换小窗，保留原窗口尺寸">小窗</button>
@@ -67,7 +67,7 @@
       <section class="feature-card">
         <header>
           <h2>本地功能</h2>
-          <span>不写入设置文件</span>
+          <span>17 个开关跨局保存</span>
         </header>
         <div id="feature-list"></div>
         <div id="proxy-control-warning"
@@ -82,18 +82,18 @@
       <section class="aircraft-command-card">
         <header>
           <div>
-            <h2>飞机返航 / 运输机投送</h2>
-            <span>一次性原生停止与部署命令</span>
+            <h2>敌机返航 / 投送</h2>
+            <span>游戏中按 Alt+A 执行一次</span>
           </div>
         </header>
         <div class="aircraft-command-body">
           <button id="recall-enemy-aircraft" type="button" disabled>
-            让敌机返航 / 运输机就地投送
+            让敌机返航 / 就地投送
           </button>
           <p id="aircraft-recall-status">进入有效对局后可用</p>
           <p class="aircraft-command-note">
-            敌军战斗机会尝试返航；活动中的中立空降运输机会先停止既定航线，
-            再尝试就地投送。盟军、已销毁及不在地图中的飞机不会收到命令。
+            仅对地图上的敌机生效。活动中的敌方空降运输机会先停航，再尝试就地投送。
+            其他敌机尝试返航。己方、盟友和中立飞机不受影响。
           </p>
         </div>
       </section>
@@ -129,7 +129,8 @@
       </section>
 
       <p class="footnote">
-        重新启动游戏后，随意建筑、剧情输入、本地隐藏迷雾、隐身绘制和所有单位可选择默认开启。
+        两套游戏目录共享开关和武器偏好。能持续提速的武器默认使用最高档，手动选择的模式（含「自动」）优先。
+        临时操作、生产队列和阵营接管不会跨局恢复。
       </p>
       </div>
       <p class="version-line">

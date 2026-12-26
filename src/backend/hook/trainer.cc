@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <thread>
 
+#include "backend/features/display_assist.h"
 #include "base/macro.h"
 __YRTR_BEGIN_THIRD_PARTY_HEADERS
 #include "Unsorted.h"
@@ -13,6 +14,11 @@ namespace yrtr::backend::hook {
 namespace {
 
 bool g_beep_enabled = true;
+
+bool Persistent(FnLabel label) {
+  return label != FnLabel::kUnlockSelectedTech && label != FnLabel::kAutoClear &&
+         label != FnLabel::kTankSpin && label != FnLabel::kBuildingSweep;
+}
 
 void PlayActivationSound(bool enabled) {
   if (!g_beep_enabled) {
@@ -28,6 +34,7 @@ void PlayActivationSound(bool enabled) {
 
 Trainer::Trainer(Config* config)
     : memory_(std::make_unique<MemoryAPI>()),
+      weapons_(*memory_, preferences_),
       build_anywhere_(memory_.get()),
       force_input_(memory_.get()),
       garrisoned_building_repair_(memory_.get()),
@@ -38,14 +45,17 @@ Trainer::Trainer(Config* config)
       select_all_units_(memory_.get()),
       technology_unlock_(config, memory_.get()),
       unit_proxy_control_(memory_.get()),
-      overlay_(*memory_, *config, hidden_unit_display_) {
+      overlay_(*memory_, *config, hidden_unit_display_, preferences_) {
   CHECK_NOTNULL(config);
 
   g_beep_enabled = false;
   for (const FeatureDefinition& feature : kFeatureDefinitions) {
-    if (feature.default_active) {
-      ApplyFeatureState(feature.label, true);
-    }
+    const auto label = feature.label;
+    if (!Persistent(label)) continue;
+    state_.ckbox_states.at(label).activate = false;
+    if (!preferences_.Toggle(StrFnLabel(label), feature.default_active)) continue;
+    if (label == FnLabel::kUnlockPlayerFactionTech) restore_faction_ = true;
+    else ApplyFeatureState(label, true);
   }
   g_beep_enabled = true;
 }
@@ -61,10 +71,24 @@ void Trainer::Update(double) {
   SyncTechnologySession();
   unit_proxy_control_.ObserveSession(game_active ? state_.tech_epoch : 0,
                                      state_.house_control.original_house_id);
+  if (restore_faction_ && game_active && state_.tech_epoch && state_.house_control.available &&
+      state_.house_control.current_house_id == state_.house_control.original_house_id &&
+      features::TechnologyUnlock::ReadyForFaction()) {
+    restore_faction_ = false;
+    if (technology_unlock_.SetFactionEnabled(true, true)) {
+      state_.ckbox_states.at(FnLabel::kUnlockPlayerFactionTech).activate = true;
+      state_dirty_ = true;
+    }
+  }
   technology_unlock_.Update(game_active && state_.tech_epoch != 0);
-  if (state_.ckbox_states.at(FnLabel::kAutoRetreat).activate)
-    auto_retreat_.Update(game_active ? state_.tech_epoch : 0,
-                         state_.house_control.original_house_id);
+  const bool assist = state_.ckbox_states.at(FnLabel::kAutoRetreat).activate;
+  const bool warn = state_.ckbox_states.at(FnLabel::kBattleWarning).activate;
+  const auto epoch = game_active ? state_.tech_epoch : 0;
+  const auto owner = state_.house_control.original_house_id;
+  weapons_.Update(epoch, owner);
+  if (assist || warn) warnings_.Update(epoch, owner);
+  else warnings_.Reset();
+  if (assist) auto_retreat_.Update(epoch, owner, warnings_.Items(), fire_, auto_clear_);
   if (state_.ckbox_states.at(FnLabel::kAutoClear).activate || auto_clear_.Stopping()) {
     const auto remaining = auto_clear_.Update(game_active ? state_.tech_epoch : 0,
                                               state_.house_control.original_house_id);
@@ -74,6 +98,12 @@ void Trainer::Update(double) {
       state_dirty_ = true;
     }
   }
+  const uint32_t sweeping = fire_.Update(epoch, owner, assist);
+  if (state_.sweep_count != sweeping) {
+    state_.sweep_count = sweeping;
+    state_.ckbox_states.at(FnLabel::kBuildingSweep).activate = sweeping != 0;
+    state_dirty_ = true;
+  }
   SyncTankSpin();
   SyncAircraftRecallAvailability(game_active);
   if (on_state_updated_ && local_shroud_.enabled() && game_active &&
@@ -81,7 +111,7 @@ void Trainer::Update(double) {
     local_shroud_.UpdateTarget();
   }
   SyncShroudTarget();
-  if (overlay_.Update(*this, state_)) state_dirty_ = true;
+  if (overlay_.Update(*this, state_, warnings_)) state_dirty_ = true;
   PropagateStateIfDirty();
 }
 
@@ -107,7 +137,7 @@ void Trainer::UpdateInterface() {
     if (house_control_.Update(yrpp::Game::IsActive)) SyncHouseControl();
     SyncTechnologySession();
   }
-  if (overlay_.Update(*this, state_)) state_dirty_ = true;
+  if (overlay_.Update(*this, state_, warnings_)) state_dirty_ = true;
   SyncTankSpin();
   PropagateStateIfDirty();
 }
@@ -116,7 +146,14 @@ void Trainer::OnCheckboxEvent(FnLabel label, bool enabled) {
   DCHECK(IsWithinGameLoopThread());
   LOG_F(INFO, "Checkbox event label={} activate={}",
         StrFnLabel(label), enabled);
+  label = CanonicalFeature(label);
   ApplyFeatureState(label, enabled);
+  const auto it = state_.ckbox_states.find(label);
+  if (it != state_.ckbox_states.end() && Persistent(label) && it->second.activate == enabled) {
+    if (label == FnLabel::kUnlockPlayerFactionTech) restore_faction_ = false;
+    if (!preferences_.SetToggle(StrFnLabel(label), enabled))
+      LOG_F(WARNING, "Feature change is active for this session only: {}", StrFnLabel(label));
+  }
   PropagateStateIfDirty();
 }
 
@@ -131,8 +168,16 @@ void Trainer::OnHouseControlEvent(uint32_t unique_id) {
 
 void Trainer::SyncTechnologySession() {
   inspection_.Observe(house_control_.state().available);
+  weapons_.ObserveControl(house_control_.session(), house_control_.takeover(),
+                          unit_proxy_control_.enabled());
+  local_radar_.Update(inspection_.epoch(), state_.house_control.current_house_id,
+                      state_.ckbox_states.at(FnLabel::kHiddenUnitDisplay).activate);
   if (state_.tech_epoch == inspection_.epoch()) return;
   auto_retreat_.Reset();
+  warnings_.Reset();
+  fire_.Reset();
+  state_.sweep_count = 0;
+  state_.ckbox_states.at(FnLabel::kBuildingSweep).activate = false;
   auto_clear_.Reset();
   tank_spin_.Reset();
   state_.ckbox_states.at(FnLabel::kTankSpin).activate = false;
@@ -184,16 +229,25 @@ TechActionResult Trainer::OnTechAction(const TechAction& request) {
 
 InspectionReply Trainer::Inspect(const InspectionRequest& request) {
   DCHECK(IsWithinGameLoopThread());
-  return inspection_.Read(request, technology_unlock_);
+  features::SelectionRefs refs;
+  auto reply = inspection_.Read(request, technology_unlock_, refs);
+  if (auto* selection = std::get_if<SelectionSnapshot>(&reply.data))
+    weapons_.Describe(*selection, reply.epoch, state_.house_control.original_house_id, refs);
+  return reply;
+}
+
+bool Trainer::OnWeaponMode(uint32_t epoch, uint32_t uid, int mode) {
+  DCHECK(IsWithinGameLoopThread());
+  return epoch && epoch == inspection_.epoch() &&
+         weapons_.Configure(epoch, state_.house_control.original_house_id, uid, mode);
 }
 
 void Trainer::OnRecallEnemyAircraftEvent() {
   DCHECK(IsWithinGameLoopThread());
   AircraftRecallState& recall = state_.aircraft_recall;
-  const features::AircraftRecallResult result =
-      aircraft_recall_.RecallEnemies(yrpp::Game::IsActive);
-  recall.available =
-      aircraft_recall_.IsAvailable(yrpp::Game::IsActive);
+  const auto original = state_.house_control.original_house_id;
+  const auto result = aircraft_recall_.RecallEnemies(yrpp::Game::IsActive, original);
+  recall.available = aircraft_recall_.IsAvailable(yrpp::Game::IsActive, original);
   ++recall.request_serial;
   recall.matched = result.matched;
   recall.queued = result.queued;
@@ -202,10 +256,7 @@ void Trainer::OnRecallEnemyAircraftEvent() {
 }
 
 void Trainer::ApplyFeatureState(FnLabel label, bool enabled) {
-  if (label == FnLabel::kSpecialShroudMovement ||
-      label == FnLabel::kShroudForceAttack) {
-    label = FnLabel::kLocalClearShroud;
-  }
+  label = CanonicalFeature(label);
 
   const bool game_active = yrpp::Game::IsActive;
   bool actual = false;
@@ -222,6 +273,12 @@ void Trainer::ApplyFeatureState(FnLabel label, bool enabled) {
     case FnLabel::kProxyUnitControl:
       actual = unit_proxy_control_.SetEnabled(enabled);
       hidden_unit_display_.SetProxyControl(actual);
+      weapons_.ObserveControl(house_control_.session(), house_control_.takeover(), actual);
+      break;
+    case FnLabel::kBuildingSweep:
+      state_.sweep_count = fire_.Toggle(enabled, game_active ? state_.tech_epoch : 0,
+                                        state_.house_control.original_house_id);
+      actual = state_.sweep_count != 0;
       break;
     case FnLabel::kAutoClear:
       state_.clearing_count = auto_clear_.Toggle(enabled, game_active ? state_.tech_epoch : 0,
@@ -237,16 +294,16 @@ void Trainer::ApplyFeatureState(FnLabel label, bool enabled) {
       if (!enabled) auto_retreat_.Reset();
       actual = enabled;
       break;
-    case FnLabel::kCrateDisplay:
+    case FnLabel::kPlayerOverview:
+    case FnLabel::kBattleWarning:
     case FnLabel::kEnemyIntentLines:
       actual = enabled;
       break;
-    case FnLabel::kLocalClearShroud:
-      actual = local_shroud_.SetEnabled(enabled, game_active);
-      SyncShroudTarget();
-      break;
     case FnLabel::kHiddenUnitDisplay:
-      actual = hidden_unit_display_.SetEnabled(enabled);
+      actual = features::SetDisplayAssist(local_shroud_, hidden_unit_display_, enabled, game_active);
+      local_radar_.Update(game_active ? state_.tech_epoch : 0, state_.house_control.current_house_id,
+                          actual);
+      SyncShroudTarget();
       break;
     case FnLabel::kLocalMapBoundary:
       actual = map_boundary_.SetEnabled(enabled);
@@ -296,7 +353,7 @@ void Trainer::SyncHouseControl() {
 }
 
 void Trainer::SyncAircraftRecallAvailability(bool game_active) {
-  const bool available = aircraft_recall_.IsAvailable(game_active);
+  const bool available = aircraft_recall_.IsAvailable(game_active, state_.house_control.original_house_id);
   if (state_.aircraft_recall.available == available) {
     return;
   }

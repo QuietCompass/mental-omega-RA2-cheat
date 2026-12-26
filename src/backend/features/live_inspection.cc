@@ -49,27 +49,25 @@ std::string TypeId(const yrpp::TechnoTypeClass* type) {
 
 class SampleObjects {
  public:
-  SampleObjects() {
-    const auto objects = Entries(*yrpp::TechnoClass::Array);
-    const auto types = Entries(*yrpp::TechnoTypeClass::Array);
-    objects_.reserve(objects.size());
-    types_.reserve(types.size());
-    objects_.insert(objects.begin(), objects.end());
-    types_.insert(types.begin(), types.end());
+  static const SampleObjects& Current() {
+    static SampleObjects sample;
+    sample.objects_.Refresh(Entries(*yrpp::TechnoClass::Array));
+    sample.types_.Refresh(Entries(*yrpp::TechnoTypeClass::Array));
+    return sample;
   }
 
   const yrpp::TechnoClass* Find(const yrpp::AbstractClass* ref) const {
-    if (!ref || !objects_.contains(ref)) return nullptr;
+    if (!objects_.contains(ref)) return nullptr;
     return static_cast<const yrpp::TechnoClass*>(ref);
   }
 
   bool HasType(const yrpp::TechnoTypeClass* type) const {
-    return type && types_.contains(type);
+    return types_.contains(type);
   }
 
  private:
-  absl::flat_hash_set<const yrpp::AbstractClass*> objects_;
-  absl::flat_hash_set<const yrpp::TechnoTypeClass*> types_;
+  LiveIndex<yrpp::TechnoClass, absl::flat_hash_set<const yrpp::AbstractClass*>> objects_;
+  LiveIndex<yrpp::TechnoTypeClass, absl::flat_hash_set<const yrpp::TechnoTypeClass*>> types_;
 };
 
 using CellLabels =
@@ -202,17 +200,19 @@ FactoryInfo ReadFactory(const SampleObjects& sample,
 
 }
 
-SelectionSnapshot ReadSelection() {
+SelectionSnapshot ReadSelection(SelectionRefs& refs) {
   SelectionSnapshot result;
   const auto selected = Entries(yrpp::ObjectClass::CurrentObjects.get());
   if (selected.empty()) return result;
-  const SampleObjects sample;
+  const auto& sample = SampleObjects::Current();
   CellLabels cells;
   result.units.reserve(selected.size());
+  refs.reserve(selected.size());
   int64_t total_cost = 0;
-  for (const auto* entry : selected) {
-    const auto* object = sample.Find(entry);
-    if (!object || !object->IsSelected || object->InLimbo ||
+  for (auto* entry : selected) {
+    if (!sample.Find(entry)) continue;
+    auto* object = static_cast<yrpp::TechnoClass*>(entry);
+    if (!object->IsSelected || object->InLimbo ||
         !object->IsAlive || object->Health <= 0) {
       continue;
     }
@@ -222,6 +222,7 @@ SelectionSnapshot ReadSelection() {
     if (object->Health < type->Strength) ++result.damaged;
     total_cost += std::max(0, type->Cost);
     ReadUnit(sample, object, type, result.units.emplace_back(), cells);
+    refs.push_back({object, type, sample.Find(object->Target)});
   }
   result.total_cost = static_cast<int>(
       std::min<int64_t>(total_cost, std::numeric_limits<int>::max()));
@@ -237,7 +238,7 @@ SelectionSnapshot ReadHiddenPreview(const hidden::Pick& pick, uint32_t epoch) {
   const auto& current = yrpp::ObjectClass::CurrentObjects.get();
   const auto selected = Entries(current);
   if (std::ssize(selected) != current.Count) return result;
-  const SampleObjects sample;
+  const auto& sample = SampleObjects::Current();
   for (const auto* ref : selected) {
     const auto* unit = sample.Find(ref);
     if (!unit || unit->Owner == player) return result;
@@ -271,7 +272,7 @@ ProductionSnapshot ReadProduction() {
   result.money = static_cast<int>(player->Available_Money());
   result.power_output = player->PowerOutput;
   result.power_drain = player->PowerDrain;
-  const SampleObjects sample;
+  const auto& sample = SampleObjects::Current();
   for (const auto* factory : Entries(*yrpp::FactoryClass::Array, 2048)) {
     if (!factory || factory->Owner != player) continue;
     auto info = ReadFactory(sample, *factory);

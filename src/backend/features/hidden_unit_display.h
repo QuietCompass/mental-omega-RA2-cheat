@@ -5,6 +5,10 @@
 
 #include "backend/features/hidden_click.h"
 
+namespace yrpp {
+class BuildingClass;
+}
+
 namespace yrtr::backend::hook {
 class MemoryAPI;
 }
@@ -12,6 +16,16 @@ class MemoryAPI;
 namespace yrtr::backend::features {
 
 namespace hidden {
+
+template <class Building, class Current>
+bool LinkedDeployment(const Building* type, Current current) {
+  if (!type || !current(type) || type->InvisibleInGame) return false;
+  const auto* mobile = type->UndeploysInto;
+  return mobile && current(mobile) && mobile->DeploysInto == type;
+}
+
+bool IsCloakDeployment(const yrpp::BuildingClass* building);
+bool IsHiddenDeployment(const yrpp::BuildingClass* building);
 
 template<class Visual>
 bool SupplementUnitShape(bool carried, bool warping, bool voxel, Visual hidden) {
@@ -66,7 +80,7 @@ class HiddenUnitDisplay {
   }
 
  private:
-  struct Handlers { void* force_key; void* cell_action; void* release; };
+  struct Handlers { void* force_key; void* cell_action; void* release; void* deselect; };
   static Handlers ClickHandlers();
   void BindListener(bool active);
 

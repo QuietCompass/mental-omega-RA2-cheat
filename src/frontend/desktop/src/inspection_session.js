@@ -123,7 +123,7 @@ export class InspectionSession {
       if (sent.id !== this.id) return this.request();
       this.panels.status(message.val, message.present);
     } else {
-      this.panels[sent.view](message.val, message.frame, this.capturing);
+      this.panels[sent.view](message.val, message.frame, this.capturing, this.epoch);
       this.capturing = false;
     }
     if (!this.pending && !this.hidden) {

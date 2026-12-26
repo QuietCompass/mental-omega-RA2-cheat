@@ -106,6 +106,8 @@ void Server::OnMessage(WebsocketServer&,
       if (auto request = ParseTechAction(raw_data)) {
         OnTechAction(hdl, std::move(*request));
       }
+    } else if (type == "weapon_mode") {
+      if (auto request = ParseWeaponAction(raw_data)) OnWeaponAction(hdl, *request);
     } else if (type == "checkbox") {
       OnPostCheckboxEvent(ParseCheckboxEvent(raw_data));
     } else if (type == "control_house") {
@@ -184,6 +186,33 @@ void Server::OnTechAction(websocketpp::connection_hdl hdl, TechAction request) {
             });
         if (publish) OnStateUpdated(trainer_->state());
       });
+}
+
+void Server::OnWeaponAction(websocketpp::connection_hdl hdl, WeaponAction request) {
+  DCHECK(IsWithinNetThread());
+  const auto it = conns_.find(hdl);
+  if (it == conns_.end()) return;
+  const std::weak_ptr<OpenClient> client = it->second;
+  const auto received = std::chrono::steady_clock::now();
+  game_loop_ch_.ExecuteOrScheduleTask([this, hdl, client, received, request] {
+    DCHECK(IsWithinGameLoopThread());
+    if (client.expired() || hdl.expired()) return;
+    std::string reason;
+    try {
+      if (TechActionExpired(std::chrono::steady_clock::now() - received))
+        reason = "expired";
+      else if (trainer_->state().tech_epoch != request.epoch)
+        reason = "stale";
+      else if (!trainer_->OnWeaponMode(request.epoch, request.uid, request.mode))
+        reason = "unavailable";
+    } catch (const std::exception& e) {
+      LOG_F(ERROR, "Weapon mode failed serial={} error={}", request.serial, e.what());
+      reason = "error";
+    }
+    boost::asio::dispatch(svr_.get_io_service(), [this, hdl, client, request, reason] {
+      if (!client.expired()) SendText(hdl, MakeWeaponActionResult(request, reason));
+    });
+  });
 }
 
 void Server::ReadInspection(websocketpp::connection_hdl hdl,

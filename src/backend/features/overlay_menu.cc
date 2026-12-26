@@ -13,7 +13,7 @@ using namespace std::chrono_literals;
 
 enum class Action {
   Toggle, Unit, ClearUnits, Square, Coast, Recall, Next, Confirm, Restore,
-  Load, Garrison, Production, Red, Harvest, Heart, Text, SellAI, Ballistics, OreValue, InstantBuild, AutoRepair
+  Load, Garrison, Production, Harvest, Heart, Text, SellAI, OreValue, InstantBuild, AutoRepair
 };
 
 struct Option {
@@ -39,14 +39,14 @@ constexpr Option kOptions[] = {
      L"清空 Alt+U 和科技库解锁  ·  保留阵营科技和生产队列"},
     {'B', L"沿岸布阵", FnLabel::kInvalid, Action::Coast, L"Beach",
      L"单击或拖选岸段  ·  载具优先，步兵补位"},
-    {0, L"残血自动回撤", FnLabel::kAutoRetreat, Action::Toggle, {},
-     L"红血后离队  ·  优先安全维修点，其次起点和安全空格"},
-    {0, L"飞机返航 / 投送", FnLabel::kInvalid, Action::Recall},
+    {0, L"战斗辅助", FnLabel::kAutoRetreat, Action::Toggle, {},
+     L"分配火力、保持射程、轮换、疏散、残血回撤及维修归队"},
+    {'A', L"敌机返航 / 投送", FnLabel::kInvalid, Action::Recall, L"Aircraft",
+     L"仅敌机 · 活动中的敌方空降运输机就地投送 · 排除中立机"},
     {0, L"心灵意图线", FnLabel::kEnemyIntentLines, Action::Toggle, {},
      L"攻城、海空、远程与突袭 · 艇后数字为增援倒计时（秒）"},
-    {0, L"隐藏迷雾", FnLabel::kLocalClearShroud},
-    {0, L"隐身显示与交互", FnLabel::kHiddenUnitDisplay, Action::Toggle, {},
-     L"间谍、伪装、钻地与诱饵 · 黄色三角提示地雷和陷阱"},
+    {0, L"辅助显示", FnLabel::kHiddenUnitDisplay, Action::Toggle, {},
+     L"雷达小地图无迷雾，显示隐身单位 · 奖励箱、红血标记 · Ctrl 弹道"},
     {0, L"选择所有非建筑单位", FnLabel::kSelectAllUnits},
     {0, L"解除镜头边界", FnLabel::kLocalMapBoundary},
     {0, L"随意建筑", FnLabel::kBuildEveryWhere},
@@ -56,13 +56,11 @@ constexpr Option kOptions[] = {
     {0, L"确认切换预选阵营", FnLabel::kInvalid, Action::Confirm},
     {0, L"恢复原阵营", FnLabel::kInvalid, Action::Restore},
     {'L', L"自动装载", FnLabel::kInvalid, Action::Load, L"Load",
-     L"按兵种均分，计入已有乘员  ·  混选乘员和载具"},
+     L"混选乘员和载具 · 按兵种均分 · 保留原路线，沿途及停车后重试"},
     {'G', L"自动驻军", FnLabel::kInvalid, Action::Garrison, L"Garrison",
-     L"步兵先分占空楼再补齐  ·  工程师就近接管空车"},
+     L"步兵优先占空楼，工程师接管空车 · 移动中重试，落地后执行"},
     {0, L"工厂生产进度", FnLabel::kInvalid, Action::Production, {},
      L"在玩家和 AI 的工厂上方显示在产项目图标与进度"},
-    {0, L"红血单位标记", FnLabel::kInvalid, Action::Red, {},
-     L"只标记本局红血线以内的单位  ·  所有阵营"},
     {0, L"闲置矿车复工", FnLabel::kInvalid, Action::Harvest, {},
      L"尝试恢复长期闲置矿车的采矿  ·  手动指令优先"},
     {'H', L"心形布阵", FnLabel::kInvalid, Action::Heart, L"Heart",
@@ -71,16 +69,18 @@ constexpr Option kOptions[] = {
      L"点击输入文字  ·  回车或再点本行预览"},
     {0, L"出售 AI 建筑", FnLabel::kInvalid, Action::SellAI, {},
      L"实验  ·  仅敌对电脑  ·  左键确认单栋，右键取消"},
-    {0, L"奖励箱显示", FnLabel::kCrateDisplay, Action::Toggle, {},
-     L"固定箱标奖励类别  ·  随为拾取时抽取，危为危险效果"},
-    {0, L"弹道辅助", FnLabel::kInvalid, Action::Ballistics, {},
-     L"按住 Ctrl 预览  ·  橙叉为落点，绿框为推荐格，红圈为敌弹"},
     {0, L"矿区收益", FnLabel::kInvalid, Action::OreValue, {},
      L"鼠标指向矿石  ·  查看单格、整片矿区及当前精炼加成"},
     {0, L"瞬间建造（单机）", FnLabel::kInvalid, Action::InstantBuild, {},
-     L"仅己方  ·  正常扣费  ·  建筑手动放置  ·  换局关闭"},
+     L"仅原阵营  ·  正常扣费  ·  新单机对局沿用上次设置"},
     {0, L"自动维修建筑", FnLabel::kInvalid, Action::AutoRepair, {},
      L"资金 > 3000  ·  己方与驻军建筑  ·  手动取消后本次不再启动"},
+    {'D', L"清理敌方建筑", FnLabel::kBuildingSweep, Action::Toggle, L"Destroy",
+     L"选中己方对地部队  ·  分配火力拆除附近敌方建筑  ·  再按 Alt+D 停止"},
+    {0, L"战场预警", FnLabel::kBattleWarning, Action::Toggle, {},
+     L"超武、空降、空袭与危险落区  ·  自动疏散由战斗辅助控制"},
+    {0, L"玩家概览", FnLabel::kPlayerOverview, Action::Toggle, {},
+     L"全员资金、供电/耗电、缺电/停电 · 拖动表头 · Proxy 同 Alt+P"},
 };
 static_assert(std::size(kOptions) == kHomeOptions);
 
@@ -196,13 +196,14 @@ std::optional<MenuInput> MenuInput::Mouse(Hit hit, const OverlayFrame& frame) {
       return MenuInput{Page, hit.index};
     case Control::Previous:
     case Control::Next:
-      return MenuInput{frame.tab == 2 ? Move : Page,
+      return MenuInput{frame.tab == 2 ? Navigate : Page,
                        hit.kind == Control::Next ? 1 : -1};
     case Control::Track:
       return MenuInput{Page, hit.index};
     case Control::Clear:
       return MenuInput{Clear};
     case Control::Action:
+      if (frame.tab == 2 && frame.dropdown >= 0) return MenuInput{Dismiss};
       return MenuInput{ActionButton};
     case Control::Refresh:
       return MenuInput{Refresh};
@@ -239,11 +240,22 @@ void OverlayMenu::Choose(int index) {
   current_id_.clear();
 }
 
+const UnitInfo* OverlayMenu::WeaponUnit() const {
+  if (tab_ != 2 || preview_ || position_ < 0 || position_ >= std::ssize(selection_.units))
+    return nullptr;
+  const auto& unit = selection_.units[position_];
+  if (!unit.uid || unit.weapon_options.size() < 2 || unit.weapon_mode < 0 ||
+      unit.weapon_mode >= std::ssize(unit.weapon_options)) return nullptr;
+  return &unit;
+}
+
 void OverlayMenu::ComposeDropdown() {
   auto& f = frame_;
   f.choices.clear();
   if (f.dropdown < 0) return;
-  f.drop_count = static_cast<int>(f.dropdown == 0   ? kScopes.size()
+  const auto* unit = WeaponUnit();
+  f.drop_count = static_cast<int>(tab_ == 2 ? (unit ? unit->weapon_options.size() : 0)
+                                  : f.dropdown == 0 ? kScopes.size()
                                   : f.dropdown == 1 ? kKinds.size()
                                                     : owners_.size());
   if (!f.drop_count) {
@@ -257,7 +269,9 @@ void OverlayMenu::ComposeDropdown() {
   f.drop_first = std::min(f.drop_first, std::max(0, f.drop_count - n));
   for (int i = f.drop_first; i < std::min(f.drop_count, f.drop_first + n);
        ++i) {
-    if (f.dropdown == 0)
+    if (unit)
+      f.choices.push_back(Wide(unit->weapon_options[i]));
+    else if (f.dropdown == 0)
       f.choices.emplace_back(kScopes[i]);
     else if (f.dropdown == 1)
       f.choices.emplace_back(i ? Kind(kKinds[i]) : L"全部类别");
@@ -275,6 +289,7 @@ void OverlayMenu::Reset(uint32_t epoch) {
 
 void OverlayMenu::PreviewHidden(SelectionSnapshot snapshot) {
   if (snapshot.units.size() != 1) return ClearPreview();
+  if (tab_ == 2) frame_.dropdown = -1;
   selection_ = std::move(snapshot);
   preview_ = true;
   position_ = first_ = 0;
@@ -297,6 +312,20 @@ void OverlayMenu::Sample(hook::ITrainer& trainer, bool refresh) {
   auto reply = trainer.Inspect({.serial = ++serial_,
                                 .view = std::string(view),
                                 .refresh = refresh && view == "catalog"});
+  if (tab_ == 2 && frame_.dropdown >= 0) {
+    const auto* before = WeaponUnit();
+    const auto* current = std::get_if<SelectionSnapshot>(&reply.data);
+    if (!before || reply.epoch != epoch_ || !current || position_ >= std::ssize(current->units)) {
+      frame_.dropdown = -1;
+    } else {
+      const auto& after = current->units[position_];
+      if (before->uid != after.uid || before->id != after.id || before->owner != after.owner ||
+          before->weapon_temporary != after.weapon_temporary ||
+          before->weapon_mode != after.weapon_mode ||
+          before->weapon_options != after.weapon_options)
+        frame_.dropdown = -1;
+    }
+  }
   if (reply.epoch != epoch_) return;
   if (reply.present) {
     present_ = std::move(*reply.present);
@@ -350,11 +379,9 @@ bool OverlayMenu::RunOption(hook::ITrainer& trainer, const State& state, int ind
     return false;
   }
   bool* local = action == Action::Production ? &fields_.production :
-                action == Action::Red ? &fields_.red :
                 action == Action::Harvest ? &fields_.harvest :
                 action == Action::OreValue ? &fields_.ore_value :
-                action == Action::AutoRepair ? &fields_.auto_repair :
-                action == Action::Ballistics ? &fields_.ballistics : nullptr;
+                action == Action::AutoRepair ? &fields_.auto_repair : nullptr;
   if (local) {
     *local = !*local;
     frame_.notice = std::wstring(option.name) + (*local ? L"已开启" : L"已关闭");
@@ -379,6 +406,12 @@ bool OverlayMenu::RunOption(hook::ITrainer& trainer, const State& state, int ind
     trainer.OnCheckboxEvent(label, desired);
     const auto after = trainer.state();
     const bool actual = after.ckbox_states.at(label).activate;
+    if (label == FnLabel::kBuildingSweep) {
+      frame_.notice = !desired ? L"已停止清理敌方建筑"
+          : !actual ? L"请先选中己方可对地攻击的部队"
+          : std::format(L"清理敌方建筑 · 已指定 {} 个单位，再按 Alt+D 停止", after.sweep_count);
+      return false;
+    }
     if (label == FnLabel::kAutoClear) {
       frame_.notice = !desired ? L"自动清场已关闭"
                   : !actual ? L"请先选中己方可攻击地面的单位"
@@ -392,7 +425,7 @@ bool OverlayMenu::RunOption(hook::ITrainer& trainer, const State& state, int ind
     if (label == FnLabel::kProxyUnitControl && desired && actual)
       frame_.notice = L"单位代理控制已开启 · 结盟不会授予共享控制权";
     if (label == FnLabel::kAutoRetreat && desired && actual)
-      frame_.notice = L"回撤已开启 · 成功下令后离队，优先安全维修点";
+      frame_.notice = L"战斗辅助已开启 · 老兵优先回撤，维修后尝试归队";
     if (label == FnLabel::kTankSpin && desired)
       frame_.notice = actual
           ? std::format(L"旋转 · 已记住 {} 辆，可能挪动，再按 Alt+R 停止",
@@ -400,19 +433,25 @@ bool OverlayMenu::RunOption(hook::ITrainer& trainer, const State& state, int ind
           : L"请先选中可移动的己方坦克";
     if (label == FnLabel::kEnemyIntentLines && desired && actual)
       frame_.notice = L"心灵意图线已开启 · 红实线攻击，青虚线移动";
-    if (label == FnLabel::kHiddenUnitDisplay && desired && actual)
-      frame_.notice = L"隐身显示与交互已开启 · 点击查看，选中己方后点击强攻";
+    if (label == FnLabel::kPlayerOverview && desired && actual)
+      frame_.notice = L"玩家概览已开启 · Proxy 同 Alt+P · 开启后可点接管";
+    if (label == FnLabel::kHiddenUnitDisplay) {
+      fields_.red = actual;
+      if (desired && actual)
+        frame_.notice = L"雷达小地图同步去雾、显示隐身单位 · 按住 Ctrl 预览弹道";
+    }
     return false;
   }
   if (action == Action::Recall) {
     if (!state.aircraft_recall.available) {
-      frame_.notice = L"当前无法执行飞机返航";
+      frame_.notice = L"当前无法执行敌机返航 / 投送";
       return false;
     }
     trainer.OnRecallEnemyAircraftEvent();
     const auto recall = trainer.state().aircraft_recall;
-    frame_.notice = std::format(L"飞机返航 / 投送 · 指令已排入 {} / {} 架",
-                                recall.queued, recall.matched);
+    frame_.notice = recall.matched
+        ? std::format(L"敌机返航 / 投送 · 指令已排入 {} / {} 架", recall.queued, recall.matched)
+        : L"当前没有可下令的敌机";
     return false;
   }
   const auto& houses = state.house_control;
@@ -467,6 +506,7 @@ bool OverlayMenu::Update(hook::ITrainer& trainer, const State& state,
     Reset(state.tech_epoch);
     input.reset();
   }
+  fields_.red = state.ckbox_states.at(FnLabel::kHiddenUnitDisplay).activate;
   bool changed = false;
   bool refresh = false;
   const bool clear_notice =
@@ -522,7 +562,8 @@ bool OverlayMenu::Update(hook::ITrainer& trainer, const State& state,
     if (kind == MenuInput::Navigate) {
       if (tab_ == 0 && frame_.layout.Columns(0) == 2) {
         const int lines = frame_.layout.Lines(0);
-        if ((value > 0 && frame_.cursor < lines) ||
+        if ((value > 0 && frame_.cursor < lines &&
+             frame_.cursor + lines < std::ssize(frame_.rows)) ||
             (value < 0 && frame_.cursor >= lines)) {
           kind = MenuInput::Move;
           value *= lines;
@@ -548,7 +589,24 @@ bool OverlayMenu::Update(hook::ITrainer& trainer, const State& state,
         frame_.drop_first = 0;
         break;
       case MenuInput::PickFilter:
-        if (frame_.dropdown >= 0) Choose(value);
+        if (frame_.dropdown < 0) break;
+        if (tab_ == 2) {
+          if (visible) Sample(trainer, false);
+          const auto* unit = WeaponUnit();
+          if (visible && frame_.dropdown >= 0 && unit && value >= 0 &&
+              value < std::ssize(unit->weapon_options)) {
+            changed = trainer.OnWeaponMode(epoch_, unit->uid, value);
+            if (changed) {
+              const auto scope = unit->weapon_temporary ? L" · 本局仅该单位 · " : L"  ·  武器已设为";
+              Notice(Wide(unit->name) + scope + Wide(unit->weapon_options[value]), now);
+              refresh = true;
+            }
+          }
+          if (!changed) Notice(L"武器未更改，请重新选择单位", now);
+          frame_.dropdown = -1;
+        } else if (tab_ == 1) {
+          Choose(value);
+        }
         break;
       case MenuInput::Shortcut:
         if (value < 0 || value >= kHomeOptions || !kOptions[value].key) break;
@@ -638,6 +696,16 @@ bool OverlayMenu::Update(hook::ITrainer& trainer, const State& state,
         [[fallthrough]];
       case MenuInput::Confirm:
       case MenuInput::ActionButton:
+        if (tab_ == 2) {
+          const auto* unit = WeaponUnit();
+          if (!visible || !unit || frame_.action.empty()) break;
+          frame_.dropdown = 0;
+          frame_.drop_selected = unit->weapon_mode;
+          frame_.drop_first = 0;
+          frame_.notice.clear();
+          refresh = true;
+          break;
+        }
         if (kind == MenuInput::Confirm && tab_ == 0) {
           if (!kOptions[position_].key) break;
           changed = RunOption(trainer, state, position_, now);
@@ -808,13 +876,11 @@ void OverlayMenu::Compose(const State& state) {
       const auto& option = kOptions[i];
       const auto action = option.action;
       const bool toggle = action == Action::Toggle || action == Action::Production ||
-                          action == Action::Red || action == Action::Harvest ||
-                          action == Action::Ballistics || action == Action::OreValue ||
+                          action == Action::Harvest ||
+                          action == Action::OreValue ||
                           action == Action::InstantBuild || action == Action::AutoRepair;
       const bool active = action == Action::Production ? fields_.production :
-                          action == Action::Red ? fields_.red :
                           action == Action::Harvest ? fields_.harvest :
-                          action == Action::Ballistics ? fields_.ballistics :
                           action == Action::OreValue ? fields_.ore_value :
                           action == Action::InstantBuild ? instant_build_ :
                           action == Action::AutoRepair ? fields_.auto_repair :
@@ -828,12 +894,15 @@ void OverlayMenu::Compose(const State& state) {
       auto name = active && option.label == FnLabel::kAutoClear
           ? std::format(L"自动清场 · {} 个单位", state.clearing_count)
           : std::wstring(option.name);
+      if (active && option.label == FnLabel::kBuildingSweep)
+        name = std::format(L"清理敌方建筑 · {} 个单位", state.sweep_count);
       if (active && option.label == FnLabel::kTankSpin)
         name = std::format(L"坦克旋转 · {} 辆", state.spinning_count);
       if (action == Action::Text && typing_) name = L"文字  " + motto_ + L"  ▏";
       rows.push_back({std::move(name),
                       action == Action::Text && typing_ ? L"预览" :
                       action == Action::SellAI ? L"选取" :
+                      action == Action::Recall && !state.aircraft_recall.available ? L"不可用" :
                       !toggle  ? L"执行"
                       : active ? L"开启"
                                : L"关闭",
@@ -857,10 +926,26 @@ void OverlayMenu::Compose(const State& state) {
       frame_.subtitle = L"隐身单位  ·  本机查看";
       frame_.footer = L"仅查看信息   ·   未改变游戏选区";
     }
+    ComposeDropdown();
     if (!count_) return;
     const auto& unit = selection_.units[position_];
+    if (WeaponUnit()) {
+      const auto choice = Wide(unit.weapon_options[unit.weapon_mode]);
+      frame_.action = L"武器选择  ·  " + choice.substr(0, choice.find(L" · "));
+      if (unit.weapon_temporary) {
+        frame_.footer = frame_.dropdown < 0
+            ? L"本局仅该 AI 单位 · 关闭 Proxy 后保留 · 选自动恢复"
+            : L"本局仅该 AI 单位 · 点击选用 · 选自动恢复 · Esc 取消";
+      } else {
+        frame_.footer = frame_.dropdown < 0
+            ? L"记住同型号设置   ·   己方同型号同步"
+            : L"点击选用   ·   上下键选择，回车确认   ·   Esc 取消";
+      }
+    }
     rows.push_back({Wide(unit.id) + L"   " + Wide(unit.name),
                     std::format(L"{} / {}", position_ + 1, count_), true});
+    rows.push_back({L"当前武器", unit.weapon.empty() ? L"—" : Wide(unit.weapon),
+                    !frame_.action.empty()});
     rows.push_back({L"阵营", Wide(unit.owner)});
     rows.push_back(
         {L"生命值", std::format(L"{} / {}", unit.health, unit.max_health)});

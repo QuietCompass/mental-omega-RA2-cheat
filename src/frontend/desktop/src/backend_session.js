@@ -19,6 +19,8 @@ export class BackendSession {
     this.hasTechActions = false;
     this.techSerial = 0;
     this.techPending = null;
+    this.weaponSerial = 0;
+    this.weaponPending = null;
   }
 
   start() {
@@ -72,6 +74,33 @@ export class BackendSession {
 
   inspect(request) {
     return this.#send({ type: 'inspect', ...request });
+  }
+
+  async setWeaponMode(epoch, uid, mode) {
+    if (!epoch || epoch !== this.techEpoch) return { ok: false, reason: 'stale' };
+    if (!Number.isInteger(uid) || uid <= 0 || uid > 0xffffffff ||
+        !Number.isInteger(mode) || mode < 0 || mode > 0x7fffffff || this.weaponPending)
+      return { ok: false, reason: 'unavailable' };
+    const request = { type: 'weapon_mode', serial: ++this.weaponSerial, epoch, uid, mode };
+    if (!this.#send(request)) return { ok: false, reason: 'offline' };
+    return new Promise(resolve => {
+      const timer = setTimeout(() => this.#cancelWeapon('timeout'), 5000);
+      this.weaponPending = { request, resolve, timer };
+    });
+  }
+
+  #cancelWeapon(reason) {
+    if (this.weaponPending)
+      this.#finishWeapon({ ...this.weaponPending.request, ok: false, reason });
+  }
+
+  #finishWeapon(result) {
+    const pending = this.weaponPending;
+    if (!pending || ['serial', 'epoch', 'uid', 'mode'].some(
+      key => result[key] !== pending.request[key])) return;
+    clearTimeout(pending.timer);
+    this.weaponPending = null;
+    pending.resolve(result);
   }
 
   unlockTech(source, id = '', enabled = true, epoch = this.techEpoch) {
@@ -154,6 +183,7 @@ export class BackendSession {
   }
 
   #acceptState(message) {
+    if (message.type === 'weapon_mode_result') return this.#finishWeapon(message);
     if (message.type === 'unlock_tech_result') return this.#finishTech(message);
     if (message.type === 'inspection') {
       this.callbacks.onInspection(message);
@@ -169,6 +199,7 @@ export class BackendSession {
     const epoch = Number(message.val.tech_epoch) || 0;
     this.hasTechActions = Object.hasOwn(message.val, 'tech_epoch');
     if (this.techEpoch !== epoch) {
+      this.#cancelWeapon('stale');
       if (this.techPending) {
         this.#finishTech({ ...this.techPending, ok: false, reason: 'stale' });
       }
@@ -225,6 +256,7 @@ export class BackendSession {
     this.connectedOnce = false;
     this.techEpoch = 0;
     this.hasTechActions = false;
+    this.#cancelWeapon('offline');
     clearTimeout(this.techTimeout);
     this.techPending = null;
     this.callbacks.onTechState?.(0, []);

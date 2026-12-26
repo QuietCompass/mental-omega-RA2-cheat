@@ -279,6 +279,25 @@
   color: #f47878;
 }
 
+.ip-weapon {
+  display: grid;
+  gap: 6px;
+  padding-block: 9px;
+  border-block: 1px solid var(--ip-line);
+}
+
+.ip-weapon .ip-button {
+  white-space: normal;
+  max-width: 100%;
+  padding-block: 5px;
+}
+
+.ip-weapon .ip-button[aria-pressed="true"] {
+  background: #174c46;
+  border-color: #38897c;
+  color: #b0ffed;
+}
+
 .ip-facts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

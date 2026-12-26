@@ -13,10 +13,14 @@ __YRTR_END_THIRD_PARTY_HEADERS
 namespace yrtr::backend::features {
 namespace {
 
+template<class T>
+bool ValidArray(const T* list) {
+  return list && list->IsInitialized && list->Count >= 0 && list->Count <= list->Capacity &&
+         list->Count <= 65536 && (!list->Count || list->Items);
+}
+
 bool IsHouseInCurrentArray(const yrpp::HouseClass* house) {
-  if (house == nullptr || yrpp::HouseClass::Array == nullptr) {
-    return false;
-  }
+  if (!house || !ValidArray(yrpp::HouseClass::Array.get())) return false;
   for (int index = 0; index < yrpp::HouseClass::Array->Count; ++index) {
     if (yrpp::HouseClass::Array->GetItem(index) == house) {
       return house->ArrayIndex == index;
@@ -25,9 +29,26 @@ bool IsHouseInCurrentArray(const yrpp::HouseClass* house) {
   return false;
 }
 
+const yrpp::HouseClass* OriginalPlayer(bool game_active, uint32_t id) {
+  if (!game_active || !id || !ValidArray(yrpp::AircraftClass::Array.get())) return nullptr;
+  const auto* current = yrpp::HouseClass::CurrentPlayer.get();
+  const auto active = [](const yrpp::HouseClass* h) {
+    return h && h->Type && !h->IsObserver() && !h->Defeated && !h->IsNeutral();
+  };
+  if (!IsHouseInCurrentArray(current) || !active(current)) return nullptr;
+  if (current->UniqueID == id) return current;
+  const auto& houses = *yrpp::HouseClass::Array;
+  for (int i = 0; i < houses.Count; ++i) {
+    const auto* h = houses.Items[i];
+    if (h && h->ArrayIndex == i && h->UniqueID == id && active(h)) return h;
+  }
+  return nullptr;
+}
+
 bool IsLiveOnMapAircraft(const yrpp::AircraftClass* aircraft) {
   if (aircraft == nullptr || aircraft->InLimbo || !aircraft->IsAlive ||
-      !aircraft->IsOnMap || aircraft->Health <= 0) {
+      !aircraft->IsOnMap || aircraft->Health <= 0 || !aircraft->Type ||
+      aircraft->IsCrashing || aircraft->IsSinking) {
     return false;
   }
 
@@ -44,31 +65,10 @@ bool IsActiveParadropTransport(const yrpp::AircraftClass* aircraft) {
          aircraft->CurrentMission == yrpp::Mission::ParadropOverfly;
 }
 
-bool IsEnemyAircraft(const yrpp::AircraftClass* aircraft,
-                     const yrpp::HouseClass* current) {
-  if (!IsLiveOnMapAircraft(aircraft) || current == nullptr) {
-    return false;
-  }
-
-  const yrpp::HouseClass* const owner = aircraft->Owner;
-  return !owner->IsNeutral() &&
-         !owner->IsControlledByCurrentPlayer() &&
-         !current->IsAlliedWith(owner);
-}
-
-bool IsRecallTarget(const yrpp::AircraftClass* aircraft,
-                    const yrpp::HouseClass* current) {
-  if (!IsLiveOnMapAircraft(aircraft)) {
-    return false;
-  }
-  return IsEnemyAircraft(aircraft, current) ||
-         (aircraft->Owner->IsNeutral() &&
-          IsActiveParadropTransport(aircraft));
-}
-
 bool HasEventCapacity(int required) {
-  return required > 0 &&
-         yrpp::EventClass::OutList->Count <= 128 - required;
+  const auto& queue = yrpp::EventClass::OutList.get();
+  return required > 0 && queue.Count >= 0 && queue.Count <= 128 - required &&
+         queue.Tail >= 0 && queue.Tail < 128;
 }
 
 bool QueueTargetEvent(const yrpp::AircraftClass* aircraft,
@@ -83,24 +83,21 @@ bool QueueTargetEvent(const yrpp::AircraftClass* aircraft,
 
 }
 
-bool AircraftRecall::IsAvailable(bool game_active) const {
-  return game_active && yrpp::AircraftClass::Array != nullptr &&
-         IsHouseInCurrentArray(yrpp::HouseClass::CurrentPlayer);
+bool AircraftRecall::IsAvailable(bool game_active, uint32_t original_house) const {
+  return OriginalPlayer(game_active, original_house) != nullptr;
 }
 
-AircraftRecallResult AircraftRecall::RecallEnemies(bool game_active) const {
+AircraftRecallResult AircraftRecall::RecallEnemies(bool game_active, uint32_t original_house) const {
   AircraftRecallResult result;
-  if (!IsAvailable(game_active)) {
-    return result;
-  }
-
-  yrpp::HouseClass* const current = yrpp::HouseClass::CurrentPlayer;
+  const auto* original = OriginalPlayer(game_active, original_house);
+  if (!original) return result;
+  const auto* current = yrpp::HouseClass::CurrentPlayer.get();
   int transports_matched = 0;
   int transports_queued = 0;
   for (int index = 0; index < yrpp::AircraftClass::Array->Count; ++index) {
     yrpp::AircraftClass* const aircraft =
         yrpp::AircraftClass::Array->GetItem(index);
-    if (!IsRecallTarget(aircraft, current)) {
+    if (!IsLiveOnMapAircraft(aircraft) || !IsRecallEnemy(aircraft->Owner, current, original)) {
       continue;
     }
     ++result.matched;

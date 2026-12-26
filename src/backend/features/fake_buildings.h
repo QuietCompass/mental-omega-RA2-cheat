@@ -46,7 +46,7 @@ class FakeBuildings {
   void Update(bool enabled, uint64_t epoch, bool reveal);
   void Clear() noexcept;
   std::span<const disguise::Badge> Alerts() const noexcept { return alerts_; }
-  std::span<const intent::Point> Badges() const noexcept { return badges_; }
+  std::span<const intent::DecoyMark> Badges() const noexcept { return badges_; }
 
  private:
   uint64_t epoch_ = 0;
@@ -54,7 +54,7 @@ class FakeBuildings {
   size_t type_count_ = 0;
   std::vector<size_t> slots_;
   std::chrono::steady_clock::time_point next_{};
-  std::vector<intent::Point> badges_;
+  std::vector<intent::DecoyMark> badges_;
   std::vector<disguise::Badge> alerts_;
 };
 

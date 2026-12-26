@@ -121,6 +121,8 @@ struct Candidate {
   bool assigned = false;
 };
 
+enum class RetryPolicy { Repeat, Once };
+
 struct Job {
   int event_id = 0;
   TargetKey target = 0;
@@ -130,7 +132,7 @@ struct Job {
   std::unordered_map<TargetKey, int> retry;
 
   void Start(TargetKey id, int frame, int hp, int64_t distance);
-  void Release(int frame, bool failed);
+  void Release(int frame, bool failed, RetryPolicy policy = RetryPolicy::Repeat);
   bool Stalled(int frame, int hp, int64_t distance);
 };
 

@@ -38,12 +38,22 @@ inline constexpr std::array<uint8_t, 5> kBytesHiddenForceKey = {
     0xE8, 0x53, 0xEF, 0xE4, 0xFF};
 inline constexpr std::array<uint8_t, 6> kBytesHiddenCellAction = {
     0xFF, 0x95, 0x40, 0x01, 0x00, 0x00};
+inline constexpr std::array<uint8_t, 6> kBytesHiddenCloakDeselect = {
+    0xFF, 0x92, 0x50, 0x01, 0x00, 0x00};
+inline constexpr std::array<uint8_t, 6> kBytesHiddenShroudDeselect = {
+    0xFF, 0x90, 0x50, 0x01, 0x00, 0x00};
 static constexpr HookPoint kHpHiddenRelease = {
     0x0069328B, kBytesHiddenRelease.size(), kBytesHiddenRelease.data()};
 static constexpr HookPoint kHpHiddenForceKey = {
     0x00700668, kBytesHiddenForceKey.size(), kBytesHiddenForceKey.data()};
 static constexpr HookPoint kHpHiddenCellAction = {
     0x004AE927, kBytesHiddenCellAction.size(), kBytesHiddenCellAction.data()};
+static constexpr HookPoint kHpHiddenCloakDeselect = {
+    0x00703836, kBytesHiddenCloakDeselect.size(), kBytesHiddenCloakDeselect.data()};
+static constexpr HookPoint kHpHiddenUndetectedDeselect = {
+    0x006F4F34, kBytesHiddenCloakDeselect.size(), kBytesHiddenCloakDeselect.data()};
+static constexpr HookPoint kHpHiddenShroudDeselect = {
+    0x004D8DF5, kBytesHiddenShroudDeselect.size(), kBytesHiddenShroudDeselect.data()};
 inline constexpr uint32_t kNativeLeftRelease = 0x004AB9B0;
 
 inline constexpr std::array<uint8_t, 5> kBytesInstantBuild = {
@@ -51,6 +61,15 @@ inline constexpr std::array<uint8_t, 5> kBytesInstantBuild = {
 static constexpr HookPoint kHpInstantBuild = {
     0x004C9B63, kBytesInstantBuild.size(), kBytesInstantBuild.data()};
 inline constexpr uint32_t kFactoryApplyStep = 0x004C9B7B;
+
+inline constexpr std::array<uint8_t, 4> kBytesVehicleWeapon = {0xD0, 0x6C, 0x74, 0x00};
+inline constexpr std::array<uint8_t, 4> kBytesInfantryWeapon = {0xE0, 0x18, 0x52, 0x00};
+inline constexpr std::array<uint8_t, 4> kBytesTechnoWeapon = {0x30, 0x33, 0x6F, 0x00};
+inline constexpr std::array<HookPoint, 4> kWeaponSelectors{{
+    {0x007F5F54, kBytesVehicleWeapon.size(), kBytesVehicleWeapon.data()},
+    {0x007EB33C, kBytesInfantryWeapon.size(), kBytesInfantryWeapon.data()},
+    {0x007E2588, kBytesTechnoWeapon.size(), kBytesTechnoWeapon.data()},
+    {0x007E41A0, kBytesTechnoWeapon.size(), kBytesTechnoWeapon.data()}}};
 
 inline constexpr std::array<uint8_t, 10> kBytesAirGroundCursor = {
     0x5F, 0x5E, 0x5D, 0x5B, 0x83, 0xC4, 0x10, 0xC2, 0x0C, 0x00};
@@ -152,6 +171,20 @@ inline constexpr std::array<uint8_t, 5> kBytesLocalClearShroud = {
     0x53, 0x55, 0x56, 0x8B, 0xF1};
 static constexpr HookPoint kHpLocalClearShroud = {
     0x004801F0, kBytesLocalClearShroud.size(), kBytesLocalClearShroud.data()};
+inline constexpr std::array<uint8_t, 5> kBytesRadarShroudQuery = {
+    0xE8, 0x0C, 0x06, 0xF3, 0xFF};
+inline constexpr std::array<uint8_t, 5> kBytesRadarFogQuery = {
+    0xE8, 0x27, 0x07, 0xF3, 0xFF};
+inline constexpr std::array<uint8_t, 5> kBytesRadarEvents = {
+    0xE8, 0xC4, 0x8A, 0x00, 0x00};
+static constexpr HookPoint kHpRadarShroudQuery = {
+    0x00655D4F, kBytesRadarShroudQuery.size(), kBytesRadarShroudQuery.data()};
+static constexpr HookPoint kHpRadarFogQuery = {
+    0x00655D74, kBytesRadarFogQuery.size(), kBytesRadarFogQuery.data()};
+static constexpr HookPoint kHpRadarEvents = {
+    0x00657537, kBytesRadarEvents.size(), kBytesRadarEvents.data()};
+inline constexpr uintptr_t kFnRadarFogQuery = 0x005864A0;
+inline constexpr uintptr_t kFnRadarEvents = 0x00660000;
 inline constexpr std::array<uint8_t, 6> kBytesHiddenUnitDisplay = {
     0x8A, 0x44, 0x24, 0x2C, 0x84, 0xC0};
 static constexpr HookPoint kHpHiddenUnitDisplay = {

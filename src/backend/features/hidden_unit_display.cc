@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <array>
 
+#include "backend/features/live_index.h"
 #include "base/macro.h"
 __YRTR_BEGIN_THIRD_PARTY_HEADERS
+#include "BuildingClass.h"
 #include "HouseClass.h"
 #include "InfantryClass.h"
 #include "ObjectClass.h"
@@ -27,18 +29,13 @@ bool ValidList(const yrpp::DynamicVectorClass<T>& list) {
 
 template <typename T>
 bool IsCurrentType(const T* type) {
-  const auto& types = *T::Array;
-  if (!type || !ValidList(types)) return false;
-  return std::find(types.Items, types.Items + types.Count, type) !=
-         types.Items + types.Count;
+  return LiveContains(*T::Array, type);
 }
 
 bool CanSupplement(const yrpp::TechnoClass* techno) {
-  const auto& houses = *yrpp::HouseClass::Array;
-  return ValidList(houses) && techno && techno->IsAlive && techno->Health > 0 &&
-         !techno->InLimbo && !techno->IsSinking && !techno->IsCrashing && techno->Owner &&
-         std::find(houses.Items, houses.Items + houses.Count, techno->Owner) !=
-             houses.Items + houses.Count;
+  return techno && techno->IsAlive && techno->Health > 0 &&
+         !techno->InLimbo && !techno->IsSinking && !techno->IsCrashing &&
+         LiveContains(*yrpp::HouseClass::Array, techno->Owner);
 }
 
 bool __cdecl ShouldDrawHiddenTechno(const yrpp::ObjectClass* object) {
@@ -61,7 +58,7 @@ void __cdecl DrawUndergroundUnitsLocally() {
   const int count = units.Count;
   for (int index = 0; index < count && index < units.Count; ++index) {
     const auto* techno = units.Items[index];
-    if (!CanSupplement(techno) || techno->IsOnMap ||
+    if (!techno || techno->IsOnMap || !CanSupplement(techno) ||
         techno->WhatAmI() != yrpp::AbstractType::Unit ||
         !IsCurrentType(static_cast<const yrpp::UnitClass*>(techno)->Type) ||
         techno->InWhichLayer() != yrpp::Layer::Underground) {
@@ -103,7 +100,7 @@ void __cdecl DrawHiddenInfantryLocally() {
   const int count = infantry_list.Count;
   for (int index = 0; index < count && index < infantry_list.Count; ++index) {
     const auto* infantry = infantry_list.Items[index];
-    if (!CanSupplement(infantry) || !infantry->IsOnMap ||
+    if (!infantry || !infantry->IsOnMap || !CanSupplement(infantry) ||
         infantry->WhatAmI() != yrpp::AbstractType::Infantry ||
         !IsCurrentType(infantry->Type) ||
         infantry->VisualCharacter(VARIANT_FALSE, nullptr) !=
@@ -111,6 +108,18 @@ void __cdecl DrawHiddenInfantryLocally() {
       continue;
     }
     DrawOneShape(infantry, bounds);
+  }
+}
+
+void __cdecl DrawHiddenDeploymentsLocally() {
+  const auto& buildings = *yrpp::BuildingClass::Array;
+  if (!ValidList(buildings)) return;
+  auto* const bounds =
+      reinterpret_cast<yrpp::RectangleStruct*>(hook::kTacticalRenderBounds);
+  const int count = buildings.Count;
+  for (int i = 0; i < count && i < buildings.Count; ++i) {
+    const auto* b = buildings.Items[i];
+    if (hidden::IsHiddenDeployment(b)) DrawOneShape(b, bounds);
   }
 }
 
@@ -190,6 +199,7 @@ void __declspec(naked) __cdecl DrawSupplementalLayersLocally() {
     cmp eax, 2
     jne ResumeOriginal
     pushad
+    call DrawHiddenDeploymentsLocally
     call DrawHiddenInfantryLocally
     call DrawHiddenUnitShapesLocally
     popad
@@ -224,14 +234,9 @@ yrpp::ObjectTypeClass* __cdecl ResolveAresUnitDrawType(
   if (selected_type == disguise && selected_type != unit->Type) {
     selected_type = unit->Type;
   }
-  if (selected_type != unit->Type && selected_type) {
-    const auto& types = *yrpp::UnitTypeClass::Array;
-    if (ValidList(types) &&
-        std::find(types.Items, types.Items + types.Count, selected_type) !=
-            types.Items + types.Count && HasVoxelFrames(selected_type)) {
-      return selected_type;
-    }
-  }
+  if (selected_type != unit->Type && selected_type &&
+      LiveContains(*yrpp::UnitTypeClass::Array, selected_type) && HasVoxelFrames(selected_type))
+    return selected_type;
   return HasVoxelFrames(unit->Type) ? unit->Type : nullptr;
 }
 
@@ -256,6 +261,18 @@ void __declspec(naked) __cdecl CorrectDisguisedUnitDrawTypeAfterAres() {
   }
 }
 
+}
+
+bool hidden::IsCloakDeployment(const yrpp::BuildingClass* b) {
+  return b && b->IsOnMap &&
+         CanSupplement(b) && !b->Transporter && !b->BeingWarpedOut && !b->WarpingOut &&
+         b->WhatAmI() == yrpp::AbstractType::Building &&
+         LinkedDeployment(b->Type, [](const auto* t) { return IsCurrentType(t); });
+}
+
+bool hidden::IsHiddenDeployment(const yrpp::BuildingClass* b) {
+  return b && b->CloakState == yrpp::CloakState::Cloaked && IsCloakDeployment(b) &&
+         b->VisualCharacter(VARIANT_FALSE, nullptr) == yrpp::VisualType::Hidden;
 }
 
 HiddenUnitDisplay::HiddenUnitDisplay(hook::MemoryAPI* memory)
@@ -284,6 +301,9 @@ bool HiddenUnitDisplay::SetEnabled(bool enabled) {
       {hook::kHpDisguisedUnitTypeSelection, SelectOriginalUnitDrawType},
       {hook::kHpHiddenForceKey, input.force_key, true},
       {hook::kHpHiddenCellAction, input.cell_action, true},
+      {hook::kHpHiddenCloakDeselect, input.deselect, true},
+      {hook::kHpHiddenUndetectedDeselect, input.deselect, true},
+      {hook::kHpHiddenShroudDeselect, input.deselect, true},
       {hook::kHpHiddenRelease, input.release, true}};
   if (enabled && !std::ranges::equal(hook::kBytesUnitVoxelDrawEpilogue,
 #ifdef YRTR_INERT_HOOK_TEST

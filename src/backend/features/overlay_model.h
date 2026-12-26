@@ -12,7 +12,7 @@ inline constexpr int kPanelWidth = 1000, kPanelHeight = 750;
 inline constexpr int kMinWidth = 464, kMinHeight = 420;
 inline constexpr int kMaxWidth = 1600, kMaxHeight = 1200;
 inline constexpr int kToastHeight = 38;
-inline constexpr int kHomeOptions = 34;
+inline constexpr int kHomeOptions = 33;
 
 enum class Formation { Coast, Square, Heart, Text };
 enum class Boarding { Transport, Garrison };
@@ -21,7 +21,6 @@ struct FieldOptions {
   bool production = true;
   bool red = true;
   bool harvest = true;
-  bool ballistics = true;
   bool ore_value = true;
   bool auto_repair = true;
 };
@@ -97,10 +96,10 @@ struct OverlayLayout {
   }
   int Lines(int tab) const {
     int space = ListEnd(tab) - ListY(tab);
-    if (tab == 2) return 9;
+    if (tab == 2) return 10;
     if (tab == 0) {
       const int cols = Columns(tab);
-      return std::min((kHomeOptions + cols - 1) / cols, space / (cols == 2 ? 23 : 25));
+      return std::min((kHomeOptions + cols - 1) / cols, space / (cols == 2 ? 22 : 25));
     }
     return std::max(1, space / 28);
   }
@@ -246,6 +245,12 @@ struct OverlayFrame {
     if (ore_tip) return ore_tip->Height();
     return (docked || toast) ? kToastHeight : layout.height;
   }
+  OverlayBox Choice(int i) const {
+    if (tab != 2) return layout.Choice(dropdown, i);
+    const auto button = layout.Action();
+    const int n = static_cast<int>(choices.size());
+    return {button.x, button.y - 5 - (n + (drop_count > n) - i) * 28, button.width, 28};
+  }
   Hit Pick(int x, int y) const {
     const auto& l = layout;
     if (x < 0 || y < 0 || x >= l.W() || y >= l.H()) return {};
@@ -264,21 +269,20 @@ struct OverlayFrame {
       if (l.Clear().Contains(x, y)) return {Control::Clear};
       if (l.Search().Contains(x, y)) return {Control::Search};
       if (l.Refresh().Contains(x, y)) return {Control::Refresh};
-      if (dropdown >= 0) {
-        const int n = static_cast<int>(choices.size());
-        for (int i = 0; i < n; ++i)
-          if (l.Choice(dropdown, i).Contains(x, y))
-            return {Control::Choice, drop_first + i};
-        const auto bar = l.Choice(dropdown, n);
-        if (drop_count > n && bar.Contains(x, y))
-          return {Control::DropPage, x < bar.x + bar.width / 2 ? -1 : 1};
-        return {};
-      }
-      if (!detail_button.empty() && l.Details().Contains(x, y))
-        return {Control::Details};
-      if (!action.empty() && l.Action().Contains(x, y))
-        return {Control::Action};
     }
+    if (dropdown >= 0) {
+      const int n = static_cast<int>(choices.size());
+      for (int i = 0; i < n; ++i)
+        if (Choice(i).Contains(x, y)) return {Control::Choice, drop_first + i};
+      const auto bar = Choice(n);
+      if (drop_count > n && bar.Contains(x, y))
+        return {Control::DropPage, x < bar.x + bar.width / 2 ? -1 : 1};
+      if (tab != 2) return {};
+    }
+    if (tab == 1 && !detail_button.empty() && l.Details().Contains(x, y))
+      return {Control::Details};
+    if ((tab == 1 || tab == 2) && !action.empty() && l.Action().Contains(x, y))
+      return {Control::Action};
     if (Scrolls() || tab == 2) {
       if (l.Prev().Contains(x, y) && (tab == 2 ? position > 0 : first > 0))
         return {Control::Previous};

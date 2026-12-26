@@ -57,6 +57,7 @@ $garrisonRepair =
   Get-Content -LiteralPath $garrisonRepairPath -Raw -Encoding UTF8
 $aircraftRecall =
   Get-Content -LiteralPath $aircraftRecallPath -Raw -Encoding UTF8
+$aircraftRecall += Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\aircraft_recall.h') -Raw -Encoding UTF8
 $unitProxyControl =
   Get-Content -LiteralPath $unitProxyControlPath -Raw -Encoding UTF8
 $backendSession =
@@ -251,6 +252,9 @@ foreach ($requiredHiddenInfantryGuard in @(
     'DrawIfVisible(bounds, true, 0)',
     'cmp eax, 2',
     'call DrawHiddenInfantryLocally',
+    'call DrawHiddenDeploymentsLocally',
+    'hidden::IsHiddenDeployment(b)',
+    'LinkedDeployment(b->Type',
     'kHpInfantryShapeVisual, DrawHiddenShapeLocally')) {
   if (-not $hiddenUnitDisplay.Contains($requiredHiddenInfantryGuard)) {
     throw "Hidden infantry redraw is missing its visual guard: $requiredHiddenInfantryGuard"
@@ -420,6 +424,11 @@ foreach ($requiredAircraftRecallGuard in @(
     '!owner->IsNeutral()',
     '!owner->IsControlledByCurrentPlayer()',
     '!current->IsAlliedWith(owner)',
+    '!owner->IsAlliedWith(current)',
+    '!original->IsAlliedWith(owner)',
+    '!owner->IsAlliedWith(original)',
+    'owner == current || owner == original',
+    '!IsRecallEnemy(aircraft->Owner, current, original)',
     'aircraft->IsOnMap',
     'aircraft->Owner->ArrayIndex',
     'HasEventCapacity',
@@ -437,6 +446,7 @@ foreach ($forbiddenAircraftRecallMutation in @(
     'SetDestination',
     'SetTarget',
     'Passengers.Clear',
+    'aircraft->Owner->IsNeutral() &&',
     'Health =',
     'Owner =')) {
   if ($aircraftRecall.Contains($forbiddenAircraftRecallMutation)) {
@@ -659,6 +669,9 @@ $hiddenRules = Get-Content -Raw -Encoding UTF8 -LiteralPath (
 if ($enumByName['HiddenUnitDisplay'] -ne 38 -or
     ([regex]::Matches($menu, "\{0,\s*L`"[^`"]+`",\s*FnLabel::kHiddenUnitDisplay")).Count -ne 1 -or
     !$hiddenUnitDisplay.Contains('kHpHiddenRelease') -or
+    !$hiddenUnitDisplay.Contains('kHpHiddenCloakDeselect, input.deselect, true') -or
+    !$hiddenUnitDisplay.Contains('kHpHiddenUndetectedDeselect, input.deselect, true') -or
+    !$hiddenUnitDisplay.Contains('kHpHiddenShroudDeselect, input.deselect, true') -or
     !$hiddenUnitDisplay.Contains('kHpHiddenCellAction') -or
     !$hiddenUnitDisplay.Contains('kHpHiddenForceKey') -or
     !$hiddenUnitDisplay.Contains('BindListener(enabled_)') -or
@@ -668,12 +681,25 @@ if ($enumByName['HiddenUnitDisplay'] -ne 38 -or
 }
 Write-Output '[OK] One panel action owns both drawing and local mouse handling.'
 $nativeMove = $hiddenClick.IndexOf('listener->ForwardNativeMove(original == Action::Move, cell && !object')
-if ($nativeMove -lt 0 -or $nativeMove -ge $hiddenClick.IndexOf('auto click = PickAt(*display, object)') -or
+if ($nativeMove -lt 0 -or $nativeMove -ge $hiddenClick.IndexOf('PickAt(*display, object)') -or
     !$trainerSource.Contains('hidden_unit_display_.SetProxyControl(actual)') -or
-    !$hiddenClick.Contains('d.DraggingRectangle') -or
+    !$hiddenClick.Contains('if (d.DraggingRectangle) return listener->ProxyControl()') -or
+    !$hiddenClick.Contains('ReleaseBox([&]') -or
+    !$hiddenClick.Contains('KeepSelection(unit, listener->ProxyControl(), listener->epoch()') -or
+    !$hiddenClick.Contains('UnitProxyControl::IsSelectedEnemy') -or
+    !$hiddenClick.Contains('unit->Deselect()') -or
+    !$hiddenRules.Contains('State::Cloaking') -or !$hiddenRules.Contains('State::Cloaked') -or
+    !$hiddenClick.Contains('yrpp::Unsorted::TacticalSelectables.get()') -or
+    !$hiddenClick.Contains('!targets.Enemy(unit->Owner)') -or
+    !$hiddenClick.Contains('!ProxySelectable(unit)') -or
+    !$hiddenRules.Contains('~BoxCandidates()') -or
     !$hiddenClick.Contains('yrpp::VisualType::Hidden') -or
     !$hiddenClick.Contains('native && native != unit') -or
     !$hiddenClick.Contains('player->IsAlliedWith(owner)') -or
+    !$hiddenClick.Contains('IsHiddenDeployment(') -or
+    !$hiddenClick.Contains('listener->ProxyControl()') -or
+    !$hiddenClick.Contains('click.result == Result::Select') -or
+    !$hiddenClick.Contains('release(display, world, cell, target, SelectionAction(original), extra)') -or
     !$hiddenClick.Contains('ForceCell scope(') -or
     !$hiddenClick.Contains('MouseOverCell(&pos, false, false) == Action::Attack') -or
     !$hiddenClick.Contains('release(display, &center, &pos, nullptr, Action::Attack, extra)') -or
@@ -687,6 +713,20 @@ if ($nativeMove -lt 0 -or $nativeMove -ge $hiddenClick.IndexOf('auto click = Pic
   throw 'Hidden clicks must preserve native selection and only relay verified ground actions.'
 }
 Write-Output '[OK] Cloaked previews are local and converted clicks use one scoped native cell action.'
+Write-Output '[OK] Hidden selection keeps verified Proxy targets through cloak and shroud only.'
+$weaponModes = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\weapon_modes.cc')
+if (!$trainerSource.Contains('weapons_.ObserveControl(house_control_.session(), house_control_.takeover()') -or
+    !$weaponModes.Contains('s.control.session != session') -or
+    !$weaponModes.Contains('Live(ObjectClass::CurrentObjects.get())') -or
+    !$weaponModes.Contains('unit->Owner->UniqueID != c.identity.owner_id') -or
+    !$weaponModes.Contains('info.weapon_temporary = scope == Scope::Unit') -or
+    !$weaponModes.Contains('own ? s.Desired(*t, dual) : it->second.requested') -or
+    $weaponModes -notmatch 'if \(scope == Scope::Unit\) \{\s*if \(mode\) s\.choices\.insert_or_assign\(uid,[^;]+;\s*else s\.choices\.erase\(uid\);[^{}]*\} else \{\s*s\.preferences\.SetWeapon\(' -or
+    ([regex]::Matches($weaponModes, 'preferences\.SetWeapon\(')).Count -ne 1) {
+  throw 'Only the original house can save model preferences. AI choices require a selected unit in this match.'
+}
+Write-Output '[OK] AI weapon settings are per selected unit and separate from original house preferences.'
 $intent = Get-Content -Raw -Encoding UTF8 -LiteralPath (
   Join-Path $repoRoot 'src\backend\features\intent_lines.cc')
 $painter = Get-Content -Raw -Encoding UTF8 -LiteralPath (
@@ -710,6 +750,7 @@ if (!$fakeBuildings.Contains('Live(*yrpp::TechnoTypeClass::Array)') -or
     !$fakeBuildings.Contains('Live(*yrpp::AircraftClass::Array)') -or
     !$fakeBuildings.Contains('Live(*yrpp::InfantryClass::Array)') -or
     !$fakeBuildings.Contains('Live(*yrpp::UnitClass::Array)') -or
+    !$fakeBuildings.Contains('hidden::IsHiddenDeployment(b)') -or
     !$fakeBuildings.Contains('decoy::Pillbox(') -or
     !$fakeBuildings.Contains('pillboxes.contains(b->Type) && enemies.contains(b->Owner)') -or
     !$fakeBuildings.Contains('disguise::Role::Pillbox') -or
@@ -720,12 +761,21 @@ if (!$fakeBuildings.Contains('Live(*yrpp::TechnoTypeClass::Array)') -or
     !$intent.Contains('!t->Enabled || t->Destroyed || t->OccuredEvents') -or
     !$intent.Contains('at_sea(team)') -or !$intent.Contains('enemies.contains(owner)') -or
     !$intent.Contains('intent::LandingWaypoint(') -or !$intent.Contains('intent::LandingSeconds(') -or
-    !$intent.Contains('role.bomb |= ground && effect->IvanBomb') -or
-    !$intent.Contains('role.parasite |= ground && effect->Parasite') -or
+    !$intent.Contains('role.raid.bomb |= ground && effect->IvanBomb') -or
+    !$intent.Contains('role.raid.parasite |= ground && effect->Parasite') -or
     $intent -match '->(FireActions|CreateTeam|GetHouse|ResetTimers|DestroyAllInstances)\(|->(Timer|Enabled|OccuredEvents|Destroyed)\s*=(?!=)') {
   throw 'Keep mobile decoys, traps and timed enemy landings on read-only tactical layers.'
 }
 Write-Output '[OK] FakeOf markers, hazards and timed landings share the existing battlefield layer.'
+if (!$intent.Contains('intent::EquippedRaid(object, type, role.raid,') -or
+    !$intentRules.Contains('!type.Gunner || type.IsGattling') -or
+    !$intentRules.Contains('unit.CurrentWeaponNumber') -or
+    !$intentRules.Contains('mode >= type.WeaponCount') -or
+    !$intentRules.Contains('unit.GetWeapon(mode)') -or
+    !$intentRules.Contains('!valid(weapon)')) {
+  throw 'Gunner raid alerts must validate the active weapon for each individual vehicle.'
+}
+Write-Output '[OK] Gunner raid alerts follow the current per-vehicle weapon.'
 
 $disguises = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\disguise_badges.cc') -Raw -Encoding UTF8
 $alertTypes = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\disguise_badges.h') -Raw -Encoding UTF8
@@ -751,8 +801,9 @@ if (($intent + $intentRules) -match '(?:->|\.)\s*(?:ID|UIName|Name)\b|\bSiegeTyp
     !$intent.Contains('yrpp::Category::LRFS') -or
     !$intent.Contains('type.GetWeapon(i, elite)') -or
     !$intent.Contains('types_.contains(form)') -or
-    !$intent.Contains('shots_.contains(shot)') -or
-    !$intent.Contains('effects_.contains(effect)') -or
+    !$intent.Contains('ValidWeapon(item)') -or
+    !$intent.Contains('shots_.contains(weapon->Projectile)') -or
+    !$intent.Contains('effects_.contains(weapon->Warhead)') -or
     !$intent.Contains('GroundRoles roles(valid)') -or
     !$intent.Contains('intent::SiegeSlotMatches(') -or
     !$intent.Contains('role.slots.Add(i,') -or !$intent.Contains('item->NeverUse') -or
@@ -766,17 +817,63 @@ if (($intent + $intentRules) -match '(?:->|\.)\s*(?:ID|UIName|Name)\b|\bSiegeTyp
 }
 $crates = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\crate_display.cc') -Raw -Encoding UTF8
 $crateTypes = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\crate_display.h') -Raw -Encoding UTF8
-if ($enumByName['CrateDisplay'] -ne 47 -or !$defaultByName['CrateDisplay'] -or
-    !$menu.Contains('FnLabel::kCrateDisplay, Action::Toggle') -or
-    !$trainerSource.Contains('case FnLabel::kCrateDisplay:') -or
-    !$overlay.Contains('impl_->crates.Update(visible &&') -or !$overlay.Contains('impl_->crates.Items()') -or
+$displayAssist = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\display_assist.h') -Raw -Encoding UTF8
+$funds = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\player_funds.cc') -Raw -Encoding UTF8
+$funds += Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\player_funds.h') -Raw -Encoding UTF8
+if (!$funds.Contains('Available_Money()') -or !$funds.Contains('IsObserver()') -or
+    !$funds.Contains('h->PowerOutput') -or !$funds.Contains('h->PowerDrain') -or
+    !$funds.Contains('h->PowerBlackoutTimer.InProgress()') -or
+    $funds -match 'UpdatePower\(|CreatePowerOutage\(|->(PowerOutput|PowerDrain|PowerBlackoutTimer)\s*=(?!=)' -or
+    !$funds.Contains('IsNeutral()') -or !$funds.Contains('IsControlledByHuman()') -or
+    $funds -match 'GiveMoney|TakeMoney|TransactMoney|WriteMemory|HookJump|HookCall|AddEvent\(|->(Balance|Credits|Money|Storage)\s*=(?!=)' -or
+    $enumByName['PlayerOverview'] -ne 50 -or !$defaultByName['PlayerOverview'] -or
+    !$menu.Contains('FnLabel::kPlayerOverview, Action::Toggle') -or
+    !$trainerSource.Contains('case FnLabel::kPlayerOverview:') -or
+    !$overlay.Contains('impl_->intents.UpdateFunds(visible && overview_enabled,') -or
+    !$overlay.Contains('impl_->intents.Update(visible && enabled, state.tech_epoch)') -or
+    !$overlay.Contains('visible && state.ckbox_states.at(FnLabel::kBattleWarning).activate') -or
+    !$trainerSource.Contains('label = CanonicalFeature(label)') -or
+    !$trainerSource.Contains('SetDisplayAssist(local_shroud_, hidden_unit_display_, enabled, game_active)') -or
+    !$displayAssist.Contains('shroud.SetEnabled(enabled, game_active)') -or
+    !$displayAssist.Contains('hidden.SetEnabled(enabled)') -or
+    !$displayAssist.Contains('shroud.SetEnabled(previous, game_active)') -or
+    $defaultByName.ContainsKey('LocalClearShroud') -or $menu.Contains('FnLabel::kLocalClearShroud') -or
+    $menu.Contains('Action::Red') -or !$overlay.Contains('fields.red = display;')) {
+  throw 'Read-only funds and power require a separate player overview switch.'
+}
+Write-Output '[OK] Independent player overview, display aids, warnings and intent lines.'
+$localRadar = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\local_radar.cc') -Raw -Encoding UTF8
+if (!$trainerSource.Contains('local_radar_.Update(inspection_.epoch(), state_.house_control.current_house_id,') -or
+    !$localRadar.Contains('player->UniqueID == current_house') -or
+    !$localRadar.Contains('radar->IsAvailableNow') -or !$localRadar.Contains('kRecalculateRadar') -or
+    !$localRadar.Contains('if (pending) player->RecheckRadar = true;') -or
+    $localRadar -match 'FreeRadar|SpySatActive|RadarBlackoutTimer|PowerDrain|PowerOutput|RadarVisibleTo|HookJump|HookCall|WriteMemory|AddEvent\(') {
+  throw 'Display assist must use the local radar interface and leave scenario, power and visibility rules intact.'
+}
+Write-Output '[OK] Display assist uses native local radar activation and restoration.'
+$radarMap = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\radar_map.cc') -Raw -Encoding UTF8
+if (!$localRadar.Contains('UpdateMap(epoch, current_house, enabled)') -or
+    !$shroud.Contains('kHpRadarShroudQuery, RadarShroudQuery, Method::Call') -or
+    !$shroud.Contains('kHpRadarFogQuery, RadarFogQuery, Method::Call') -or
+    !$shroud.Contains('kHpRadarEvents, DrawRadarEvents, Method::Call') -or
+    !$shroud.Contains('LocalRadar::DrawMarkers()') -or
+    !$radarMap.Contains('map_.Hide(refresh)') -or !$radarMap.Contains('view.Project(') -or
+    !$radarMap.Contains('Drawing::RGB_To_Int(u->Owner->Color)') -or
+    !$radarMap.Contains('surface->SetPixel(') -or !$radarMap.Contains('minimap::Present(*u)') -or
+    $radarMap -match '->(Reveal|Unshroud|RadarTracking|SetOwner|SetMission|SetTarget)|FreeRadar|SpySatActive|RadarVisibleTo|WriteMemory|AddEvent\(|->(Health|Owner|CloakState|IsRadarTracked|RadarInvisible)\s*=(?!=)') {
+  throw 'Minimap assistance must stay in the local draw path and restore cached terrain on disable.'
+}
+Write-Output '[OK] Radar minimap, fog and local markers preserve native tracking and exploration.'
+if ($enumByName['CrateDisplay'] -ne 47 -or $defaultByName.ContainsKey('CrateDisplay') -or
+    $menu.Contains('FnLabel::kCrateDisplay') -or
+    !$overlay.Contains('impl_->crates.Update(visible && display, state.tech_epoch, display)') -or !$overlay.Contains('impl_->crates.Items()') -or
     !$crates.Contains('map->Crates') -or !$crates.Contains('cell->OverlayData') -or
     !$crates.Contains('type->Crate') -or !$crates.Contains('SessionClass::IsCampaign()') -or
     !$crates.Contains('Kind::Random') -or !$crateTypes.Contains('cursor_ + 4096') -or
     ($crates + $crateTypes) -match 'HookJump|HookCall|WriteMemory|AddEvent\(|CollectCrate\(|CreateCrate\(|RandomRanged\(|RandomDouble\(|->(OverlayData|OverlayTypeIndex|CrateTimer|Location|Owner|Health)\s*=(?!=)') {
   throw 'Crate labels must use the read-only live overlay, preserve random outcomes and default on.'
 }
-Write-Output '[OK] Fixed crate rewards and unresolved draws use a separate default-on display.'
+Write-Output '[OK] Fixed crate rewards and unresolved draws follow the shared default-on display.'
 if ($enumByName['EnemyIntentLines'] -ne 43 -or
     !$defaultByName.ContainsKey('EnemyIntentLines') -or !$defaultByName['EnemyIntentLines'] -or
     !$defaultByName['HiddenUnitDisplay'] -or !$overlay.Contains('self->intents.Draw(') -or
@@ -788,11 +885,13 @@ if ($enumByName['EnemyIntentLines'] -ne 43 -or
 }
 $bindings = [regex]::Matches($menu, "(?m)^\s*\{'([A-Z])', L") |
   ForEach-Object { $_.Groups[1].Value }
-if (($bindings -join '') -cne 'PUFCSRBLGHT' -or
+if (($bindings -join '') -cne 'PUFCSRBALGHTD' -or
+    $menu -notmatch "\{'D', [^\r\n]+FnLabel::kBuildingSweep, Action::Toggle" -or
+    $menu -notmatch "\{'A', [^\r\n]+Action::Recall" -or !$menu.Contains('trainer.OnRecallEnemyAircraftEvent()') -or
     !$menu.Contains("if (key == 'K') return MenuInput{Tab, 1}") -or
     !$menu.Contains("if (key == 'I') return MenuInput{Tab, 2}") -or
     !$menu.Contains("if (key == 'Q') return MenuInput{Tab, 3}")) {
-  throw 'Expected eleven action keys and three direct tabs.'
+  throw 'Expected thirteen action keys and three direct tabs.'
 }
 $coast = Get-Content -Raw -Encoding UTF8 -LiteralPath (
   Join-Path $repoRoot 'src\backend\features\coast_deployment.cc')
@@ -817,6 +916,36 @@ if ($enumByName['AutoRetreat'] -ne 44 -or !$defaultByName['AutoRetreat'] -or
     ($routing + $retreat) -match 'AddEvent\(' -or $routing -match 'yrpp::|EventClass') {
   throw 'Automatic retreat must use live own units and the shared native Move path.'
 }
+$rotationStart = $retreat.IndexOf('void Rotate(')
+$rotationEnd = $retreat.IndexOf('void AutoRetreat::Reset()')
+if ($rotationStart -lt 0 -or $rotationEnd -le $rotationStart -or
+    !$retreat.Contains('retreat::ChooseRotation(') -or
+    !$retreat.Contains('retreat::CanShortMove(*u, plans)') -or
+    !$retreat.Contains('enemy->Target') -or !$retreat.Contains('GetTotalDamage(') -or
+    !$retreat.Contains('GatherPending(') -or !$retreat.Contains('!low && trip.Ready()') -or
+    !$retreat.Contains('limits.AtRetreatLine(') -or !$retreat.Contains('trip.Accepted()') -or
+    $retreat.Substring($rotationStart, $rotationEnd - $rotationStart) -match '->(Deselect|Select|ObjectClickedAction)\(|->Group\s*=|->ID\b') {
+  throw 'Rotation must protect player orders, leave selection and groups intact and yield to low-health retreat.'
+}
+Write-Output '[OK] Rotation shares automatic retreat and preserves group and selection.'
+if ($enumByName['BuildingSweep'] -ne 48 -or $defaultByName['BuildingSweep'] -or
+    $enumByName['BattleWarning'] -ne 49 -or !$defaultByName['BattleWarning'] -or
+    !$trainerSource.Contains('if (assist) auto_retreat_.Update(epoch, owner, warnings_.Items(), fire_, auto_clear_)') -or
+    !$retreat.Contains('watch.PlayerControl(') -or !$retreat.Contains('rejoin_.Issued(') -or
+    !$retreat.Contains('retreat::KeepRange(') -or !$retreat.Contains('retreat::Escape(')) {
+  throw 'Combat assist, warning display and opt-in building sweep must retain independent controls.'
+}
+$watchSource = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\battle_warning.cc')
+if ($watchSource -match 'HookJump|HookCall|PostMove\(|QueueMission|SetTarget\(|WriteMemory|AddEvent\(') {
+  throw 'The warning monitor must not issue commands.'
+}
+if (!$watchSource.Contains('Parachuting(*u, ground_unit') -or
+    !$watchSource.Contains('ParadropFlight(kind == AbstractType::Aircraft, mission)') -or
+    $watchSource.Contains('Category::AirLift')) {
+  throw 'A transport or grounded unit alone cannot establish a paradrop.'
+}
+Write-Output '[OK] Combat assist uses independent warning display and explicit sweep activation.'
 $activity = Get-Content -Raw -Encoding UTF8 -LiteralPath (
   Join-Path $repoRoot 'src\backend\features\unit_activity.h')
 if (!$activity.Contains('token->PlanningNodes.Count == 0') -or
@@ -868,6 +997,10 @@ if (!$menu.Contains('Formation::Square') -or !$overlay.Contains('menu.TakeFormat
 }
 $clear = Get-Content -Raw -Encoding UTF8 -LiteralPath (
   Join-Path $repoRoot 'src\backend\features\auto_clear.cc')
+$combatOrders = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\combat_orders.h')
+$fireControl = Get-Content -Raw -Encoding UTF8 -LiteralPath (
+  Join-Path $repoRoot 'src\backend\features\fire_control.cc')
 $clearingPlan = Get-Content -Raw -Encoding UTF8 -LiteralPath (
   Join-Path $repoRoot 'src\backend\features\clearing_plan.cc')
 if ($enumByName['AutoClear'] -ne 46 -or $defaultByName['AutoClear'] -or
@@ -893,15 +1026,20 @@ if ($enumByName['AutoClear'] -ne 46 -or $defaultByName['AutoClear'] -or
     !$clear.Contains('b.Occupants.Count') -or !$clear.Contains('t.Capturable') -or
     !$clear.Contains('t.BridgeRepairHut') -or !$clear.Contains('c->AttachedTag') -or
     !$clear.Contains('o.AttachedTag') -or !$clear.Contains('group_.TakeOver(') -or
-    !$clear.Contains('Mission::Attack, to,') -or !$clear.Contains('EventType::IDLE') -or
+    !$clear.Contains('orders::Post(p->ArrayIndex, source, &to)') -or
+    !$fireControl.Contains('orders::Post(p->ArrayIndex, shooter, &goal)') -or
+    !$combatOrders.Contains('Mission::Attack, *target,') -or !$combatOrders.Contains('EventType::IDLE') -or
+    !$combatOrders.Contains('issued.Record(slot, q.Timings[slot], source.m_ID, target ? target->m_ID : 0)') -or
+    !$retreat.Contains('orders::issued.Issued(slot, stamp, id, target)') -or
+    ($fireControl + $clear) -match 'AddEvent\(' -or
     !$clear.Contains('GetFireErrorWithoutRange') -or
-    !$clear.Contains('EventClass::AddEvent(event)') -or
-    ($clear + $clearingPlan) -match 'HookJump|HookCall|QueueMission|SetTarget\(|SetDestination\(|ReceiveDamage\(|WriteMemory|SetOwningHouse|->(Owner|Location|Target|CurrentMission|Health|Destination)\s*=(?!=)' -or
+    !$combatOrders.Contains('EventClass::AddEvent(event)') -or
+    ($clear + $clearingPlan + $combatOrders + $fireControl) -match 'HookJump|HookCall|QueueMission|SetTarget\(|SetDestination\(|ReceiveDamage\(|WriteMemory|SetOwningHouse|->(Owner|Location|Target|CurrentMission|Health|Destination)\s*=(?!=)' -or
     $clearingPlan -match 'yrpp::|EventClass') {
   throw 'Clearing requires a captured own group, object guards and native orders only.'
 }
 Write-Output '[OK] Continuous clearing, independent takeover, guarded civilian objects and wall cells.'
-Write-Output '[OK] Eleven action hotkeys, three tab hotkeys, 23 click-only actions, native square and coast movement.'
+Write-Output '[OK] Thirteen action hotkeys, three tab hotkeys, 20 click-only actions, native square and coast movement.'
 
 
 $overlayModel = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\overlay_model.h') -Raw -Encoding UTF8
@@ -915,7 +1053,7 @@ if (!$defaultByName['RepairGarrisonedBuildings'] -or
     !$trainerSource.Contains('state_.catalog_unlocks.clear()')) {
   throw 'Repair should start enabled and clearing manual grants should drain both sources.'
 }
-if (!$overlayModel.Contains('bool auto_repair = true;') -or !$overlayModel.Contains('kHomeOptions = 34;')) {
+if (!$overlayModel.Contains('bool auto_repair = true;') -or !$overlayModel.Contains('kHomeOptions = 33;')) {
   throw 'Missing enabled automatic repair or home rows.'
 }
 if (!$overlayModel.Contains('bool ore_value = true;') -or !$menu.Contains('Action::OreValue') -or
@@ -931,8 +1069,8 @@ Write-Output '[OK] Both manual technology sources, repair default, read-only hov
 if (!$overlayModel.Contains('bool red = true;')) { throw 'Red health markers should start enabled' }
 $ballistic = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $repoRoot 'src\backend\features\ballistic_display.cc')
 $physics = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $repoRoot 'src\backend\features\ballistics.h')
-if (!$menu.Contains('Action::Ballistics') -or !$overlayModel.Contains('bool ballistics = true;') -or
-    !$overlay.Contains('impl_->ballistics.Update(visible && impl_->menu.Fields().ballistics') -or
+if ($menu.Contains('Action::Ballistics') -or $overlayModel.Contains('bool ballistics = true;') -or
+    !$overlay.Contains('impl_->ballistics.Update(visible && display, state.tech_epoch, display, aim)') -or
     !$overlay.Contains('GetAsyncKeyState(VK_CONTROL)') -or
     !$ballistic.Contains('Live(*BulletClass::Array)') -or !$ballistic.Contains('b->Velocity') -or
     !$ballistic.Contains('b.Arcing') -or !$ballistic.Contains('u->SelectWeapon(dest)') -or
@@ -981,6 +1119,16 @@ if (!$field.Contains('current_objects.contains(entry)') -or
   throw 'Balanced transport must use checked, read-only cargo and native-compatible orders.'
 }
 Write-Output '[OK] Proportional transport uses current passenger kinds and preloaded cargo.'
+$loading = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\transport_wait.h') -Raw -Encoding UTF8
+if (!$field.Contains('RetryBoarding(owner, frame, visible)') -or
+    !$field.Contains('history.riders.contains(id)') -or !$field.Contains('history.carriers.contains(id)') -or
+    !$field.Contains('boarding_.TakeOver(orders)') -or !$field.Contains('Loading::Reserve(') -or
+    !$field.Contains('target->InAir') -or !$field.Contains('PendingOrders(EventClass::DoList.get()') -or
+    !$loading.Contains('Type::IDLE') -or !$loading.Contains('after_stop') -or
+    ($loading + $field) -match 'StopMoving\(|PostMove\(|EventClass::AddEvent\(|SetDestination\(|ForceMission\(|QueueMission\(|EnterAsPassenger\(') {
+  throw 'Load retries may only recheck captured riders and transports, respect new orders and request native entry.'
+}
+Write-Output '[OK] Moving transport uses bounded native entry retries without stop or movement orders.'
 if (!$supportPlan.Contains('engineer && !vehicle_thief') -or
     !$supportPlan.Contains('return a == Action::Capture;') -or
     !$field.Contains('support::Role(t->Occupier, t->Engineer, t->VehicleThief)') -or
@@ -1006,10 +1154,23 @@ if (!$supportPlan.Contains('a == Action::Capture') -or
   throw 'Garrison requires reachable building edges and the rechecked native occupation action.'
 }
 Write-Output '[OK] Garrison checks reachable edges and the infantry Capture action without a radius cutoff.'
+$garrisonWait = Get-Content -LiteralPath (Join-Path $repoRoot 'src\backend\features\garrison_wait.h') -Raw -Encoding UTF8
+if (!$field.Contains('Garrison(owner, frame, visible, false)') -or
+    !$field.Contains('unit.IsFallingDown || unit.HasParachute || unit.InAir') -or
+    !$field.Contains('Airborne(*source)') -or !$field.Contains('ticket.Observe(frame, moving)') -or
+    !$field.Contains('state.Prune(frame, orders)') -or !$field.Contains('Occupation::Reserve(') -or
+    !$garrisonWait.Contains('TransportWait::after_stop') -or !$garrisonWait.Contains('TransportWait::max_wait') -or
+    ($field + $garrisonWait) -match '->(IsFallingDown|HasParachute|IsImmobilized|InAir)\s*=(?!=)|StopMoving\(') {
+  throw 'Garrison must wait for landing, honor manual orders and keep native movement intact.'
+}
+Write-Output '[OK] Moving and parachuting infantry use bounded garrison retries and in-flight reservations.'
 
-if (!$retreat.Contains('else pressure->UseCache();') -or
+if (!$retreat.Contains('CombatFrame sample(player);') -or
+    !$retreat.Contains('const auto& pressure = sample.Pressure(false);') -or
+    !$retreat.Contains('if (!pressure_)') -or !$retreat.Contains('if (cache) pressure_->UseCache();') -or
+    !$retreat.Contains('SamplePressure(enemies, Arms(), *pressure_);') -or
     !$routing.Contains('slot.key != key') -or !$routing.Contains('cache_.clear();')) {
-  throw 'Share same-tick danger scores only after the first retreat, validating full cell keys.'
+  throw 'Share a single on-demand danger map per tick, validating full cell keys.'
 }
 if (!$retreat.Contains('u->Deselect()') -or !$retreat.Contains('u->Group = -1') -or
     $retreat.IndexOf('if (!accepted) continue;') -lt 0 -or
@@ -1084,8 +1245,8 @@ $productVersions = @(
 if (@($productVersions | Select-Object -Unique).Count -ne 1) {
   throw "Product versions differ: $($productVersions -join ', ')"
 }
-if ($productVersions[0] -ne '7.40.21') {
-  throw "Unexpected product version: $($productVersions[0]); expected 7.40.21"
+if ($productVersions[0] -ne '7.40.38') {
+  throw "Unexpected product version: $($productVersions[0]); expected 7.40.38"
 }
 foreach ($placeholder in @(
     '@PROJECT_VERSION_MAJOR@',

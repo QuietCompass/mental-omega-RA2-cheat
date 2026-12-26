@@ -8,6 +8,7 @@
 #include "base/macro.h"
 #include "base/task_queue.h"
 #include "protocol/model.h"
+#include "protocol/weapon_action.h"
 #include "websocketpp/config/asio_no_tls.hpp"
 #include "websocketpp/server.hpp"
 
@@ -49,6 +50,7 @@ class Server {
   void OnStateUpdated(State state);
   void OnGetStateEvent(websocketpp::connection_hdl hdl);
   void OnTechAction(websocketpp::connection_hdl hdl, TechAction request);
+  void OnWeaponAction(websocketpp::connection_hdl hdl, WeaponAction request);
   void ReadInspection(websocketpp::connection_hdl hdl,
                       const InspectionRequest& request);
   void SendText(websocketpp::connection_hdl hdl, const std::string& data);

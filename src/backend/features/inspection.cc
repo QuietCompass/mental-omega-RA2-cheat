@@ -55,7 +55,8 @@ bool Inspection::HasCatalogId(const std::string& id) const {
 }
 
 InspectionReply Inspection::Read(const InspectionRequest& request,
-                                 const TechnologyUnlock& unlock) {
+                                 const TechnologyUnlock& unlock, SelectionRefs& refs) {
+  refs.clear();
   InspectionReply result;
   result.serial = request.serial;
   result.view = request.view;
@@ -71,7 +72,7 @@ InspectionReply Inspection::Read(const InspectionRequest& request,
   if (result.map.empty()) result.map = identity_.file;
   result.owner = InspectionOwner(yrpp::HouseClass::CurrentPlayer);
   if (request.view == "selection") {
-    result.data = ReadSelection();
+    result.data = ReadSelection(refs);
   } else if (request.view == "production") {
     result.data = ReadProduction();
   } else if (request.view == "catalog") {

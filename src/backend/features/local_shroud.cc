@@ -25,6 +25,7 @@ __YRTR_BEGIN_THIRD_PARTY_HEADERS
 __YRTR_END_THIRD_PARTY_HEADERS
 #include "backend/hook/hook_point.h"
 #include "backend/features/local_movement.h"
+#include "backend/features/local_radar.h"
 #include "backend/hook/memory_api.h"
 #include "base/logging.h"
 
@@ -148,6 +149,26 @@ bool __fastcall SupportShroudQuery(const yrpp::MapClass* map, void*,
                            index >= 0 && map->CoordinatesLegal(pos), valid);
 }
 
+bool __fastcall RadarShroudQuery(const yrpp::MapClass* map, void*,
+                                const yrpp::CoordStruct* where) {
+  if (!map || !where) return true;
+  if (yrpp::Game::IsActive && map == yrpp::MapClass::Instance.get()) return false;
+  return map->IsLocationShrouded(*where);
+}
+
+bool __fastcall RadarFogQuery(const yrpp::MapClass* map, void*,
+                             const yrpp::CoordStruct* where) {
+  if (!map || !where) return true;
+  if (yrpp::Game::IsActive && map == yrpp::MapClass::Instance.get()) return false;
+  using Native = bool(__thiscall*)(const yrpp::MapClass*, const yrpp::CoordStruct*);
+  return reinterpret_cast<Native>(hook::kFnRadarFogQuery)(map, where);
+}
+
+void __cdecl DrawRadarEvents() {
+  if (yrpp::Game::IsActive) LocalRadar::DrawMarkers();
+  reinterpret_cast<void(__cdecl*)()>(hook::kFnRadarEvents)();
+}
+
 uint32_t ResolveSupportModule() {
 #ifdef YRTR_INERT_HOOK_TEST
   const uint32_t base = hook::kImageBase;
@@ -192,7 +213,7 @@ bool LocalShroud::SetEnabled(bool enabled, bool game_active) {
   }
   if (!support_base_) return false;
   const auto support_sites = hook::AresSupportChecks(support_base_);
-  enum class Method { Jump, Cursor, Query };
+  enum class Method { Jump, Cursor, Call };
   struct Binding {
     hook::HookPoint point;
     void* procedure;
@@ -204,13 +225,16 @@ bool LocalShroud::SetEnabled(bool enabled, bool game_active) {
       {hook::kHpShroudForceAttackAction, AllowShroudedForceAttack},
       {hook::kHpShroudSpecialMove, AllowSpecialShroudMove},
       {hook::kHpShroudMoveClick, CheckSpecialMoveClick},
+      {hook::kHpRadarShroudQuery, RadarShroudQuery, Method::Call},
+      {hook::kHpRadarFogQuery, RadarFogQuery, Method::Call},
+      {hook::kHpRadarEvents, DrawRadarEvents, Method::Call},
       {support_sites[1], nullptr, Method::Cursor},
-      {support_sites[0], SupportShroudQuery, Method::Query}};
+      {support_sites[0], SupportShroudQuery, Method::Call}};
   auto change = [&](const Binding& item, bool install) {
     if (!install) return memory_->RestoreHook(item.point);
     if (item.method == Method::Cursor)
       return memory_->HookCode(item.point, hook::kAresSupportCursorVisible);
-    if (item.method == Method::Query)
+    if (item.method == Method::Call)
       return memory_->HookCall(item.point, item.procedure);
     return memory_->HookJump(item.point, item.procedure);
   };

@@ -4,8 +4,11 @@
 #include <memory>
 
 #include "backend/config.h"
+#include "backend/preferences.h"
 #include "backend/features/aircraft_recall.h"
 #include "backend/features/auto_retreat.h"
+#include "backend/features/battle_warning.h"
+#include "backend/features/fire_control.h"
 #include "backend/features/auto_clear.h"
 #include "backend/features/tank_spin.h"
 #include "backend/features/build_anywhere.h"
@@ -15,11 +18,13 @@
 #include "backend/features/hidden_unit_display.h"
 #include "backend/features/house_control.h"
 #include "backend/features/inspection.h"
+#include "backend/features/local_radar.h"
 #include "backend/features/local_shroud.h"
 #include "backend/features/map_boundary.h"
 #include "backend/features/select_all_units.h"
 #include "backend/features/technology_unlock.h"
 #include "backend/features/unit_proxy_control.h"
+#include "backend/features/weapon_modes.h"
 #include "backend/hook/memory_api.h"
 #include "base/macro.h"
 #include "base/thread.h"
@@ -38,6 +43,7 @@ class ITrainer {
   virtual void OnRecallEnemyAircraftEvent() = 0;
   virtual InspectionReply Inspect(const InspectionRequest& request) = 0;
   virtual TechActionResult OnTechAction(const TechAction& request) = 0;
+  virtual bool OnWeaponMode(uint32_t epoch, uint32_t uid, int mode) = 0;
   virtual int OnClearManualTech(uint32_t epoch) = 0;
 };
 
@@ -63,6 +69,7 @@ class Trainer final : public ITrainer {
   void OnRecallEnemyAircraftEvent() final;
   InspectionReply Inspect(const InspectionRequest& request) final;
   TechActionResult OnTechAction(const TechAction& request) final;
+  bool OnWeaponMode(uint32_t epoch, uint32_t uid, int mode) final;
   int OnClearManualTech(uint32_t epoch) final;
 
  private:
@@ -79,15 +86,21 @@ class Trainer final : public ITrainer {
   std::function<void(State)> on_state_updated_;
   bool state_dirty_ = true;
 
+  Preferences preferences_;
+  bool restore_faction_ = false;
   std::unique_ptr<MemoryAPI> memory_;
   features::AircraftRecall aircraft_recall_;
   features::AutoRetreat auto_retreat_;
+  features::warning::Monitor warnings_;
+  features::FireControl fire_;
+  features::weapon::Modes weapons_;
   features::AutoClear auto_clear_;
   features::TankSpin tank_spin_;
   features::BuildAnywhere build_anywhere_;
   features::ForceInput force_input_;
   features::GarrisonedBuildingRepair garrisoned_building_repair_;
   features::LocalShroud local_shroud_;
+  features::LocalRadar local_radar_;
   features::HiddenUnitDisplay hidden_unit_display_;
   features::HouseControl house_control_;
   features::Inspection inspection_;

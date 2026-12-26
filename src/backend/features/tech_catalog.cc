@@ -204,6 +204,23 @@ std::vector<size_t> decoy::ReadTypes() {
   return FindTypes(definitions);
 }
 
+std::unordered_set<uint32_t> ReadCyclingWeapons() {
+  std::unordered_set<uint32_t> cycling;
+  const auto& types = *yrpp::TechnoTypeClass::Array;
+  if (!ValidList(types)) return cycling;
+  const ScopedIni map = ReadMap();
+  const ScopedIni rules(yrpp::CCINIClass::LoadINIFile("rulesmo.ini"));
+  for (int i = 0; i < types.Count; ++i) {
+    const auto* type = types.Items[i];
+    if (!HasId(type) || !type->IsGattling) continue;
+    const auto* id = type->ID;
+    constexpr auto key = "Gattling.Cycle";
+    auto* source = map && map->Exists(id, key) ? map.get() : rules.get();
+    if (source && source->ReadBool(id, key, false)) cycling.insert(type->UniqueID);
+  }
+  return cycling;
+}
+
 bool ProductionReady() {
   const auto& factories = *yrpp::FactoryClass::Array;
   if (!factories.IsInitialized) return false;

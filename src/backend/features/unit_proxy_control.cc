@@ -593,6 +593,20 @@ void UnitProxyControl::ObserveSession(uint32_t epoch, uint32_t owner) {
   vehicle_trace = {};
 }
 
+bool UnitProxyControl::IsSelectedEnemy(const yrpp::TechnoClass* unit, uint32_t epoch) {
+  if (!epoch || epoch != local_epoch || !yrpp::Game::IsActive ||
+      !yrpp::SessionClass::IsSingleplayer() || !unit || !unit->IsSelected) return false;
+  const auto selected = movement::Live(yrpp::ObjectClass::CurrentObjects.get());
+  if (!std::ranges::contains(selected, unit) ||
+      !std::ranges::contains(movement::Live(*yrpp::TechnoClass::Array), unit) ||
+      movement::Live(*yrpp::HouseClass::Array).empty() || !EnemyComputer(unit->Owner) ||
+      unit->Owner->UniqueID == original_house || !IsProxySource(unit)) return false;
+  return std::ranges::all_of(selected, [&](const auto* entry) {
+    const auto* member = AsTechno(entry);
+    return member && member->IsSelected && member->Owner == unit->Owner;
+  });
+}
+
 bool UnitProxyControl::SetEnabled(bool enabled) {
   if (!enabled) {
 #ifndef YRTR_INERT_HOOK_TEST

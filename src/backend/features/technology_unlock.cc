@@ -777,6 +777,10 @@ void TechnologyUnlock::ApplyAction(TechActionResult& result) {
   result.ok = true;
 }
 
+bool TechnologyUnlock::ReadyForFaction() {
+  return SidebarReady();
+}
+
 bool TechnologyUnlock::SetFactionEnabled(bool enabled, bool game_active) {
   if (!enabled) {
     faction_unlock_enabled_ = false;

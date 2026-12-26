@@ -119,12 +119,16 @@ void Job::Start(TargetKey id, int frame, int hp, int64_t distance) {
   accepted = false;
 }
 
-void Job::Release(int frame, bool failed) {
-  if (target && failed) retry[target] = frame + 450;
+void Job::Release(int frame, bool failed, RetryPolicy policy) {
+  if (target && failed) {
+    auto& due = retry[target];
+    due = policy == RetryPolicy::Once && due ? -1 : frame + 450;
+  }
   target = 0;
   accepted = false;
   next_scan = frame;
-  std::erase_if(retry, [frame](const auto& item) { return frame >= item.second; });
+  if (policy == RetryPolicy::Repeat)
+    std::erase_if(retry, [frame](const auto& item) { return frame >= item.second; });
 }
 
 bool Job::Stalled(int frame, int hp, int64_t distance) {

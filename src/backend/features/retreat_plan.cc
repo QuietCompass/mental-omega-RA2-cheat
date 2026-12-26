@@ -17,10 +17,12 @@ constexpr int kExposed = 1024;
 constexpr int kSettleFrames = 90;
 }
 
-Thresholds Thresholds::FromRules(double red, double yellow) {
+Thresholds Thresholds::FromRules(double red, double yellow, int rank) {
   if (!(red > 0 && red < 1)) red = 0.35;
   if (!(yellow >= red && yellow < 1)) yellow = std::max(red, 0.67);
-  return {red, yellow};
+  constexpr double advance[] = {0.05, 0.07, 0.10};
+  const double line = red + advance[std::clamp(rank, 0, 2)];
+  return {red, yellow, std::min(yellow, std::nextafter(line, 1.0))};
 }
 
 bool Trip::Observe(Sample s, Thresholds thresholds) {
@@ -31,9 +33,9 @@ bool Trip::Observe(Sample s, Thresholds thresholds) {
   if (s.frame < seen) *this = {};
   if (s.frame == seen) return false;
   const bool first = seen < 0;
-  const double ratio = static_cast<double>(s.health) / s.strength;
-  const bool red = ratio <= thresholds.red;
-  const bool quiet = !s.busy && !s.pending_order && !red &&
+  const bool low = thresholds.AtRetreatLine(s.health, s.strength);
+  const bool damaged = s.health < previous_hp;
+  const bool quiet = !s.busy && !s.pending_order && !low &&
                      s.health >= previous_hp;
   if (!quiet) quiet_since = -1;
   else if (first || s.position != last || quiet_since < 0)
@@ -43,11 +45,24 @@ bool Trip::Observe(Sample s, Thresholds thresholds) {
   last = s.position;
   seen = s.frame;
   previous_hp = s.health;
-  if (first) armed = !red;
-  if (ratio > thresholds.yellow) armed = true;
-  if (!armed || !red) return false;
-  armed = false;
-  return !s.pending_order;
+  const double ratio = static_cast<double>(s.health) / s.strength;
+  if (ratio > thresholds.yellow || (first && !low)) {
+    next_ = Trigger::Early;
+    return false;
+  }
+  if (s.pending_order && (low || next_ == Trigger::Red)) {
+    next_ = Trigger::None;
+    return false;
+  }
+  if (!low) return false;
+  const bool red = ratio <= thresholds.red;
+  if (first) {
+    next_ = red ? Trigger::None : Trigger::Red;
+    return false;
+  }
+  if (!damaged || next_ == Trigger::None || (!red && !Ready())) return false;
+  next_ = red ? Trigger::None : Trigger::Red;
+  return true;
 }
 
 void Pressure::Add(Cell p, int radius) {
@@ -165,6 +180,83 @@ std::optional<Cell> Choose(Cell current, std::optional<Cell> home,
       if ((!best || score < rank) && viable(to, false)) {
         best = to;
         rank = score;
+      }
+    }
+  }
+  return best;
+}
+
+std::optional<Cell> ChooseRotation(Cell here, std::span<const Cell> attackers,
+                                   std::span<const Cell> covering,
+                                   std::optional<Gun> engagement,
+                                   const Board& board, const Pressure& pressure) {
+  if (!here.Valid() || attackers.size() < 2 || covering.empty() ||
+      !std::ranges::all_of(covering, &Cell::Valid)) return {};
+  if (engagement && (!engagement->position.Valid() || engagement->range <= 0 ||
+                     engagement->minimum < 0 ||
+                     engagement->minimum > engagement->range)) return {};
+  const int danger = pressure.At(here);
+  if (!danger) return {};
+  double dx = 0, dy = 0;
+  for (Cell enemy : attackers) {
+    if (!enemy.Valid() || enemy == here) return {};
+    const Cell away = here - enemy;
+    const double length = std::hypot(away.x, away.y);
+    dx += away.x / length;
+    dy += away.y / length;
+  }
+  const double weight = std::hypot(dx, dy);
+  if (weight < 0.5 * attackers.size()) return {};
+  const auto behind = [&](Cell p) {
+    const Cell d = p - here;
+    return dx * d.x + dy * d.y >= 0.5 * weight * std::hypot(d.x, d.y);
+  };
+  std::vector<Cell> rear;
+  for (Cell ally : covering) {
+    if (ally != here && Distance2(ally, here) <= 36 && behind(ally))
+      rear.push_back(ally);
+  }
+  if (rear.empty()) return {};
+  const auto clear = [&](Cell delta) {
+    const int steps = std::max(std::abs(delta.x), std::abs(delta.y));
+    for (int i = 1; i <= steps; ++i) {
+      const auto step = [=](int n) {
+        return (n * i + (n < 0 ? -steps : steps) / 2) / steps;
+      };
+      const Cell p = here + Cell{step(delta.x), step(delta.y)};
+      if (!board.CanStop(p) || board.Irradiated(p) || pressure.At(p) > danger ||
+          std::ranges::contains(covering, p)) return false;
+    }
+    return true;
+  };
+  std::optional<Cell> best;
+  std::tuple<bool, int, int, int> rank;
+  for (int y = -4; y <= 4; ++y) {
+    for (int x = -4; x <= 4; ++x) {
+      const int length2 = x*x + y*y;
+      if (length2 < 4 || length2 > 16) continue;
+      const Cell to = here + Cell{x, y};
+      if (!to.Valid() || !behind(to)) continue;
+      const int risk = pressure.At(to);
+      if (risk >= danger || std::ranges::any_of(attackers, [&](Cell enemy) {
+            return Distance2(to, enemy) <= Distance2(here, enemy);
+          })) continue;
+      int gap = 17;
+      for (Cell ally : rear) {
+        const Cell d = ally - here;
+        if (x * d.x + y * d.y > 0) gap = std::min(gap, Distance2(to, ally));
+      }
+      if (gap > 16) continue;
+      bool out = false;
+      if (engagement) {
+        const int distance = Distance2(to, engagement->position);
+        const int64_t lo = engagement->minimum, hi = engagement->range;
+        out = distance < lo*lo || distance > hi*hi;
+      }
+      const auto score = std::tuple{out, risk, gap, length2};
+      if ((!best || score < rank) && clear({x, y})) {
+        rank = score;
+        best = to;
       }
     }
   }

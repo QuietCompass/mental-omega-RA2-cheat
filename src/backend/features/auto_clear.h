@@ -2,6 +2,10 @@
 
 #include "backend/features/clearing_plan.h"
 
+namespace yrpp {
+class AbstractClass;
+}
+
 namespace yrtr::backend::features {
 class AutoClear {
  public:
@@ -9,6 +13,8 @@ class AutoClear {
   uint32_t Update(uint32_t epoch, uint32_t owner);
   void Reset();
   bool Stopping() const { return stopping_; }
+  bool Owns(uint32_t uid, int event_id, const yrpp::AbstractClass* target,
+            uint32_t techno_id) const;
 
  private:
   void ObserveOrders(bool baseline);

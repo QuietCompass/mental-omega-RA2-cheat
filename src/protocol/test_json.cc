@@ -4,10 +4,42 @@
 #include "nlohmann/json.hpp"
 #include "protocol/inspection.h"
 #include "protocol/model.h"
+#include "protocol/weapon_action.h"
 
 using json = nlohmann::json;
 
 namespace {
+void CheckWeaponProtocol() {
+  using namespace yrtr;
+  const json valid = {{"type", "weapon_mode"}, {"serial", 42}, {"epoch", 21},
+                      {"uid", 1000145}, {"mode", 3}};
+  const auto request = ParseWeaponAction(valid);
+  CHECK(request && request->serial == 42 && request->epoch == 21 &&
+        request->uid == 1000145 && request->mode == 3);
+  for (const char* key : {"type", "serial", "epoch", "uid", "mode"}) {
+    auto invalid = valid;
+    invalid.erase(key);
+    CHECK(!ParseWeaponAction(invalid));
+    for (const auto& bad : json::array({-1, 4294967296ULL, UINT64_MAX, 1.0, true, "2", nullptr})) {
+      invalid[key] = bad;
+      CHECK(!ParseWeaponAction(invalid));
+    }
+    invalid[key] = 0;
+    CHECK_EQ(ParseWeaponAction(invalid).has_value(), std::string(key) == "mode");
+    invalid[key] = UINT32_MAX;
+    CHECK_EQ(ParseWeaponAction(invalid).has_value(),
+             std::string(key) != "mode" && std::string(key) != "type");
+  }
+  for (const std::string reason : {"", "stale", "expired", "unavailable"}) {
+    const auto result = json::parse(MakeWeaponActionResult(*request, reason));
+    CHECK(result.at("type") == "weapon_mode_result");
+    CHECK(result.at("ok") == reason.empty());
+    CHECK(result.at("reason") == reason);
+    for (const char* key : {"serial", "epoch", "uid", "mode"})
+      CHECK(result.at(key) == valid.at(key));
+  }
+}
+
 void CheckTechProtocol() {
   using namespace yrtr;
   const auto defaults = MakeDefaultState();
@@ -115,6 +147,7 @@ int main() {
   using namespace yrtr::backend::hook;
 
   CheckTechProtocol();
+  CheckWeaponProtocol();
   CHECK_EQ(static_cast<int>(FnLabel::kLocalMapBoundary), 9);
   CHECK_EQ(static_cast<int>(FnLabel::kBuildEveryWhere), 19);
   CHECK_EQ(static_cast<int>(FnLabel::kForceEnableInput), 31);
@@ -141,10 +174,35 @@ int main() {
            static_cast<int>(FnLabel::kInvalid));
 
   State original = MakeDefaultState();
-  CHECK_EQ(original.ckbox_states.size(), 15);
+  CHECK_EQ(original.ckbox_states.size(), 16);
+  CHECK_EQ(static_cast<int>(FnLabel::kPlayerOverview), 50);
+  CHECK(StrFnLabel(FnLabel::kPlayerOverview) == "PlayerOverview");
+  CHECK(StrToFnLabel("PlayerOverview") == FnLabel::kPlayerOverview);
+  CHECK(original.ckbox_states.at(FnLabel::kPlayerOverview).activate);
+  constexpr std::array switches{FnLabel::kHiddenUnitDisplay, FnLabel::kPlayerOverview,
+                                FnLabel::kProxyUnitControl};
+  for (int mask = 0; mask < 8; ++mask) {
+    State state = original;
+    for (int i = 0; i < 3; ++i) {
+      const bool enabled = mask & (1 << i);
+      const auto event = ParseCheckboxEvent(json::parse(MakeCheckboxEvent(switches[i], enabled)));
+      CHECK(CanonicalFeature(event.label) == switches[i]);
+      state.ckbox_states.at(event.label).activate = event.val;
+    }
+    const auto snapshot = ParseGetStateEvent(json::parse(MakeGetStateEvent(std::move(state)))).val;
+    for (int i = 0; i < 3; ++i)
+      CHECK_EQ(snapshot.ckbox_states.at(switches[i]).activate, bool(mask & (1 << i)));
+  }
+  CHECK_EQ(static_cast<int>(FnLabel::kBuildingSweep), 48);
+  CHECK_EQ(static_cast<int>(FnLabel::kBattleWarning), 49);
+  for (auto label : {FnLabel::kBuildingSweep, FnLabel::kBattleWarning}) {
+    CHECK(StrToFnLabel(StrFnLabel(label)) == label);
+    CHECK_EQ(original.ckbox_states.at(label).activate, label == FnLabel::kBattleWarning);
+  }
+  CHECK_EQ(original.sweep_count, 0u);
   CHECK_EQ(static_cast<int>(FnLabel::kCrateDisplay), 47);
   CHECK(StrToFnLabel(StrFnLabel(FnLabel::kCrateDisplay)) == FnLabel::kCrateDisplay);
-  CHECK(original.ckbox_states.at(FnLabel::kCrateDisplay).activate);
+  CHECK(!original.ckbox_states.contains(FnLabel::kCrateDisplay));
   CHECK_EQ(original.clearing_count, 0u);
   CHECK_EQ(original.spinning_count, 0u);
   CHECK_EQ(static_cast<int>(FnLabel::kAutoClear), 46);
@@ -157,9 +215,15 @@ int main() {
   CHECK(original.ckbox_states.at(FnLabel::kEnemyIntentLines).activate);
   CHECK(original.ckbox_states.at(FnLabel::kBuildEveryWhere).activate);
   CHECK(original.ckbox_states.at(FnLabel::kForceEnableInput).activate);
-  CHECK(original.ckbox_states.at(FnLabel::kLocalClearShroud).activate);
+  CHECK(!original.ckbox_states.contains(FnLabel::kLocalClearShroud));
   CHECK(original.ckbox_states.at(FnLabel::kSelectAllUnits).activate);
   CHECK(original.ckbox_states.at(FnLabel::kHiddenUnitDisplay).activate);
+  for (auto label : {FnLabel::kLocalClearShroud, FnLabel::kSpecialShroudMovement,
+                     FnLabel::kShroudForceAttack, FnLabel::kCrateDisplay,
+                     FnLabel::kHiddenUnitDisplay})
+    CHECK(CanonicalFeature(label) == FnLabel::kHiddenUnitDisplay);
+  CHECK(CanonicalFeature(FnLabel::kEnemyIntentLines) == FnLabel::kEnemyIntentLines);
+  CHECK(CanonicalFeature(FnLabel::kBattleWarning) == FnLabel::kBattleWarning);
   CHECK(!original.ckbox_states.at(FnLabel::kLocalMapBoundary).activate);
   CHECK(!original.ckbox_states.at(FnLabel::kUnlockPlayerFactionTech).activate);
   CHECK(!original.ckbox_states.at(FnLabel::kUnlockSelectedTech).activate);
@@ -199,12 +263,29 @@ int main() {
   reply.frame = 122;
   reply.data = SelectionSnapshot{.total = 1, .damaged = 1, .total_cost = 1500,
       .units = {{.uid = 15, .id = "DEMO", .name = "测试单位", .health = 240,
-                 .max_health = 360, .mission = 2, .x = 80, .y = 131}}};
+                 .max_health = 360, .mission = 2, .x = 80, .y = 131,
+                 .weapon = "二档", .weapon_mode = 2, .weapon_options = {"自动", "一档", "二档"},
+                 .weapon_temporary = true}}};
   auto read = json::parse(MakeInspectionReply(reply));
   CHECK(!read.contains("present"));
   CHECK_EQ(read.at("serial").get<int>(), 5);
   CHECK_EQ(read.at("epoch").get<int>(), 2);
-  CHECK_EQ(read.at("val").get<SelectionSnapshot>().units.at(0).name, "测试单位");
+  const auto unit = read.at("val").get<SelectionSnapshot>().units.at(0);
+  CHECK_EQ(unit.name, "测试单位");
+  CHECK_EQ(unit.weapon, "二档");
+  CHECK_EQ(unit.weapon_mode, 2);
+  CHECK_EQ(unit.weapon_options.at(0), "自动");
+  CHECK_EQ(unit.weapon_options.at(2), "二档");
+  CHECK(unit.weapon_temporary);
+  auto old_unit = read.at("val").at("units").at(0);
+  old_unit.erase("weapon_temporary");
+  const auto previous_unit = old_unit.get<UnitInfo>();
+  CHECK(!previous_unit.weapon_temporary && previous_unit.weapon_mode == 2 &&
+        previous_unit.weapon_options == unit.weapon_options);
+  for (const char* key : {"weapon", "weapon_mode", "weapon_options"}) old_unit.erase(key);
+  const auto legacy_unit = old_unit.get<UnitInfo>();
+  CHECK(legacy_unit.weapon.empty() && legacy_unit.weapon_mode == 0 &&
+        legacy_unit.weapon_options.empty() && !legacy_unit.weapon_temporary);
   reply.view = "production";
   reply.data = ProductionSnapshot{.owner = "玩家", .power_output = 100,
       .power_drain = 130, .factories = {{.id = "A", .progress = 27,
